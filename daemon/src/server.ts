@@ -2,6 +2,7 @@ import { createServer, type Server } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { basename } from 'node:path';
+import { homedir } from 'node:os';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { Config } from './config.ts';
 import { saveConfig } from './config.ts';
@@ -10,9 +11,9 @@ import type { Awake } from './awake.ts';
 import type { CliAdapter, CliInfo } from './adapters/types.ts';
 import * as git from './git.ts';
 
-export class BadRequest extends Error {
-  override name = 'BadRequest';
-}
+import { BadRequest } from './errors.ts';
+import { listDirs, listFiles, readText, safeResolve } from './files.ts';
+import { usageDays } from './usage.ts';
 export class RcError extends Error {
   readonly code: string;
   readonly extra: object;
@@ -25,9 +26,6 @@ export class RcError extends Error {
 
 export type ServerDeps = { config: Config; sessions: SessionManager; awake: Awake; adapters: CliAdapter[]; hosts: string[] };
 export type Handler = (msg: any, ctx: ServerDeps) => Promise<object | void>;
-
-/** Extra request handlers registered by other modules (files, usage). */
-export const extraHandlers: Record<string, Handler> = {};
 
 function codeOf(e: any): string {
   if (e instanceof RcError) return e.code;
@@ -125,6 +123,16 @@ export async function startServer(deps: ServerDeps): Promise<{ port: number; clo
       const message = String(m.message ?? '').trim() || s.title;
       return { commit: await git.commit(s.cwd, paths, message) };
     },
+    getDiff: async (m) => {
+      const s = sess(m);
+      const rel = String(m.path ?? '');
+      safeResolve(s.cwd, rel);
+      return git.diff(s.cwd, rel);
+    },
+    listFiles: async (m) => ({ entries: listFiles(sess(m).cwd, String(m.path ?? '')) }),
+    readFile: async (m) => readText(sess(m).cwd, String(m.path ?? '')),
+    listDirs: async (m) => ({ dirs: listDirs(String(m.path || homedir())) }),
+    getUsage: async (m) => ({ days: usageDays(sessions.dir, Math.min(Math.max(Number(m.days) || 7, 1), 90)) }),
     discard: async (m) => {
       const s = sess(m);
       const touched = sessions.touched(s.id);
@@ -168,7 +176,7 @@ export async function startServer(deps: ServerDeps): Promise<{ port: number; clo
         clients.add(ws); // live events only after replay, so nothing is duplicated or reordered
         return;
       }
-      const h = handlers[msg?.type] ?? extraHandlers[msg?.type];
+      const h = handlers[msg?.type];
       if (!h) return send(ws, { replyTo: id, ok: false, error: { code: 'bad_request', message: `unknown request ${msg?.type}` } });
       try {
         const result = (await h(msg, deps)) ?? {};

@@ -68,7 +68,7 @@ type Sess = {
 
 export class SessionManager extends EventEmitter {
   private readonly adapters: CliAdapter[];
-  private readonly dir: string;
+  readonly dir: string;
   private readonly idleMs: number;
   private readonly sessions = new Map<string, Sess>();
   private active = false;

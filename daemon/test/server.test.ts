@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
@@ -12,12 +12,16 @@ import { Awake } from '../src/awake.ts';
 import { startServer } from '../src/server.ts';
 import { tailscaleIp } from '../src/net.ts';
 
+const cleanups: (() => unknown)[] = [];
+after(async () => { for (const c of cleanups) await c(); });
+
 async function boot() {
   const home = tempHome();
   const config = { ...loadConfig(), port: 0 };
   const sessions = new SessionManager({ adapters: [fakeAdapter], dir: join(home, 'sessions') });
   const awake = new Awake(async () => ({ code: 0 }), (() => ({ on() {}, kill() {} })) as any);
   const srv = await startServer({ config, sessions, awake, adapters: [fakeAdapter], hosts: ['127.0.0.1'] });
+  cleanups.push(() => sessions.endAll(), () => srv.close());
   return { config, sessions, srv };
 }
 
@@ -35,6 +39,7 @@ function connect(port: number): Promise<Client> {
       frames.push(f);
       if (f.replyTo !== undefined) waiters.get(f.replyTo)?.(f);
     });
+    cleanups.unshift(() => ws.terminate());
     ws.on('open', () =>
       resolve({
         ws, frames, closed,
@@ -172,4 +177,32 @@ test('tailscaleIp picks the 100.64/10 address', () => {
   };
   assert.equal(tailscaleIp(ifs), '100.101.7.9');
   assert.equal(tailscaleIp({ en0: ifs.en0 }), undefined);
+});
+
+test('file routes: escapes are bad_request; diff, files and usage work', async () => {
+  const { srv, config, sessions } = await boot();
+  const cwd = repo();
+  const c = await connect(srv.port);
+  await c.req('hello', { token: config.token, protocol: 1, lastSeq: {} });
+  const { session } = await c.req('newSession', { cwd, cli: 'fake', askBefore: 'nothing', prompt: 'edit n.txt' });
+  await until(() => events(c).some((f) => f.event.kind === 'turn_end'));
+  for (const path of ['../x', '/etc/passwd']) {
+    assert.equal((await c.req('readFile', { sessionId: session.id, path })).error.code, 'bad_request');
+    assert.equal((await c.req('getDiff', { sessionId: session.id, path })).error.code, 'bad_request');
+    assert.equal((await c.req('listFiles', { sessionId: session.id, path })).error.code, 'bad_request');
+  }
+  const d = await c.req('getDiff', { sessionId: session.id, path: 'n.txt' });
+  assert.match(d.diff, /\+hello/);
+  assert.equal(d.truncated, false);
+  const f = await c.req('listFiles', { sessionId: session.id, path: '' });
+  assert.ok(f.entries.some((e: any) => e.path === 'n.txt'));
+  assert.equal((await c.req('readFile', { sessionId: session.id, path: 'n.txt' })).text, 'hello\n');
+  const u = await c.req('getUsage', { days: 7 });
+  assert.equal(u.days.length, 7);
+  assert.equal(u.days[6].prompts, 1);
+  const dirs = await c.req('listDirs', { path: cwd });
+  assert.equal(dirs.ok, true);
+  sessions.endAll();
+  c.ws.terminate();
+  await srv.close();
 });
