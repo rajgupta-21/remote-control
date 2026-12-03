@@ -1,0 +1,148 @@
+package dev.remotecontrol.state
+
+import android.content.Context
+import dev.remotecontrol.data.Prefs
+import dev.remotecontrol.model.AgentInfoReply
+import dev.remotecontrol.model.AppState
+import dev.remotecontrol.model.AskBefore
+import dev.remotecontrol.model.ChangesReply
+import dev.remotecontrol.model.CommitReply
+import dev.remotecontrol.model.Conn
+import dev.remotecontrol.model.DiffReply
+import dev.remotecontrol.model.DirsReply
+import dev.remotecontrol.model.FilesReply
+import dev.remotecontrol.model.HelloOk
+import dev.remotecontrol.model.Inbound
+import dev.remotecontrol.model.Pairing
+import dev.remotecontrol.model.ProjectsReply
+import dev.remotecontrol.model.RcJson
+import dev.remotecontrol.model.ReadReply
+import dev.remotecontrol.model.SavedReply
+import dev.remotecontrol.model.SessionReply
+import dev.remotecontrol.model.SessionState
+import dev.remotecontrol.model.SessionSummary
+import dev.remotecontrol.model.SessionUi
+import dev.remotecontrol.model.UsageReply
+import dev.remotecontrol.net.RcClient
+import dev.remotecontrol.net.RcException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import okhttp3.OkHttpClient
+
+/** Process-wide state holder. The UI reads [state]; actions call the daemon and the reducer applies events. */
+object Store {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val _state = MutableStateFlow(AppState())
+    val state: StateFlow<AppState> = _state
+    lateinit var prefs: Prefs
+        private set
+    private lateinit var client: RcClient
+    private var started = false
+
+    fun init(ctx: Context) {
+        if (started) return
+        started = true
+        prefs = Prefs(ctx.applicationContext)
+        client = RcClient(scope, OkHttpClient())
+        scope.launch {
+            prefs.pairing.distinctUntilChanged().collect { p ->
+                if (p == null) { client.close(); _state.update { AppState(conn = Conn.Unpaired) } }
+                else client.connect(p) { _state.value.sessions.mapValues { it.value.lastSeq } }
+            }
+        }
+        scope.launch { client.status.collect { c -> _state.update { it.copy(conn = c) } } }
+        scope.launch { client.hellos.collect { h -> onHello(h); refreshUsage() } }
+        scope.launch {
+            client.inbound.collect { f -> if (f is Inbound.EventIn) _state.update { reduce(it, f.frame) } }
+        }
+    }
+
+    private fun onHello(h: HelloOk) = _state.update { s ->
+        val known = h.sessions.associateBy { it.id }
+        val merged = s.sessions.mapValues { (id, ui) ->
+            known[id]?.let { ui.copy(summary = it, pending = it.pendingPermission) }
+                ?: ui.copy(summary = ui.summary.copy(state = SessionState.ended), pending = null) // daemon restarted
+        } + h.sessions.filter { it.id !in s.sessions }.associate { it.id to SessionUi(it, pending = it.pendingPermission) }
+        s.copy(machine = h.machine, sessions = merged)
+    }
+
+    // ---- pairing ----
+    suspend fun pair(p: Pairing) = prefs.savePairing(p)
+    suspend fun unpair() = prefs.clearPairing()
+    suspend fun currentPairing(): Pairing? = prefs.pairing.first()
+
+    // ---- requests ----
+    private suspend fun <T> call(type: String, s: KSerializer<T>, body: JsonObject = JsonObject(emptyMap())): T =
+        RcJson.decodeFromJsonElement(s, client.request(type, body))
+
+    private suspend fun fire(type: String, body: JsonObject) { client.request(type, body) }
+
+    private fun obj(vararg pairs: Pair<String, Any?>) = buildJsonObject {
+        pairs.forEach { (k, v) ->
+            when (v) {
+                null -> Unit
+                is String -> put(k, v)
+                is Number -> put(k, v)
+                is Boolean -> put(k, v)
+                is List<*> -> putJsonArray(k) { v.forEach { add(JsonPrimitive(it.toString())) } }
+                else -> put(k, v.toString())
+            }
+        }
+    }
+
+    suspend fun newSession(cwd: String, prompt: String?, askBefore: AskBefore = AskBefore.risky, model: String? = null, agent: String? = null, cli: String = "kiro"): SessionSummary {
+        val r = call("newSession", SessionReply.serializer(), obj("cwd" to cwd, "cli" to cli, "askBefore" to askBefore.name, "prompt" to prompt?.takeIf { it.isNotBlank() }, "model" to model, "agent" to agent))
+        prefs.setLastProject(cwd)
+        _state.update { s -> if (r.session.id in s.sessions) s else s.copy(sessions = s.sessions + (r.session.id to SessionUi(r.session))) }
+        return r.session
+    }
+    suspend fun prompt(id: String, text: String) = fire("prompt", obj("sessionId" to id, "text" to text))
+    suspend fun cancel(id: String) = fire("cancel", obj("sessionId" to id))
+    suspend fun endSession(id: String) = fire("endSession", obj("sessionId" to id))
+    suspend fun answer(id: String, requestId: String, optionId: String) {
+        try {
+            fire("permission", obj("sessionId" to id, "requestId" to requestId, "optionId" to optionId))
+        } catch (e: RcException) {
+            if (e.code != "conflict") throw e // already answered elsewhere: fine
+        }
+        _state.update { s -> s.sessions[id]?.takeIf { it.pending?.requestId == requestId }?.let { s.copy(sessions = s.sessions + (id to it.copy(pending = null))) } ?: s }
+    }
+    suspend fun setModel(id: String, v: String) = fire("setModel", obj("sessionId" to id, "value" to v))
+    suspend fun setAgent(id: String, v: String) = fire("setAgent", obj("sessionId" to id, "value" to v))
+    suspend fun agentInfo(id: String) = call("agentInfo", AgentInfoReply.serializer(), obj("sessionId" to id)).info
+    suspend fun getChanges(id: String) = call("getChanges", ChangesReply.serializer(), obj("sessionId" to id)).also { r ->
+        _state.update { s -> s.sessions[id]?.let { s.copy(sessions = s.sessions + (id to it.copy(changes = r.files))) } ?: s }
+    }
+    suspend fun getDiff(id: String, path: String) = call("getDiff", DiffReply.serializer(), obj("sessionId" to id, "path" to path))
+    suspend fun listFiles(id: String, path: String) = call("listFiles", FilesReply.serializer(), obj("sessionId" to id, "path" to path)).entries
+    suspend fun readFile(id: String, path: String) = call("readFile", ReadReply.serializer(), obj("sessionId" to id, "path" to path))
+    suspend fun commit(id: String, message: String) = call("commit", CommitReply.serializer(), obj("sessionId" to id, "message" to message)).commit
+    suspend fun discard(id: String, paths: List<String>, confirmPrior: Boolean) = fire("discard", obj("sessionId" to id, "paths" to paths, "confirmPrior" to confirmPrior))
+    suspend fun listProjects() = call("listProjects", ProjectsReply.serializer()).projects
+    suspend fun listDirs(path: String) = call("listDirs", DirsReply.serializer(), obj("path" to path)).dirs
+    suspend fun listSaved() = call("listSaved", SavedReply.serializer()).saved.also { saved -> _state.update { it.copy(saved = saved) } }
+    suspend fun resume(savedId: String) = call("resume", SessionReply.serializer(), obj("savedSessionId" to savedId)).session
+    suspend fun refreshUsage() {
+        runCatching { call("getUsage", UsageReply.serializer(), obj("days" to dev.remotecontrol.constants.Constants.USAGE_DAYS)) }
+            .onSuccess { r -> _state.update { it.copy(usage = r.days) } }
+    }
+
+    /** Fire-and-forget helper for UI callbacks; errors go to [errors]. */
+    val errors = MutableStateFlow<String?>(null)
+    fun launch(block: suspend () -> Unit) = scope.launch {
+        try { block() } catch (e: RcException) { errors.value = e.message } catch (e: Exception) { errors.value = e.message ?: "Something went wrong" }
+    }
+}
