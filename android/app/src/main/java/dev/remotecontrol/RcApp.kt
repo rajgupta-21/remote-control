@@ -7,5 +7,6 @@ class RcApp : Application() {
     override fun onCreate() {
         super.onCreate()
         Store.init(this)
+        dev.remotecontrol.service.Watcher.start(this)
     }
 }

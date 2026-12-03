@@ -62,6 +62,8 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit) {
     var options by remember { mutableStateOf(AgentOptions(null, null)) }
     var picking by remember { mutableStateOf<Pair<String, Picker>?>(null) }
     var composerPrefill by remember { mutableIntStateOf(0) }
+    val notifyAsk = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) {}
+    LaunchedEffect(Unit) { if (android.os.Build.VERSION.SDK_INT >= 33) notifyAsk.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
     LaunchedEffect(id, sum.state == SessionState.ended) { Store.launch { options = agentOptions(Store.agentInfo(id)) } }
 
     val working = sum.state == SessionState.working || sum.state == SessionState.needs_you || sum.state == SessionState.starting
