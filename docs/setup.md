@@ -17,8 +17,33 @@
 ## 2. On the Android phone (once)
 
 1. Install **Tailscale** from the Play Store and sign in with the **same account** as the Mac.
-2. Install the Remote Control app (see "Install the app" below, added with the Android build).
+2. Install the Remote Control app (see "Install the app" below).
 3. Open the app → scan the QR from `rc pair`.
+
+## 3. Install the app
+
+Build it on the Mac (Java 21 and the Android SDK are already set up by the build):
+
+```bash
+cd android
+./gradlew :app:assembleRelease
+# → android/app/build/outputs/apk/release/app-release.apk  (~3 MB)
+```
+
+Then pick one:
+
+- **USB:** on the phone enable *Settings → About phone → tap Build number 7×*, then *Developer options → USB debugging*. Plug in and run
+  `~/Library/Android/sdk/platform-tools/adb install -r android/app/build/outputs/apk/release/app-release.apk`
+- **File:** copy `app-release.apk` to the phone (Google Drive, email, USB file transfer), open it from the Files app and allow *Install unknown apps* for that app once.
+
+**Updating:** build again and install over the top the same way — your pairing is kept.
+
+**Notifications while the phone is idle:** in the app, *Settings → Keep notifications working when your phone is idle*.
+
+> Release builds are signed with the debug key unless you add your own key: create one with
+> `keytool -genkey -v -keystore ~/.remote-control/android-release.jks -alias rc -keyalg RSA -keysize 2048 -validity 10000`
+> and put `RC_STORE_FILE`, `RC_STORE_PASSWORD`, `RC_KEY_ALIAS`, `RC_KEY_PASSWORD` in `~/.gradle/gradle.properties`.
+> Switching keys later means uninstalling the app once.
 
 ## Troubleshooting
 
