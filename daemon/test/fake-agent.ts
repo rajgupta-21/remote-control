@@ -1,0 +1,82 @@
+// A tiny ACP agent used by tests. Behaviour is driven by the prompt text:
+//   "echo X"   -> one agent_message_chunk "X", stopReason end_turn
+//   "edit F"   -> tool_call kind edit on F, writes F in cwd, completes
+//   "run C"    -> asks permission (execute) and replies with the chosen optionId
+//   "crash"    -> exits with code 1 mid-turn
+//   "slow"     -> waits until session/cancel, then stopReason cancelled
+import { agent, ndJsonStream, methods } from '@agentclientprotocol/sdk/unstable';
+import { Readable, Writable } from 'node:stream';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const sessions = new Map<string, { cwd: string; cancel?: () => void }>();
+let n = 0;
+
+const app = agent({ name: 'fake' })
+  .onRequest(methods.agent.initialize, () => ({
+    protocolVersion: 1,
+    agentCapabilities: { loadSession: false },
+    agentInfo: { name: 'fake', version: '0.0.1' },
+  }))
+  .onRequest(methods.agent.session.new, ({ params }) => {
+    const sessionId = `s${++n}`;
+    sessions.set(sessionId, { cwd: params.cwd });
+    return { sessionId };
+  })
+  .onNotification(methods.agent.session.cancel, ({ params }) => {
+    sessions.get(params.sessionId)?.cancel?.();
+  })
+  .onRequest(methods.agent.session.prompt, async ({ params, client }) => {
+    const s = sessions.get(params.sessionId)!;
+    const text = params.prompt.map((b: any) => (b.type === 'text' ? b.text : '')).join('');
+    const say = (t: string) =>
+      client.notify(methods.client.session.update, {
+        sessionId: params.sessionId,
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: t } },
+      });
+    if (text.startsWith('echo ')) {
+      await say(text.slice(5));
+      return { stopReason: 'end_turn' };
+    }
+    if (text.startsWith('edit ')) {
+      const f = text.slice(5).trim();
+      const toolCallId = 't-edit';
+      await client.notify(methods.client.session.update, {
+        sessionId: params.sessionId,
+        update: { sessionUpdate: 'tool_call', toolCallId, title: `Edit ${f}`, kind: 'edit', status: 'in_progress', locations: [{ path: join(s.cwd, f) }] },
+      });
+      writeFileSync(join(s.cwd, f), 'hello\n');
+      await client.notify(methods.client.session.update, {
+        sessionId: params.sessionId,
+        update: { sessionUpdate: 'tool_call_update', toolCallId, status: 'completed' },
+      });
+      return { stopReason: 'end_turn' };
+    }
+    if (text.startsWith('run ')) {
+      const cmd = text.slice(4);
+      const res = await client.request(methods.client.session.requestPermission, {
+        sessionId: params.sessionId,
+        toolCall: { toolCallId: 't-run', title: cmd, kind: 'execute', status: 'pending' },
+        options: [
+          { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+          { optionId: 'always', name: 'Always allow', kind: 'allow_always' },
+          { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
+        ],
+      });
+      const o = res.outcome as any;
+      await say(o.outcome === 'selected' ? `chose:${o.optionId}` : 'chose:cancelled');
+      return { stopReason: 'end_turn' };
+    }
+    if (text === 'crash') {
+      setTimeout(() => process.exit(1), 10);
+      await new Promise(() => {});
+    }
+    if (text === 'slow') {
+      await new Promise<void>((r) => (s.cancel = r));
+      return { stopReason: 'cancelled' };
+    }
+    await say('ok');
+    return { stopReason: 'end_turn' };
+  });
+
+app.connect(ndJsonStream(Writable.toWeb(process.stdout) as any, Readable.toWeb(process.stdin) as any));

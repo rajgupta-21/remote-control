@@ -1,0 +1,133 @@
+import { EventEmitter } from 'node:events';
+import type { ChildProcess } from 'node:child_process';
+import { Readable, Writable } from 'node:stream';
+import { client, ndJsonStream, methods, type ClientConnection } from '@agentclientprotocol/sdk/unstable';
+
+export class Unsupported extends Error {
+  override name = 'Unsupported';
+}
+
+export type PermissionReq = {
+  sessionId: string;
+  toolCall: { toolCallId: string; title?: string | null; kind?: string | null; rawInput?: unknown; locations?: { path: string }[] | null; [k: string]: unknown };
+  options: { optionId: string; name: string; kind: string }[];
+};
+
+type SessionInfo = { modes?: any; configOptions?: any[] | null; models?: any };
+
+/**
+ * One ACP agent process. Wraps the official ACP library's client connection.
+ * Events: 'update' (sessionId, update), 'permission' (req, respond), 'exit' (code).
+ */
+export class AcpAgent extends EventEmitter {
+  caps: { loadSession: boolean; raw: any } = { loadSession: false, raw: {} };
+  readonly sessions = new Map<string, SessionInfo>();
+  private conn!: ClientConnection;
+  private child: ChildProcess;
+  private exited = false;
+  private exitWaiters: ((e: Error) => void)[] = [];
+
+  private constructor(child: ChildProcess) {
+    super();
+    this.child = child;
+  }
+
+  static async start(child: ChildProcess): Promise<AcpAgent> {
+    const a = new AcpAgent(child);
+    const app = client({ name: 'rc' })
+      .onNotification(methods.client.session.update, ({ params }) => {
+        a.emit('update', params.sessionId, params.update);
+      })
+      .onRequest(methods.client.session.requestPermission, ({ params }) =>
+        new Promise((resolve) => {
+          let done = false;
+          const respond = (optionId: string | null) => {
+            if (done) return;
+            done = true;
+            resolve(optionId === null ? { outcome: { outcome: 'cancelled' } } : { outcome: { outcome: 'selected', optionId } });
+          };
+          if (a.listenerCount('permission') === 0) return respond(null);
+          a.emit('permission', params as unknown as PermissionReq, respond);
+        }),
+      );
+    a.conn = app.connect(
+      ndJsonStream(Writable.toWeb(child.stdin!) as WritableStream<Uint8Array>, Readable.toWeb(child.stdout!) as ReadableStream<Uint8Array>),
+    );
+    child.on('exit', (code) => {
+      a.exited = true;
+      const err = new Error(`agent exited with code ${code}`);
+      a.exitWaiters.splice(0).forEach((w) => w(err));
+      a.conn.close(err);
+      a.emit('exit', code);
+    });
+    child.on('error', (e) => {
+      a.exitWaiters.splice(0).forEach((w) => w(e));
+    });
+    const init: any = await a.guard(
+      a.conn.agent.request(methods.agent.initialize, {
+        protocolVersion: 1,
+        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+        clientInfo: { name: 'remote-control', version: '0.1.0' },
+      } as any),
+    );
+    a.caps = { loadSession: !!init?.agentCapabilities?.loadSession, raw: init };
+    return a;
+  }
+
+  /** Rejects as soon as the process exits, so callers never hang on a dead agent. */
+  private guard<T>(p: Promise<T>): Promise<T> {
+    if (this.exited) return Promise.reject(new Error('agent exited'));
+    return new Promise<T>((resolve, reject) => {
+      this.exitWaiters.push(reject);
+      p.then(resolve, reject);
+    });
+  }
+
+  async newSession(cwd: string): Promise<string> {
+    const r: any = await this.guard(this.conn.agent.request(methods.agent.session.new, { cwd, mcpServers: [] }));
+    this.sessions.set(r.sessionId, { modes: r.modes, configOptions: r.configOptions, models: r.models });
+    return r.sessionId;
+  }
+
+  async loadSession(sessionId: string, cwd: string): Promise<void> {
+    if (!this.caps.loadSession) throw new Unsupported('agent cannot load sessions');
+    const r: any = await this.guard(this.conn.agent.request(methods.agent.session.load, { sessionId, cwd, mcpServers: [] }));
+    this.sessions.set(sessionId, { modes: r?.modes, configOptions: r?.configOptions, models: r?.models });
+  }
+
+  async prompt(sessionId: string, text: string): Promise<{ stopReason: string }> {
+    const r: any = await this.guard(
+      this.conn.agent.request(methods.agent.session.prompt, { sessionId, prompt: [{ type: 'text', text }] }),
+    );
+    return { stopReason: r.stopReason };
+  }
+
+  cancel(sessionId: string): void {
+    if (this.exited) return;
+    this.conn.agent.notify(methods.agent.session.cancel, { sessionId }).catch(() => {});
+  }
+
+  async setMode(sessionId: string, modeId: string): Promise<void> {
+    const s = this.sessions.get(sessionId);
+    if (!s?.modes?.availableModes?.some((m: any) => m.id === modeId)) throw new Unsupported('mode not available');
+    await this.guard(this.conn.agent.request(methods.agent.session.setMode, { sessionId, modeId }));
+  }
+
+  async setModel(sessionId: string, modelId: string): Promise<void> {
+    const s = this.sessions.get(sessionId);
+    const opt = s?.configOptions?.find((o: any) => o.category === 'model' || o.id === 'model');
+    if (opt) {
+      await this.guard(this.conn.agent.request(methods.agent.session.setConfigOption, { sessionId, configId: opt.id, value: modelId } as any));
+      return;
+    }
+    if (s?.models?.availableModels) {
+      await this.guard(this.conn.agent.request('session/set_model', { sessionId, modelId }));
+      return;
+    }
+    throw new Unsupported('model selection not available');
+  }
+
+  kill(): void {
+    if (!this.exited) this.child.kill('SIGTERM');
+  }
+}

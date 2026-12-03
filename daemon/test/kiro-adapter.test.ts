@@ -1,0 +1,42 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { makeKiroAdapter } from '../src/adapters/kiro.ts';
+
+test('spawn builds `kiro-cli acp --model m` in cwd', () => {
+  const calls: any[] = [];
+  const k = makeKiroAdapter({
+    spawn: ((cmd: string, args: string[], opts: any) => { calls.push({ cmd, args, opts }); return {} as any; }) as any,
+    run: async () => ({ code: 0, stdout: '' }),
+  });
+  k.spawn({ cwd: '/p', model: 'm' });
+  assert.equal(calls[0].cmd, 'kiro-cli');
+  assert.deepEqual(calls[0].args, ['acp', '--model', 'm']);
+  assert.equal(calls[0].opts.cwd, '/p');
+});
+
+test('spawn passes --agent when given', () => {
+  const calls: any[] = [];
+  const k = makeKiroAdapter({
+    spawn: ((cmd: string, args: string[]) => { calls.push(args); return {} as any; }) as any,
+    run: async () => ({ code: 0, stdout: '' }),
+  });
+  k.spawn({ cwd: '/p', agent: 'reviewer' });
+  assert.deepEqual(calls[0], ['acp', '--agent', 'reviewer']);
+});
+
+test('detect parses version and login state', async () => {
+  const k = makeKiroAdapter({
+    spawn: (() => ({})) as any,
+    run: async (_c, args) =>
+      args[0] === '--version' ? { code: 0, stdout: 'kiro-cli 3.8.1\n' } : { code: 1, stdout: 'Not logged in' },
+  });
+  assert.deepEqual(await k.detect(), { id: 'kiro', name: 'kiro-cli', installed: true, version: '3.8.1', loggedIn: false });
+});
+
+test('detect reports not installed when the binary is missing', async () => {
+  const k = makeKiroAdapter({
+    spawn: (() => ({})) as any,
+    run: async () => { throw Object.assign(new Error('nope'), { code: 'ENOENT' }); },
+  });
+  assert.deepEqual(await k.detect(), { id: 'kiro', name: 'kiro-cli', installed: false });
+});
