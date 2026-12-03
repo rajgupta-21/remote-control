@@ -10,7 +10,7 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "test": "node --test --test-reporter=dot test/"
+    "test": "node --test --test-reporter=dot \"test/**/*.test.ts\""
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "^2.12.1",
