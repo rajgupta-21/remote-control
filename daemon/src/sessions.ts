@@ -63,6 +63,7 @@ type Sess = {
   tools: Map<string, { kind: string; paths: string[] }>;
   idleTimer?: NodeJS.Timeout;
   turn: boolean;
+  refreshing: Promise<void>;
 };
 
 export class SessionManager extends EventEmitter {
@@ -138,6 +139,7 @@ export class SessionManager extends EventEmitter {
       pending: new Map(),
       tools: new Map(),
       turn: false,
+      refreshing: Promise.resolve(),
     };
     this.sessions.set(id, s);
     this.attach(s, agent);
@@ -166,7 +168,7 @@ export class SessionManager extends EventEmitter {
           askBefore: 'risky', state: 'starting', createdAt: now, updatedAt: now, lastSeq: 0, added: 0, removed: 0, filesChanged: 0,
         },
         adapter, agent: null, acpId: savedId, log: new EventLog(id, this.dir), touched: new Set(),
-        prior: await git.snapshot(hit.cwd), rules: [], pending: new Map(), tools: new Map(), turn: false,
+        prior: await git.snapshot(hit.cwd), rules: [], pending: new Map(), tools: new Map(), turn: false, refreshing: Promise.resolve(),
       };
       this.sessions.set(id, s);
       this.attach(s, agent);
@@ -187,6 +189,7 @@ export class SessionManager extends EventEmitter {
     this.setState(s, 'working');
     try {
       const r = await agent.prompt(s.acpId, text);
+      await s.refreshing; // report this turn's file changes before saying it ended
       s.turn = false;
       this.append(s, { kind: 'turn_end', stopReason: r.stopReason });
       this.setState(s, r.stopReason === 'end_turn' ? 'done' : 'idle');
@@ -355,7 +358,9 @@ export class SessionManager extends EventEmitter {
       const all = [...new Set([...prev.paths, ...paths, ...diffPaths])];
       s.tools.set(update.toolCallId, { kind, paths: all });
       if (EDIT_KINDS.has(kind)) all.forEach((p) => s.touched.add(p));
-      if (EDIT_KINDS.has(kind) && update.status === 'completed') this.refreshChanges(s);
+      if (EDIT_KINDS.has(kind) && update.status === 'completed') {
+        s.refreshing = s.refreshing.then(() => this.refreshChanges(s));
+      }
     }
   }
 

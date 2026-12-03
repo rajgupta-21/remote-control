@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -6,8 +6,12 @@ import { join } from 'node:path';
 import { SessionManager, ConflictError } from '../src/sessions.ts';
 import { fakeAdapter, until } from './helpers.ts';
 
+const managers: SessionManager[] = [];
+after(() => managers.forEach((m) => m.endAll()));
+
 function setup(idleMs?: number) {
   const m = new SessionManager({ adapters: [fakeAdapter], dir: mkdtempSync(join(tmpdir(), 'rc-sess-')), idleMs });
+  managers.push(m);
   const events: { id: string; seq: number; event: any }[] = [];
   m.on('event', (id, seq, event) => events.push({ id, seq, event }));
   const activity: boolean[] = [];
@@ -102,4 +106,14 @@ test('log(id) replays everything that was emitted', async () => {
   await until(() => events.some((e) => e.event.kind === 'turn_end'));
   assert.equal(m.log(s.id).since(0).length, events.length);
   m.end(s.id);
+});
+
+test('turn_end comes after the changes event for that turn', async () => {
+  const { m, events, cwd } = setup();
+  for (let i = 0; i < 5; i++) {
+    const s = await m.create({ cwd, cli: 'fake', askBefore: 'nothing', prompt: `edit f${i}.txt` });
+    await until(() => events.some((e) => e.id === s.id && e.event.kind === 'turn_end'));
+    const kinds = events.filter((e) => e.id === s.id).map((e) => e.event.kind);
+    assert.ok(kinds.indexOf('changes') > -1 && kinds.indexOf('changes') < kinds.indexOf('turn_end'), kinds.join(','));
+  }
 });
