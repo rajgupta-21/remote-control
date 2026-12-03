@@ -72,7 +72,7 @@ Later it should drive other coding CLIs too. The first version (MVP) supports ki
 
 ### Laptop daemon (`rc`)
 
-- Node 22 + TypeScript run directly via Node's built-in type stripping (no build step). Minimal deps: `ws`, the official ACP TypeScript library (`@agentclientprotocol/sdk`) if it fits, `qrcode-terminal`. Target < 60 MB RAM idle.
+- Node 22 + TypeScript run directly via Node's built-in type stripping (no build step). Minimal deps: `ws`, the official ACP TypeScript library (`@agentclientprotocol/sdk`, owner's choice), `qrcode-terminal`. Target < 60 MB RAM idle.
 - Commands: `rc start` (foreground), `rc install` (register a macOS LaunchAgent so it runs at login and restarts on crash; also offers the one-time sleep setup below), `rc pair`, `rc status`.
 - **Keeping the laptop awake (owner decision).** Tasks must keep running when the owner walks away, including if the lid gets closed by mistake. While any session is *working* or *needs you*, the daemon:
   - holds a macOS "stay awake" assertion (`caffeinate -i -s` child process), and
