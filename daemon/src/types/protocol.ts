@@ -54,3 +54,6 @@ export type UsageDay = { date: string; credits?: number; prompts: number; toolCa
 
 export type Machine = { id: string; name: string; clis: CliInfo[]; awake: AwakeStatus };
 export type AwakeStatus = { holding: boolean; lidSleepDisabled: boolean };
+
+/** Contents of the QR code shown by `rc pair`. */
+export type PairPayload = { v: 1; host: string; port: number; token: string; name: string; id: string };
