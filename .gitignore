@@ -1,0 +1,27 @@
+# Brainstorm mockups
+.superpowers/
+
+# macOS
+.DS_Store
+
+# Node (daemon)
+node_modules/
+npm-debug.log*
+
+# Android / Gradle
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# Secrets / local config
+.env
+.env.*
