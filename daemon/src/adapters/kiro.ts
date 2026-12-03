@@ -1,11 +1,10 @@
 import { spawn as nodeSpawn, execFile } from 'node:child_process';
-import type { CliAdapter, CliInfo, RunFn, SavedSession } from './types.ts';
-
-const BIN = 'kiro-cli';
+import type { CliAdapter, CliInfo, RunFn, SavedSession } from '../types/index.ts';
+import { CLI_EXEC_TIMEOUT_MS, KIRO_BIN as BIN } from '../constants/index.ts';
 
 export const run: RunFn = (cmd, args) =>
   new Promise((resolve, reject) => {
-    execFile(cmd, args, { timeout: 15_000, maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => {
+    execFile(cmd, args, { timeout: CLI_EXEC_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => {
       if (err && (err as NodeJS.ErrnoException).code === 'ENOENT') return reject(err);
       resolve({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, stdout: String(stdout) });
     });

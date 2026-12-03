@@ -3,17 +3,12 @@ import type { ChildProcess } from 'node:child_process';
 import { Readable, Writable } from 'node:stream';
 import { client, ndJsonStream, methods, type ClientConnection } from '@agentclientprotocol/sdk/unstable';
 
-export class Unsupported extends Error {
-  override name = 'Unsupported';
-}
+import { Unsupported } from './errors.ts';
+import type { AcpPermissionReq as PermissionReq, AgentSessionInfo as SessionInfo } from './types/index.ts';
+import { CLIENT_INFO } from './constants/index.ts';
 
-export type PermissionReq = {
-  sessionId: string;
-  toolCall: { toolCallId: string; title?: string | null; kind?: string | null; rawInput?: unknown; locations?: { path: string }[] | null; [k: string]: unknown };
-  options: { optionId: string; name: string; kind: string }[];
-};
-
-type SessionInfo = { modes?: any; configOptions?: any[] | null; models?: any };
+export { Unsupported };
+export type { PermissionReq };
 
 /**
  * One ACP agent process. Wraps the official ACP library's client connection.
@@ -67,7 +62,7 @@ export class AcpAgent extends EventEmitter {
       a.conn.agent.request(methods.agent.initialize, {
         protocolVersion: 1,
         clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-        clientInfo: { name: 'remote-control', version: '0.1.0' },
+        clientInfo: CLIENT_INFO,
       } as any),
     );
     a.caps = { loadSession: !!init?.agentCapabilities?.loadSession, raw: init };

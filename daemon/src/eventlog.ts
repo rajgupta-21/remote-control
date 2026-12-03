@@ -1,7 +1,8 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-export type Logged = { seq: number; ts: number; event: any };
+import type { LoggedEvent as Logged } from './types/index.ts';
+import { EVENT_LOG_MEM_CAP } from './constants/index.ts';
 
 /** Append-only per-session event log: in memory (bounded) + JSONL on disk, for phone replay. */
 export class EventLog {
@@ -11,7 +12,7 @@ export class EventLog {
   readonly sessionId: string;
   private readonly memCap: number;
 
-  constructor(sessionId: string, dir: string, memCap = 5000) {
+  constructor(sessionId: string, dir: string, memCap = EVENT_LOG_MEM_CAP) {
     this.sessionId = sessionId;
     this.memCap = memCap;
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
@@ -36,7 +37,7 @@ export class EventLog {
     return this.since(0);
   }
 
-  static load(sessionId: string, dir: string, memCap = 5000): EventLog {
+  static load(sessionId: string, dir: string, memCap = EVENT_LOG_MEM_CAP): EventLog {
     const l = new EventLog(sessionId, dir, memCap);
     if (!existsSync(l.file)) return l;
     const raw = readFileSync(l.file, 'utf8');

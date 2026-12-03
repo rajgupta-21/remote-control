@@ -10,7 +10,8 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "test": "node --test --test-reporter=dot \"test/**/*.test.ts\""
+    "test": "node --test --test-reporter=dot \"test/**/*.test.ts\"",
+    "typecheck": "tsc -p ."
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "^2.12.1",
@@ -19,6 +20,7 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
-    "@types/ws": "^8.18.2"
+    "@types/ws": "^8.18.2",
+    "typescript": "5.7"
   }
 }

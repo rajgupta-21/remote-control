@@ -1,9 +1,8 @@
 import { existsSync, openSync, readSync, closeSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { BadRequest } from './errors.ts';
-
-export const READ_CAP = 256 * 1024;
-const HIDDEN = new Set(['.git', 'node_modules', '.DS_Store']);
+import type { DirEntry, FileEntry as Entry, ReadResult } from './types/index.ts';
+import { BINARY_SNIFF_BYTES, FILE_READ_CAP as READ_CAP, HIDDEN_ENTRIES as HIDDEN } from './constants/index.ts';
 
 /** Resolves `rel` under `root`, refusing anything (incl. via symlinks) that lands outside it. */
 export function safeResolve(root: string, rel: string): string {
@@ -16,8 +15,6 @@ export function safeResolve(root: string, rel: string): string {
   if (real !== rootReal && !real.startsWith(rootReal + sep)) throw new BadRequest('path is outside the project');
   return real;
 }
-
-export type Entry = { name: string; path: string; dir: boolean; size?: number };
 
 export function listFiles(root: string, rel: string): Entry[] {
   const abs = safeResolve(root, rel);
@@ -41,7 +38,7 @@ export function listFiles(root: string, rel: string): Entry[] {
   return out.sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
 }
 
-export function readText(root: string, rel: string): { text: string; truncated: boolean; binary?: boolean } {
+export function readText(root: string, rel: string): ReadResult {
   const abs = safeResolve(root, rel);
   const size = statSync(abs).size;
   const buf = Buffer.alloc(Math.min(size, READ_CAP));
@@ -51,12 +48,12 @@ export function readText(root: string, rel: string): { text: string; truncated: 
   } finally {
     closeSync(fd);
   }
-  if (buf.subarray(0, 8192).includes(0)) return { text: '', truncated: false, binary: true };
+  if (buf.subarray(0, BINARY_SNIFF_BYTES).includes(0)) return { text: '', truncated: false, binary: true };
   return { text: buf.toString('utf8'), truncated: size > READ_CAP };
 }
 
 /** Folder browser for "New session": visible subfolders of an absolute path. */
-export function listDirs(abs: string): { name: string; path: string }[] {
+export function listDirs(abs: string): DirEntry[] {
   if (!isAbsolute(abs)) throw new BadRequest('path must be absolute');
   return readdirSync(abs, { withFileTypes: true })
     .filter((d) => !d.name.startsWith('.') && d.name !== 'node_modules')

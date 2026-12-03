@@ -9,7 +9,7 @@ export function tempHome(): string {
 }
 
 import { spawn } from 'node:child_process';
-import type { CliAdapter } from '../src/adapters/types.ts';
+import type { CliAdapter } from '../src/types/index.ts';
 
 const FAKE = join(import.meta.dirname, 'fake-agent.ts');
 export const fakeAdapter: CliAdapter = {

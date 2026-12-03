@@ -3,22 +3,19 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'n
 import { homedir, hostname } from 'node:os';
 import { join } from 'node:path';
 
-export type Config = {
-  machineId: string;
-  name: string;
-  token: string;
-  port: number;
-  recentProjects: string[];
-};
+import type { Config } from './types/index.ts';
+import { CONFIG_FILE, DEFAULT_PORT, RC_HOME_DIRNAME } from './constants/index.ts';
+
+export type { Config };
 
 export function rcHome(): string {
-  const dir = process.env.RC_HOME || join(homedir(), '.remote-control');
+  const dir = process.env.RC_HOME || join(homedir(), RC_HOME_DIRNAME);
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
   return dir;
 }
 
 function configPath(): string {
-  return join(rcHome(), 'config.json');
+  return join(rcHome(), CONFIG_FILE);
 }
 
 export function loadConfig(): Config {
@@ -29,7 +26,7 @@ export function loadConfig(): Config {
       machineId: c.machineId ?? randomUUID(),
       name: c.name ?? defaultName(),
       token: c.token ?? randomBytes(32).toString('hex'),
-      port: c.port ?? 7420,
+      port: c.port ?? DEFAULT_PORT,
       recentProjects: c.recentProjects ?? [],
     };
   }
@@ -37,7 +34,7 @@ export function loadConfig(): Config {
     machineId: randomUUID(),
     name: defaultName(),
     token: randomBytes(32).toString('hex'),
-    port: 7420,
+    port: DEFAULT_PORT,
     recentProjects: [],
   };
   saveConfig(c);

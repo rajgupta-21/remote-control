@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { DIFF_CAP } from '../src/constants/index.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
@@ -78,5 +79,5 @@ test('diff of an untracked file is all additions; huge diffs are truncated', asy
   writeFileSync(join(d, 'big.txt'), 'x'.repeat(100) + '\n'.repeat(1) + ('y'.repeat(99) + '\n').repeat(3000));
   const big = await diff(d, 'big.txt');
   assert.equal(big.truncated, true);
-  assert.ok(big.diff.length <= 256 * 1024);
+  assert.ok(big.diff.length <= DIFF_CAP);
 });

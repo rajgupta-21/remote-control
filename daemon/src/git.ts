@@ -2,16 +2,10 @@ import { execFile } from 'node:child_process';
 import { unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 
-export type ChangeFile = {
-  path: string;
-  status: 'M' | 'A' | 'D' | 'R' | '?';
-  added: number;
-  removed: number;
-  fromSession: boolean;
-  hadPriorChanges: boolean;
-};
+import type { ChangeFile, DiffResult } from './types/index.ts';
+import { DIFF_CAP } from './constants/index.ts';
 
-export const DIFF_CAP = 256 * 1024;
+export type { ChangeFile };
 
 function git(cwd: string, args: string[], okCodes = [0]): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -99,7 +93,7 @@ export async function changes(cwd: string, touched: Set<string>, prior: Set<stri
   return out.sort((a, b) => Number(b.fromSession) - Number(a.fromSession) || a.path.localeCompare(b.path));
 }
 
-export async function diff(cwd: string, path: string): Promise<{ diff: string; truncated: boolean }> {
+export async function diff(cwd: string, path: string): Promise<DiffResult> {
   const tracked = (await git(cwd, ['ls-files', '--', path])).trim() !== '';
   const text = tracked
     ? await git(cwd, ['diff', 'HEAD', '--', path]).catch(() => git(cwd, ['diff', '--', path]))

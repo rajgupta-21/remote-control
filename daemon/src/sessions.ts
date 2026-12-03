@@ -1,54 +1,25 @@
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { basename, isAbsolute, relative } from 'node:path';
-import { AcpAgent, Unsupported, type PermissionReq } from './acp.ts';
-import type { CliAdapter } from './adapters/types.ts';
+import { AcpAgent } from './acp.ts';
 import { EventLog } from './eventlog.ts';
-import { decide, ruleFor, type AskBefore } from './policy.ts';
+import { decide, ruleFor } from './policy.ts';
 import * as git from './git.ts';
+import { ConflictError, NotFound, Unsupported } from './errors.ts';
+import type {
+  AcpPermissionReq as PermissionReq,
+  CliAdapter,
+  CreateSessionOpts as CreateOpts,
+  PermissionRequest,
+  SessionState,
+  SessionSummary,
+} from './types/index.ts';
+import { ACTIVE_STATES, EDIT_TOOL_KINDS as EDIT_KINDS, IDLE_TIMEOUT_MS, TITLE_MAX_CHARS } from './constants/index.ts';
 
-export class ConflictError extends Error {
-  override name = 'ConflictError';
-}
-export class NotFound extends Error {
-  override name = 'NotFound';
-}
+export { ConflictError, NotFound };
+export type { SessionState, PermissionRequest, SessionSummary };
 
-export type SessionState = 'starting' | 'working' | 'needs_you' | 'idle' | 'done' | 'error' | 'ended';
-
-export type PermissionRequest = {
-  requestId: string;
-  toolCallId: string;
-  title: string;
-  kind: string;
-  detail?: string;
-  options: { optionId: string; name: string; kind: string }[];
-};
-
-export type SessionSummary = {
-  id: string;
-  title: string;
-  cwd: string;
-  project: string;
-  branch?: string;
-  cli: string;
-  model?: string;
-  agent?: string;
-  askBefore: AskBefore;
-  state: SessionState;
-  createdAt: string;
-  updatedAt: string;
-  lastSeq: number;
-  added: number;
-  removed: number;
-  filesChanged: number;
-  pendingPermission?: PermissionRequest;
-};
-
-export type CreateOpts = { cwd: string; cli: string; model?: string; agent?: string; askBefore: AskBefore; prompt?: string };
-
-const EDIT_KINDS = new Set(['edit', 'delete', 'move']);
-const ACTIVE: SessionState[] = ['working', 'needs_you'];
+const ACTIVE: readonly SessionState[] = ACTIVE_STATES;
 
 type Sess = {
   summary: SessionSummary;
@@ -77,7 +48,7 @@ export class SessionManager extends EventEmitter {
     super();
     this.adapters = o.adapters;
     this.dir = o.dir;
-    this.idleMs = o.idleMs ?? 3_600_000;
+    this.idleMs = o.idleMs ?? IDLE_TIMEOUT_MS;
   }
 
   list(): SessionSummary[] {
@@ -113,7 +84,7 @@ export class SessionManager extends EventEmitter {
     const s: Sess = {
       summary: {
         id,
-        title: o.prompt ? o.prompt.trim().slice(0, 60) : basename(o.cwd),
+        title: o.prompt ? o.prompt.trim().slice(0, TITLE_MAX_CHARS) : basename(o.cwd),
         cwd: o.cwd,
         project: basename(o.cwd),
         branch: await git.branch(o.cwd),
@@ -195,7 +166,8 @@ export class SessionManager extends EventEmitter {
       this.setState(s, r.stopReason === 'end_turn' ? 'done' : 'idle');
     } catch (e) {
       s.turn = false;
-      if (s.summary.state !== 'error' && s.summary.state !== 'ended') {
+      const now = s.summary.state as SessionState; // may have changed while awaiting (exit handler)
+      if (now !== 'error' && now !== 'ended') {
         const msg = (e as Error).message;
         this.append(s, { kind: 'error', message: /closed|exited/i.test(msg) ? 'The coding agent stopped unexpectedly.' : msg });
         this.setState(s, 'error');

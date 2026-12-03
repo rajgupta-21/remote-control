@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { FILE_READ_CAP } from '../src/constants/index.ts';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -40,7 +41,7 @@ test('readText truncates at 256 KB and flags binary', () => {
   writeFileSync(join(r, 'big.txt'), 'a'.repeat(300 * 1024));
   const big = readText(r, 'big.txt');
   assert.equal(big.truncated, true);
-  assert.equal(big.text.length, 256 * 1024);
+  assert.equal(big.text.length, FILE_READ_CAP);
   writeFileSync(join(r, 'bin'), Buffer.from([1, 2, 0, 3]));
   assert.equal(readText(r, 'bin').binary, true);
   assert.deepEqual(readText(r, 'README.md'), { text: 'hi', truncated: false });

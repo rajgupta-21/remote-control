@@ -1,10 +1,10 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-export type UsageDay = { date: string; credits?: number; prompts: number; toolCalls: number; filesChanged: number; activeMinutes: number };
+import type { UsageDay } from './types/index.ts';
+import { ACTIVE_STATES, EDIT_TOOL_KINDS as EDIT } from './constants/index.ts';
 
-const ACTIVE = new Set(['working', 'needs_you']);
-const EDIT = new Set(['edit', 'delete', 'move']);
+const ACTIVE = new Set<string>(ACTIVE_STATES);
 
 function localDate(ts: number): string {
   const d = new Date(ts);

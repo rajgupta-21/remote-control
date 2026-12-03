@@ -4,26 +4,26 @@ import { statSync } from 'node:fs';
 import { basename } from 'node:path';
 import { homedir } from 'node:os';
 import { WebSocketServer, WebSocket } from 'ws';
-import type { Config } from './config.ts';
 import { saveConfig } from './config.ts';
 import type { SessionManager } from './sessions.ts';
 import type { Awake } from './awake.ts';
-import type { CliAdapter, CliInfo } from './adapters/types.ts';
 import * as git from './git.ts';
-
-import { BadRequest } from './errors.ts';
+import { BadRequest, RcError } from './errors.ts';
 import { listDirs, listFiles, readText, safeResolve } from './files.ts';
 import { usageDays } from './usage.ts';
-export class RcError extends Error {
-  readonly code: string;
-  readonly extra: object;
-  constructor(code: string, message: string, extra: object = {}) {
-    super(message);
-    this.code = code;
-    this.extra = extra;
-  }
-}
+import type { CliAdapter, CliInfo, Config, Machine } from './types/index.ts';
+import {
+  CLI_DETECT_CACHE_MS,
+  CLOSE_BAD_JSON,
+  CLOSE_UNAUTHORIZED,
+  MAX_RECENT_PROJECTS,
+  USAGE_DEFAULT_DAYS,
+  USAGE_MAX_DAYS,
+  WS_MAX_PAYLOAD,
+  WS_PATH,
+} from './constants/index.ts';
 
+export { RcError };
 export type ServerDeps = { config: Config; sessions: SessionManager; awake: Awake; adapters: CliAdapter[]; hosts: string[] };
 export type Handler = (msg: any, ctx: ServerDeps) => Promise<object | void>;
 
@@ -50,8 +50,8 @@ export async function startServer(deps: ServerDeps): Promise<{ port: number; clo
   const clients = new Set<WebSocket>();
   let cliCache: { at: number; list: CliInfo[] } | null = null;
 
-  async function machine() {
-    if (!cliCache || Date.now() - cliCache.at > 60_000) {
+  async function machine(): Promise<Machine> {
+    if (!cliCache || Date.now() - cliCache.at > CLI_DETECT_CACHE_MS) {
       cliCache = { at: Date.now(), list: await Promise.all(adapters.map((a) => a.detect())) };
     }
     return { id: config.machineId, name: config.name, clis: cliCache.list, awake: awake.status() };
@@ -92,7 +92,7 @@ export async function startServer(deps: ServerDeps): Promise<{ port: number; clo
       }
       const askBefore = ['everything', 'risky', 'nothing'].includes(m.askBefore) ? m.askBefore : 'risky';
       const session = await sessions.create({ cwd, cli: String(m.cli ?? 'kiro'), model: m.model, agent: m.agent, askBefore, prompt: m.prompt });
-      config.recentProjects = [cwd, ...config.recentProjects.filter((p) => p !== cwd)].slice(0, 10);
+      config.recentProjects = [cwd, ...config.recentProjects.filter((p) => p !== cwd)].slice(0, MAX_RECENT_PROJECTS);
       saveConfig(config);
       return { session };
     },
@@ -132,7 +132,7 @@ export async function startServer(deps: ServerDeps): Promise<{ port: number; clo
     listFiles: async (m) => ({ entries: listFiles(sess(m).cwd, String(m.path ?? '')) }),
     readFile: async (m) => readText(sess(m).cwd, String(m.path ?? '')),
     listDirs: async (m) => ({ dirs: listDirs(String(m.path || homedir())) }),
-    getUsage: async (m) => ({ days: usageDays(sessions.dir, Math.min(Math.max(Number(m.days) || 7, 1), 90)) }),
+    getUsage: async (m) => ({ days: usageDays(sessions.dir, Math.min(Math.max(Number(m.days) || USAGE_DEFAULT_DAYS, 1), USAGE_MAX_DAYS)) }),
     discard: async (m) => {
       const s = sess(m);
       const touched = sessions.touched(s.id);
@@ -155,14 +155,14 @@ export async function startServer(deps: ServerDeps): Promise<{ port: number; clo
       try {
         msg = JSON.parse(String(data));
       } catch {
-        return ws.close(4400, 'bad json');
+        return ws.close(CLOSE_BAD_JSON, 'bad json');
       }
       const id = msg?.id;
       if (!authed) {
-        if (msg?.type !== 'hello') return ws.close(4401, 'hello first');
+        if (msg?.type !== 'hello') return ws.close(CLOSE_UNAUTHORIZED, 'hello first');
         if (!tokenOk(msg.token, config.token)) {
           send(ws, { replyTo: id, ok: false, error: { code: 'unauthorized', message: 'This phone is not paired with this computer.' } });
-          return ws.close(4401, 'unauthorized');
+          return ws.close(CLOSE_UNAUTHORIZED, 'unauthorized');
         }
         authed = true;
         const m = await machine();
@@ -196,7 +196,7 @@ export async function startServer(deps: ServerDeps): Promise<{ port: number; clo
     const http = createServer((_req, res) => {
       res.writeHead(404).end();
     });
-    const wss = new WebSocketServer({ server: http, path: '/v1', maxPayload: 1024 * 1024 });
+    const wss = new WebSocketServer({ server: http, path: WS_PATH, maxPayload: WS_MAX_PAYLOAD });
     wss.on('connection', onConnection);
     socketServers.push(wss);
     await new Promise<void>((resolve, reject) => {
