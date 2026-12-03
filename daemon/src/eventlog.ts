@@ -8,8 +8,12 @@ export class EventLog {
   lastSeq = 0;
   private mem: Logged[] = [];
   private readonly file: string;
+  readonly sessionId: string;
+  private readonly memCap: number;
 
-  constructor(readonly sessionId: string, dir: string, private readonly memCap = 5000) {
+  constructor(sessionId: string, dir: string, memCap = 5000) {
+    this.sessionId = sessionId;
+    this.memCap = memCap;
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
     this.file = join(dir, `${sessionId}.jsonl`);
   }
