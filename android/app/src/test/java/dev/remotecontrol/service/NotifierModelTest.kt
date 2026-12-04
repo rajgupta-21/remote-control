@@ -1,0 +1,64 @@
+package dev.remotecontrol.service
+
+import dev.remotecontrol.model.AppState
+import dev.remotecontrol.model.NotifyPrefs
+import dev.remotecontrol.model.PermOption
+import dev.remotecontrol.model.PermissionRequest
+import dev.remotecontrol.model.SessionState
+import dev.remotecontrol.model.SessionSummary
+import dev.remotecontrol.model.SessionUi
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class NotifierModelTest {
+    private val req = PermissionRequest("r1", "t", "npm test", "execute", "npm test", listOf(PermOption("a", "Allow", "allow_once")))
+    private fun st(state: SessionState, pending: PermissionRequest? = null, error: String? = null) = AppState(
+        sessions = mapOf("s1" to SessionUi(SessionSummary("s1", "Fix bug", "/p", "p", cli = "kiro", state = state, createdAt = "", updatedAt = "", added = 4, removed = 1), pending = pending, lastError = error)),
+    )
+    private val all = NotifyPrefs(approval = true, done = true, fail = true)
+
+    @Test fun newPendingNotifiesApproval() {
+        val n = notificationFor(st(SessionState.working), st(SessionState.needs_you, req), all)
+        assertEquals(listOf(Note.Approval("s1", "Fix bug", req)), n)
+    }
+
+    @Test fun clearedPendingCancels() {
+        assertEquals(listOf(Note.Cancel("s1")), notificationFor(st(SessionState.needs_you, req), st(SessionState.working), all))
+    }
+
+    @Test fun workingToDoneNotifiesFinishedOnlyWhenEnabled() {
+        assertEquals(listOf(Note.Finished("s1", "Fix bug", 4, 1)), notificationFor(st(SessionState.working), st(SessionState.done), all))
+        assertTrue(notificationFor(st(SessionState.working), st(SessionState.done), all.copy(done = false)).isEmpty())
+    }
+
+    @Test fun errorNotifiesOnlyWhenEnabled() {
+        assertEquals(listOf(Note.Failed("s1", "Fix bug", "boom")), notificationFor(st(SessionState.working), st(SessionState.error, error = "boom"), all))
+        assertTrue(notificationFor(st(SessionState.working), st(SessionState.error, error = "boom"), all.copy(fail = false)).isEmpty())
+    }
+
+    @Test fun identicalStateProducesNothing() {
+        val s = st(SessionState.needs_you, req)
+        assertTrue(notificationFor(s, s, all).isEmpty())
+    }
+
+    @Test fun approvalDisabledStillCancelsButDoesNotPost() {
+        assertTrue(notificationFor(st(SessionState.working), st(SessionState.needs_you, req), all.copy(approval = false)).isEmpty())
+    }
+}
+
+class NotifierReplayTest {
+    private fun ui(state: SessionState, lastSeq: Long, synced: Long) = AppState(
+        sessions = mapOf("s1" to SessionUi(SessionSummary("s1", "Old task", "/p", "p", cli = "kiro", state = state, createdAt = "", updatedAt = ""), lastSeq = lastSeq, syncedSeq = synced)),
+    )
+
+    @Test fun replayingHistoryAfterColdStartPostsNothing() {
+        val n = notificationFor(ui(SessionState.working, 10, 42), ui(SessionState.done, 11, 42), NotifyPrefs(true, true, true))
+        assertTrue(n.isEmpty())
+    }
+
+    @Test fun liveEventsAfterCatchUpStillNotify() {
+        val n = notificationFor(ui(SessionState.working, 42, 42), ui(SessionState.done, 43, 42), NotifyPrefs(true, true, true))
+        assertEquals(1, n.size)
+    }
+}

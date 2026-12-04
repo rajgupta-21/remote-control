@@ -1,0 +1,13 @@
+{"type":"event","sessionId":"s1","seq":1,"event":{"kind":"state","state":"starting","summary":{"id":"s1","title":"t","cwd":"/p","project":"p","cli":"kiro","askBefore":"risky","state":"starting","createdAt":"x","updatedAt":"x","lastSeq":0,"added":0,"removed":0,"filesChanged":0}}}
+{"type":"event","sessionId":"s1","seq":2,"event":{"kind":"user","text":"Fix the refresh flow"}}
+{"type":"event","sessionId":"s1","seq":3,"event":{"kind":"acp","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Looking"}}}}
+{"type":"event","sessionId":"s1","seq":4,"event":{"kind":"acp","update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Read refresh.ts","kind":"read","status":"in_progress","locations":[{"path":"/p/src/refresh.ts"}]}}}
+{"type":"event","sessionId":"s1","seq":5,"event":{"kind":"acp","update":{"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"completed"}}}
+{"type":"event","sessionId":"s1","seq":6,"event":{"kind":"permission","request":{"requestId":"r1","toolCallId":"t2","title":"npm test","kind":"execute","options":[{"optionId":"a","name":"Allow","kind":"allow_once"}]}}}
+{"type":"event","sessionId":"s1","seq":7,"event":{"kind":"permission_resolved","requestId":"r1","optionId":"a","by":"phone"}}
+{"type":"event","sessionId":"s1","seq":8,"event":{"kind":"changes","files":[{"path":"src/refresh.ts","status":"M","added":6,"removed":2,"fromSession":true,"hadPriorChanges":false}]}}
+{"type":"event","sessionId":"s1","seq":9,"event":{"kind":"turn_end","stopReason":"end_turn"}}
+{"type":"event","sessionId":"s1","seq":10,"event":{"kind":"error","message":"The coding agent stopped unexpectedly."}}
+{"type":"event","sessionId":null,"seq":0,"event":{"kind":"machine","machine":{"id":"m1","name":"MacBook Pro","clis":[],"awake":{"holding":false,"lidSleepDisabled":false}}}}
+{"type":"event","sessionId":"s1","seq":11,"event":{"kind":"permission_resolved","requestId":"r2","optionId":null,"by":"cancel"}}
+{"type":"event","sessionId":"s1","seq":12,"event":{"kind":"something_new","x":1}}

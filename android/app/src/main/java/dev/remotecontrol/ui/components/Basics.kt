@@ -1,0 +1,145 @@
+package dev.remotecontrol.ui.components
+
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import dev.remotecontrol.R
+import dev.remotecontrol.model.SessionState
+import dev.remotecontrol.ui.theme.Rc
+import dev.remotecontrol.ui.theme.RcType
+
+@Composable
+fun RcIcon(@DrawableRes res: Int, tint: Color = Rc.soft, size: Dp = Rc.icon, modifier: Modifier = Modifier) {
+    Icon(painterResource(res), contentDescription = null, tint = tint, modifier = modifier.size(size))
+}
+
+/** The one status language: indigo + halo working, amber + halo needs you, mint done, faint idle, coral failed. */
+@Composable
+fun StatusDot(state: SessionState, modifier: Modifier = Modifier) {
+    val (color, halo) = when (state) {
+        SessionState.working, SessionState.starting -> Rc.accent to Rc.accentWash
+        SessionState.needs_you -> Rc.amber to Rc.amberWash
+        SessionState.done -> Rc.mint to null
+        SessionState.error -> Rc.coral to null
+        SessionState.idle, SessionState.ended -> Rc.faint to null
+    }
+    Box(modifier.size(12.dp), contentAlignment = Alignment.Center) {
+        if (halo != null) Box(Modifier.size(12.dp).clip(CircleShape).background(halo))
+        Box(Modifier.size(6.dp).clip(CircleShape).background(color))
+    }
+}
+
+@Composable
+fun SectionTitle(text: String, modifier: Modifier = Modifier) {
+    Text(text, style = RcType.section13, modifier = modifier.padding(start = Rc.gutter, end = Rc.gutter, top = 18.dp, bottom = 8.dp))
+}
+
+/** One raised surface per group; items separated by hairlines. */
+@Composable
+fun Group(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Column(modifier.padding(horizontal = Rc.gutter).fillMaxWidth().clip(RoundedCornerShape(Rc.groupRadius)).background(Rc.raised), content = content)
+}
+
+@Composable
+fun GroupItem(
+    title: String,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    divider: Boolean = false,
+    titleColor: Color = Rc.text,
+    mono: Boolean = false,
+    leading: (@Composable () -> Unit)? = null,
+    trailing: (@Composable RowScope.() -> Unit)? = null,
+    onClick: (() -> Unit)? = null,
+) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .drawBehind { if (divider) drawLine(Rc.hair, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) }
+            .padding(horizontal = Rc.itemPadH, vertical = Rc.itemPadV),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(11.dp),
+    ) {
+        leading?.invoke()
+        Column(Modifier.weight(1f)) {
+            Text(title, style = (if (mono) RcType.mono11 else RcType.label13).copy(color = titleColor), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            subtitle?.let { Text(it, style = RcType.small11_5, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+        trailing?.invoke(this)
+    }
+}
+
+@Composable
+fun DeltaText(added: Int?, removed: Int?, modifier: Modifier = Modifier) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (added != null && added > 0) Text("+$added", style = RcType.small11_5.copy(color = Rc.mint))
+        if (removed != null && removed > 0) Text("−$removed", style = RcType.small11_5.copy(color = Rc.coral))
+    }
+}
+
+/** Tiny add/remove ratio bar used in the Changes list. */
+@Composable
+fun RatioBar(added: Int, removed: Int, modifier: Modifier = Modifier) {
+    val total = (added + removed).coerceAtLeast(1)
+    Row(modifier.width(46.dp).height(3.dp).clip(RoundedCornerShape(3.dp)).background(Rc.hair)) {
+        if (added > 0) Box(Modifier.weight(added.toFloat() / total).height(3.dp).background(Rc.mint))
+        if (removed > 0) Box(Modifier.weight(removed.toFloat() / total).height(3.dp).background(Rc.coral))
+    }
+}
+
+@Composable
+fun EmptyState(text: String, modifier: Modifier = Modifier) {
+    Text(text, style = RcType.body13.copy(color = Rc.faint), modifier = modifier.padding(Rc.gutter))
+}
+
+@Composable
+fun TopBar(title: String, subtitle: String? = null, onBack: (() -> Unit)? = null, actions: @Composable RowScope.() -> Unit = {}) {
+    Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (onBack != null) IconBox(R.drawable.ic_back, onBack) else Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
+            Text(title, style = RcType.label13.copy(fontSize = RcType.label13.fontSize * 1.04f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            subtitle?.let { Text(it, style = RcType.small11_5, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+        actions()
+    }
+}
+
+@Composable
+fun IconBox(@DrawableRes res: Int, onClick: () -> Unit, tint: Color = Rc.soft) {
+    Box(Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        RcIcon(res, tint)
+    }
+}
+
+@Composable
+fun ScreenTitle(text: String, modifier: Modifier = Modifier) {
+    Text(text, style = RcType.title22, modifier = modifier.padding(horizontal = Rc.gutter).padding(top = 8.dp))
+}

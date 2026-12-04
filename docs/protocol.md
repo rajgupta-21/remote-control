@@ -8,7 +8,9 @@ One WebSocket per phone: `ws://<tailscale-ip>:<port>/v1`. Every frame is one UTF
 - Daemon → client reply: `{"replyTo": <int>, "ok": true, ...result}` or `{"replyTo": <int>, "ok": false, "error": {"code": "<code>", "message": "<text>"}}`
 - Daemon → client event: `{"type": "event", "sessionId": "<id>"|null, "seq": <int>, "event": {...}}` — `seq` increases by 1 per session, starting at 1. Machine-level events use `sessionId: null` and are not sequenced (`seq: 0`).
 
-Error codes: `unauthorized`, `bad_request`, `not_found`, `conflict`, `unsupported`, `cli_error`, `internal`.
+Error codes: `unauthorized`, `bad_request`, `not_found`, `conflict`, `unsupported`, `cli_error`, `internal`. Error objects may carry extra fields, e.g. `paths: string[]` on `discard` conflicts.
+
+State notes: a turn that ends with ACP stopReason `end_turn` moves the session to `done`; other stop reasons (e.g. `cancelled`) move it to `idle`. Both accept new prompts. `turn_end` is always sent after that turn's `changes` event.
 
 ## Handshake
 
@@ -38,7 +40,7 @@ UsageDay       { date: "YYYY-MM-DD", credits?: number, prompts: int, toolCalls: 
 |---|---|---|
 | `hello` | token, protocol, lastSeq | machine, sessions |
 | `listProjects` | — | `projects: {path, name, lastUsed?}[]` (recent cwd's + immediate subfolders of `~/` configured roots) |
-| `listDirs` | path | `dirs: {name, path}[]` (folder browser for New session) |
+| `listDirs` | path (absolute; empty = home) | `dirs: {name, path}[]` (folder browser for New session) |
 | `listSessions` | — | `sessions: SessionSummary[]` |
 | `listSaved` | — | `saved: SavedSession[]` (kiro history) |
 | `newSession` | cwd, cli, model?, agent?, askBefore, prompt? | `session: SessionSummary` |
@@ -48,6 +50,7 @@ UsageDay       { date: "YYYY-MM-DD", credits?: number, prompts: int, toolCalls: 
 | `endSession` | sessionId | — |
 | `permission` | sessionId, requestId, optionId | — ; error `conflict` if already answered |
 | `setModel` / `setAgent` | sessionId, value | — or `unsupported` |
+| `agentInfo` | sessionId | `info: {modes?, configOptions?, models?} \| null` (what the CLI offers for the model/agent pickers) |
 | `getChanges` | sessionId | `files: ChangeFile[], otherSessionInRepo: bool` |
 | `getDiff` | sessionId, path | `diff: string` (unified, capped at 256 KB; `truncated: bool`) |
 | `listFiles` | sessionId, path | `entries: {name, path, dir: bool, size?: int}[]` |

@@ -1,0 +1,174 @@
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { SessionManager, ConflictError, relInside } from '../src/sessions.ts';
+import { fakeAdapter, until } from './helpers.ts';
+
+const managers: SessionManager[] = [];
+after(() => managers.forEach((m) => m.endAll()));
+
+function setup(idleMs?: number) {
+  const m = new SessionManager({ adapters: [fakeAdapter], dir: mkdtempSync(join(tmpdir(), 'rc-sess-')), idleMs });
+  managers.push(m);
+  const events: { id: string; seq: number; event: any }[] = [];
+  m.on('event', (id, seq, event) => events.push({ id, seq, event }));
+  const activity: boolean[] = [];
+  m.on('activity', (a) => activity.push(a));
+  const cwd = mkdtempSync(join(tmpdir(), 'rc-cwd-'));
+  return { m, events, activity, cwd };
+}
+
+const states = (ev: { event: any }[]) => ev.filter((e) => e.event.kind === 'state').map((e) => e.event.state);
+
+test('echo: user, acp chunk, turn_end; states starting → working → done', async () => {
+  const { m, events, activity, cwd } = setup();
+  const s = await m.create({ cwd, cli: 'fake', askBefore: 'risky', prompt: 'echo hi' });
+  await until(() => events.some((e) => e.event.kind === 'turn_end'));
+  const kinds = events.map((e) => e.event.kind).filter((k) => k !== 'state');
+  assert.deepEqual(kinds, ['user', 'acp', 'turn_end']);
+  assert.deepEqual(states(events), ['starting', 'working', 'done']);
+  assert.deepEqual(events.map((e) => e.seq), events.map((_, i) => i + 1));
+  assert.deepEqual(activity, [true, false]);
+  assert.equal(s.title, 'echo hi');
+  m.end(s.id);
+});
+
+test('risky + execute → needs_you; answer resolves; second answer conflicts', async () => {
+  const { m, events, cwd } = setup();
+  const s = await m.create({ cwd, cli: 'fake', askBefore: 'risky' });
+  m.prompt(s.id, 'run ls');
+  await until(() => m.get(s.id)!.state === 'needs_you');
+  const perm = events.find((e) => e.event.kind === 'permission')!.event.request;
+  assert.equal(perm.kind, 'execute');
+  assert.equal(m.get(s.id)!.pendingPermission?.requestId, perm.requestId);
+  m.answer(s.id, perm.requestId, 'allow');
+  assert.throws(() => m.answer(s.id, perm.requestId, 'allow'), ConflictError);
+  await until(() => events.some((e) => e.event.kind === 'turn_end'));
+  const resolved = events.find((e) => e.event.kind === 'permission_resolved')!.event;
+  assert.equal(resolved.by, 'phone');
+  const text = events.filter((e) => e.event.kind === 'acp').map((e) => e.event.update.content?.text);
+  assert.ok(text.includes('chose:allow'));
+  m.end(s.id);
+});
+
+test('nothing → policy answers without needs_you', async () => {
+  const { m, events, cwd } = setup();
+  const s = await m.create({ cwd, cli: 'fake', askBefore: 'nothing', prompt: 'run ls' });
+  await until(() => events.some((e) => e.event.kind === 'turn_end'));
+  assert.ok(!states(events).includes('needs_you'));
+  assert.equal(events.find((e) => e.event.kind === 'permission_resolved')!.event.by, 'policy');
+  m.end(s.id);
+});
+
+test('allow_always adds a rule so the next identical command is auto-allowed', async () => {
+  const { m, events, cwd } = setup();
+  const s = await m.create({ cwd, cli: 'fake', askBefore: 'risky' });
+  m.prompt(s.id, 'run npm test');
+  await until(() => m.get(s.id)!.state === 'needs_you');
+  m.answer(s.id, m.get(s.id)!.pendingPermission!.requestId, 'always');
+  await until(() => events.filter((e) => e.event.kind === 'turn_end').length === 1);
+  await m.prompt(s.id, 'run npm build');
+  await until(() => events.filter((e) => e.event.kind === 'turn_end').length === 2);
+  const byPolicy = events.filter((e) => e.event.kind === 'permission_resolved' && e.event.by === 'policy');
+  assert.equal(byPolicy.length, 1);
+  m.end(s.id);
+});
+
+test('edit tracks touched files and emits a changes event', async () => {
+  const { m, events, cwd } = setup();
+  const s = await m.create({ cwd, cli: 'fake', askBefore: 'nothing', prompt: 'edit f.txt' });
+  await until(() => events.some((e) => e.event.kind === 'turn_end'));
+  assert.deepEqual([...m.touched(s.id)], ['f.txt']);
+  assert.ok(events.some((e) => e.event.kind === 'changes'));
+  m.end(s.id);
+});
+
+test('crash mid-turn → error, pending cancelled, activity false', async () => {
+  const { m, events, activity, cwd } = setup();
+  const s = await m.create({ cwd, cli: 'fake', askBefore: 'risky', prompt: 'crash' });
+  await until(() => m.get(s.id)!.state === 'error');
+  assert.ok(events.some((e) => e.event.kind === 'error'));
+  assert.equal(activity.at(-1), false);
+});
+
+test('idle timeout stops the agent; without loadSession the session ends', async () => {
+  const { m, cwd } = setup(50);
+  const s = await m.create({ cwd, cli: 'fake', askBefore: 'risky', prompt: 'echo hi' });
+  await until(() => m.get(s.id)!.state === 'ended');
+  await assert.rejects(m.prompt(s.id, 'echo again'), /ended/);
+});
+
+test('log(id) replays everything that was emitted', async () => {
+  const { m, events, cwd } = setup();
+  const s = await m.create({ cwd, cli: 'fake', askBefore: 'risky', prompt: 'echo hi' });
+  await until(() => events.some((e) => e.event.kind === 'turn_end'));
+  assert.equal(m.log(s.id).since(0).length, events.length);
+  m.end(s.id);
+});
+
+test('turn_end comes after the changes event for that turn', async () => {
+  const { m, events, cwd } = setup();
+  for (let i = 0; i < 5; i++) {
+    const s = await m.create({ cwd, cli: 'fake', askBefore: 'nothing', prompt: `edit f${i}.txt` });
+    await until(() => events.some((e) => e.id === s.id && e.event.kind === 'turn_end'));
+    const kinds = events.filter((e) => e.id === s.id).map((e) => e.event.kind);
+    assert.ok(kinds.indexOf('changes') > -1 && kinds.indexOf('changes') < kinds.indexOf('turn_end'), kinds.join(','));
+  }
+});
+
+test('a session created without a prompt is idle, not starting', async () => {
+  const { m, cwd } = setup();
+  const s = await m.create({ cwd, cli: 'fake', askBefore: 'risky' });
+  assert.equal(m.get(s.id)!.state, 'idle');
+  m.end(s.id);
+});
+
+test('end() cancels pending permissions so they cannot be answered or re-notified', async () => {
+  const { m, events, cwd } = setup();
+  const s = await m.create({ cwd, cli: 'fake', askBefore: 'risky' });
+  m.prompt(s.id, 'run ls').catch(() => {});
+  await until(() => m.get(s.id)!.state === 'needs_you');
+  const rid = m.get(s.id)!.pendingPermission!.requestId;
+  m.end(s.id);
+  assert.equal(m.get(s.id)!.pendingPermission, undefined);
+  assert.ok(events.some((e) => e.event.kind === 'permission_resolved' && e.event.by === 'cancel'));
+  assert.throws(() => m.answer(s.id, rid, 'allow'), ConflictError);
+});
+
+test('two prompts racing on an idled-out session revive one agent; the second is rejected', async () => {
+  process.env.FAKE_LOAD = '1';
+  try {
+    let spawns = 0;
+    const counting = { ...fakeAdapter, spawn: (o: any) => { spawns++; return fakeAdapter.spawn(o); } };
+    const m = new SessionManager({ adapters: [counting], dir: mkdtempSync(join(tmpdir(), 'rc-sess-')), idleMs: 50 });
+    managers.push(m);
+    const cwd = mkdtempSync(join(tmpdir(), 'rc-cwd-'));
+    const s = await m.create({ cwd, cli: 'fake', askBefore: 'risky', prompt: 'echo a' });
+    await until(() => spawns === 1 && m.get(s.id)!.state === 'idle' && !(m as any).sessions.get(s.id).agent);
+    const results = await Promise.allSettled([m.prompt(s.id, 'echo b'), m.prompt(s.id, 'echo c')]);
+    assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1);
+    assert.equal(results.filter((r) => r.status === 'rejected' && (r as any).reason.name === 'ConflictError').length, 1);
+    assert.equal(spawns, 2);
+    m.end(s.id);
+  } finally {
+    delete process.env.FAKE_LOAD;
+  }
+});
+
+test('relInside keeps agent paths inside the project', () => {
+  assert.equal(relInside('/p', 'a/../../x'), undefined);
+  assert.equal(relInside('/p', '/p/a/../b.txt'), 'b.txt');
+  assert.equal(relInside('/p', '/etc/passwd'), undefined);
+  assert.equal(relInside('/p', '..env'), '..env');
+});
+
+test('ended sessions are forgotten after the TTL (logs stay on disk)', async () => {
+  const m = new SessionManager({ adapters: [fakeAdapter], dir: mkdtempSync(join(tmpdir(), 'rc-sess-')), endedTtlMs: 50 });
+  managers.push(m);
+  const s = await m.create({ cwd: mkdtempSync(join(tmpdir(), 'rc-cwd-')), cli: 'fake', askBefore: 'risky' });
+  m.end(s.id);
+  await until(() => m.get(s.id) === undefined);
+  assert.deepEqual(m.list(), []);
+});

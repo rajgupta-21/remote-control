@@ -1,0 +1,124 @@
+package dev.remotecontrol.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import dev.remotecontrol.model.Conn
+import dev.remotecontrol.pairing.ManualPairScreen
+import dev.remotecontrol.pairing.ScanScreen
+import dev.remotecontrol.state.Store
+import dev.remotecontrol.ui.components.BottomNav
+import dev.remotecontrol.ui.components.Tab
+import dev.remotecontrol.ui.screens.FolderPicker
+import dev.remotecontrol.ui.screens.HomeScreen
+import dev.remotecontrol.ui.screens.NewSessionSheet
+import dev.remotecontrol.ui.screens.SessionsScreen
+import dev.remotecontrol.ui.screens.SettingsScreen
+import dev.remotecontrol.ui.screens.session.SessionScreen
+import dev.remotecontrol.ui.theme.Rc
+import dev.remotecontrol.ui.theme.RcType
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import java.util.Optional
+
+object Routes {
+    const val HOME = "home"
+    const val SESSIONS = "sessions"
+    const val SETTINGS = "settings"
+    const val SESSION = "session/{id}"
+    const val PAIR = "pair"
+    const val PAIR_MANUAL = "pair/manual"
+    const val FOLDERS = "folders"
+    fun session(id: String) = "session/$id"
+}
+
+@Composable
+fun AppNav(startSession: String? = null) {
+    val nav = rememberNavController()
+    val state by Store.state.collectAsState()
+    val lastProject by Store.prefs.lastProject.collectAsState(initial = null)
+    val error by Store.errors.collectAsState()
+    var sheet by remember { mutableStateOf(false) }
+    var pickedProject by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val back by nav.currentBackStackEntryAsState()
+    val route = back?.destination?.route
+
+    LaunchedEffect(startSession) { startSession?.let { nav.navigate(Routes.session(it)) } }
+    LaunchedEffect(error) { if (error != null) { delay(3500); Store.errors.value = null } }
+
+    // Wait for the saved pairing before choosing the first screen, so a paired phone never flashes the scanner.
+    val loaded by remember { Store.prefs.pairing.map { Optional.ofNullable(it) } }.collectAsState(initial = null)
+    val saved = loaded ?: run { Box(Modifier.fillMaxSize().background(Rc.base)); return }
+    val start = if (saved.isPresent) Routes.HOME else Routes.PAIR
+    val open: (String) -> Unit = { id -> scope.launch { nav.navigate(Routes.session(id)) } }
+
+    Box(Modifier.fillMaxSize().background(Rc.base)) {
+        Column(Modifier.fillMaxSize()) {
+            NavHost(nav, startDestination = start, modifier = Modifier.weight(1f)) {
+                composable(Routes.HOME) { HomeScreen(state, pickedProject ?: lastProject, onOpen = open, onNewSession = { sheet = true }) }
+                composable(Routes.SESSIONS) { SessionsScreen(state, onOpen = open) }
+                composable(Routes.SETTINGS) { SettingsScreen(state, onPair = { nav.navigate(Routes.PAIR) }) }
+                composable(Routes.SESSION) { e -> SessionScreen(state, e.arguments?.getString("id") ?: "", onBack = { nav.popBackStack() }) }
+                composable(Routes.PAIR) {
+                    ScanScreen(
+                        onPaired = { p -> scope.launch { Store.pair(p); nav.goHome() } },
+                        onManual = { nav.navigate(Routes.PAIR_MANUAL) },
+                        onBack = if (state.conn is Conn.Unpaired) null else ({ nav.popBackStack() }),
+                    )
+                }
+                composable(Routes.PAIR_MANUAL) { ManualPairScreen(onPaired = { p -> scope.launch { Store.pair(p); nav.goHome() } }, onBack = { nav.popBackStack() }) }
+                composable(Routes.FOLDERS) { FolderPicker(onPick = { p -> pickedProject = p; nav.popBackStack(); sheet = true }, onBack = { nav.popBackStack() }) }
+            }
+            val tab = when (route) { Routes.HOME -> Tab.Home; Routes.SESSIONS -> Tab.Sessions; Routes.SETTINGS -> Tab.Settings; else -> null }
+            if (tab != null) BottomNav(tab) { t ->
+                val r = when (t) { Tab.Home -> Routes.HOME; Tab.Sessions -> Routes.SESSIONS; Tab.Settings -> Routes.SETTINGS }
+                nav.navigate(r) { popUpTo(Routes.HOME) { saveState = true }; launchSingleTop = true; restoreState = true }
+            }
+        }
+        if (sheet) NewSessionSheet(
+            initialProject = pickedProject ?: lastProject,
+            clis = state.machine?.clis.orEmpty(),
+            onDismiss = { sheet = false },
+            onBrowse = { sheet = false; nav.navigate(Routes.FOLDERS) },
+            onStarted = { id -> sheet = false; open(id) },
+        )
+        AnimatedVisibility(error != null, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter)) {
+            Text(
+                error ?: "", style = RcType.body12_5,
+                modifier = Modifier.navigationBarsPadding().padding(16.dp).padding(bottom = 64.dp).fillMaxWidth()
+                    .clip(RoundedCornerShape(Rc.controlRadius)).background(Rc.raised).clickable { Store.errors.value = null }.padding(14.dp),
+            )
+        }
+    }
+}
+
+private fun NavHostController.goHome() = navigate(Routes.HOME) { popUpTo(0) { inclusive = true } }

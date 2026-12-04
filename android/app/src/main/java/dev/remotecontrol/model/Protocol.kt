@@ -1,0 +1,181 @@
+@file:Suppress("EnumEntryName")
+
+package dev.remotecontrol.model
+
+import kotlinx.serialization.DeserializationStrategy
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonContentPolymorphicSerializer
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+
+// Wire types. Mirrors docs/protocol.md and daemon/src/types/protocol.ts — change those first.
+
+val RcJson = Json {
+    ignoreUnknownKeys = true
+    explicitNulls = false
+    coerceInputValues = true
+}
+
+@Serializable
+enum class SessionState { starting, working, needs_you, idle, done, error, ended }
+
+@Serializable
+enum class AskBefore { everything, risky, nothing }
+
+@Serializable
+data class CliInfo(val id: String, val name: String, val installed: Boolean, val version: String? = null, val loggedIn: Boolean? = null)
+
+@Serializable
+data class AwakeStatus(val holding: Boolean = false, val lidSleepDisabled: Boolean = false)
+
+@Serializable
+data class Machine(val id: String, val name: String, val clis: List<CliInfo> = emptyList(), val awake: AwakeStatus = AwakeStatus())
+
+@Serializable
+data class PermOption(val optionId: String, val name: String, val kind: String)
+
+@Serializable
+data class PermissionRequest(
+    val requestId: String,
+    val toolCallId: String,
+    val title: String,
+    val kind: String,
+    val detail: String? = null,
+    val options: List<PermOption> = emptyList(),
+)
+
+@Serializable
+data class SessionSummary(
+    val id: String,
+    val title: String,
+    val cwd: String,
+    val project: String,
+    val branch: String? = null,
+    val cli: String,
+    val model: String? = null,
+    val agent: String? = null,
+    val askBefore: AskBefore = AskBefore.risky,
+    val state: SessionState,
+    val createdAt: String,
+    val updatedAt: String,
+    val lastSeq: Long = 0,
+    val added: Int = 0,
+    val removed: Int = 0,
+    val filesChanged: Int = 0,
+    val pendingPermission: PermissionRequest? = null,
+)
+
+@Serializable
+data class ChangeFile(
+    val path: String,
+    val status: String,
+    val added: Int = 0,
+    val removed: Int = 0,
+    val fromSession: Boolean = false,
+    val hadPriorChanges: Boolean = false,
+)
+
+@Serializable
+data class SavedSession(val id: String, val cwd: String, val title: String, val updatedAt: String = "")
+
+@Serializable
+data class UsageDay(
+    val date: String,
+    val credits: Double? = null,
+    val prompts: Int = 0,
+    val toolCalls: Int = 0,
+    val filesChanged: Int = 0,
+    val activeMinutes: Int = 0,
+)
+
+@Serializable data class FileEntry(val name: String, val path: String, val dir: Boolean, val size: Long? = null)
+@Serializable data class DirEntry(val name: String, val path: String)
+@Serializable data class Project(val path: String, val name: String)
+
+// ---- replies ----
+
+@Serializable data class HelloOk(val machine: Machine, val sessions: List<SessionSummary> = emptyList())
+@Serializable data class SessionReply(val session: SessionSummary)
+@Serializable data class SessionsReply(val sessions: List<SessionSummary> = emptyList())
+@Serializable data class SavedReply(val saved: List<SavedSession> = emptyList())
+@Serializable data class ChangesReply(val files: List<ChangeFile> = emptyList(), val otherSessionInRepo: Boolean = false)
+@Serializable data class DiffReply(val diff: String = "", val truncated: Boolean = false)
+@Serializable data class FilesReply(val entries: List<FileEntry> = emptyList())
+@Serializable data class ReadReply(val text: String = "", val truncated: Boolean = false, val binary: Boolean = false)
+@Serializable data class DirsReply(val dirs: List<DirEntry> = emptyList())
+@Serializable data class ProjectsReply(val projects: List<Project> = emptyList())
+@Serializable data class UsageReply(val days: List<UsageDay> = emptyList())
+@Serializable data class CommitReply(val commit: String)
+@Serializable data class AgentInfoReply(val info: JsonObject? = null)
+
+@Serializable
+data class RcError(val code: String, val message: String = "", val paths: List<String>? = null)
+
+// ---- events ----
+
+@Serializable(with = EventSerializer::class)
+sealed interface Event {
+    @Serializable data class State(val state: SessionState, val summary: SessionSummary) : Event
+    @Serializable data class User(val text: String) : Event
+    @Serializable data class Acp(val update: JsonObject) : Event
+    @Serializable data class Permission(val request: PermissionRequest) : Event
+    @Serializable data class PermissionResolved(val requestId: String, val optionId: String? = null, val by: String) : Event
+    @Serializable data class TurnEnd(val stopReason: String = "end_turn") : Event
+    @Serializable data class Changes(val files: List<ChangeFile> = emptyList()) : Event
+    @Serializable data class Error(val message: String) : Event
+    @Serializable data class MachineEv(val machine: Machine) : Event
+    @Serializable data class Unknown(val kind: String = "") : Event
+}
+
+object EventSerializer : JsonContentPolymorphicSerializer<Event>(Event::class) {
+    override fun selectDeserializer(element: JsonElement): DeserializationStrategy<Event> =
+        when (element.jsonObject["kind"]?.jsonPrimitive?.contentOrNull) {
+            "state" -> Event.State.serializer()
+            "user" -> Event.User.serializer()
+            "acp" -> Event.Acp.serializer()
+            "permission" -> Event.Permission.serializer()
+            "permission_resolved" -> Event.PermissionResolved.serializer()
+            "turn_end" -> Event.TurnEnd.serializer()
+            "changes" -> Event.Changes.serializer()
+            "error" -> Event.Error.serializer()
+            "machine" -> Event.MachineEv.serializer()
+            else -> Event.Unknown.serializer()
+        }
+}
+
+data class EventFrame(val sessionId: String?, val seq: Long, val event: Event)
+
+sealed interface Inbound {
+    data class Reply(val replyTo: Long, val ok: Boolean, val body: JsonObject, val error: RcError?) : Inbound
+    data class EventIn(val frame: EventFrame) : Inbound
+    data object Ignored : Inbound
+}
+
+/** Parses one daemon frame. Never throws on unknown content. */
+fun parseFrame(text: String): Inbound {
+    val obj = RcJson.parseToJsonElement(text).jsonObject
+    val replyTo = (obj["replyTo"] as? JsonPrimitive)?.longOrNull
+    if (replyTo != null) {
+        val ok = (obj["ok"] as? JsonPrimitive)?.contentOrNull == "true"
+        val err = obj["error"]?.takeIf { it !is JsonNull }?.let { RcJson.decodeFromJsonElement(RcError.serializer(), it) }
+        return Inbound.Reply(replyTo, ok, obj, err)
+    }
+    if ((obj["type"] as? JsonPrimitive)?.contentOrNull == "event") {
+        val sid = (obj["sessionId"] as? JsonPrimitive)?.contentOrNull
+        val seq = (obj["seq"] as? JsonPrimitive)?.longOrNull ?: 0L
+        val ev = obj["event"]?.let { RcJson.decodeFromJsonElement(EventSerializer, it) } ?: Event.Unknown()
+        return Inbound.EventIn(EventFrame(sid, seq, ev))
+    }
+    return Inbound.Ignored
+}
+
+/** Decode a reply body into a typed result. */
+fun <T> Inbound.Reply.decode(s: KSerializer<T>): T = RcJson.decodeFromJsonElement(s, body)

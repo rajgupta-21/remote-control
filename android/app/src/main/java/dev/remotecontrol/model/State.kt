@@ -1,0 +1,91 @@
+package dev.remotecontrol.model
+
+/** Everything the UI renders. Built only by [dev.remotecontrol.state.reduce] and the Store. */
+data class AppState(
+    val conn: Conn = Conn.Unpaired,
+    val machine: Machine? = null,
+    val sessions: Map<String, SessionUi> = emptyMap(),
+    val usage: List<UsageDay> = emptyList(),
+    val saved: List<SavedSession> = emptyList(),
+)
+
+sealed interface Conn {
+    data object Unpaired : Conn
+    data object Connecting : Conn
+    data class Online(val latencyMs: Int?) : Conn
+    data class Unreachable(val since: Long, val asleepLikely: Boolean) : Conn
+    data class Rejected(val message: String) : Conn
+}
+
+data class SessionUi(
+    val summary: SessionSummary,
+    val lastSeq: Long = 0,
+    val timeline: List<Item> = emptyList(),
+    val pending: PermissionRequest? = null,
+    val changes: List<ChangeFile> = emptyList(),
+    val agents: List<AgentNode> = emptyList(),
+    val commands: List<SlashCommand> = emptyList(),
+    val activeToolId: String? = null,
+    val lastError: String? = null,
+    /** Daemon's lastSeq when we (re)connected; until [lastSeq] reaches it we are replaying history. */
+    val syncedSeq: Long = 0,
+) {
+    val caughtUp: Boolean get() = lastSeq >= syncedSeq
+}
+
+sealed interface Item {
+    val id: String
+
+    data class UserMsg(override val id: String, val text: String) : Item
+
+    /**
+     * Streaming agent text. Chunks are appended to a shared, append-only buffer and each state keeps
+     * its own [length], so merging 10k chunks stays linear while old states still read their own text.
+     */
+    class AgentText(override val id: String, private val buf: StringBuilder, val length: Int, val thought: Boolean = false) : Item {
+        val text: String get() = buf.substring(0, length)
+        fun append(more: String): AgentText {
+            if (buf.length != length) { // someone appended past us (old state reused): fork
+                val copy = StringBuilder(buf.substring(0, length)).append(more)
+                return AgentText(id, copy, copy.length, thought)
+            }
+            buf.append(more)
+            return AgentText(id, buf, buf.length, thought)
+        }
+        override fun equals(other: Any?) = other is AgentText && other.id == id && other.length == length && other.buf === buf
+        override fun hashCode() = id.hashCode() * 31 + length
+        companion object {
+            fun of(id: String, text: String, thought: Boolean = false) = StringBuilder(text).let { AgentText(id, it, it.length, thought) }
+        }
+    }
+
+    data class Tool(
+        override val id: String,
+        val kind: String,
+        val title: String,
+        val status: String,
+        val paths: List<String> = emptyList(),
+        val added: Int? = null,
+        val removed: Int? = null,
+        val output: String? = null,
+        val subAgent: String? = null,
+    ) : Item
+
+    data class PlanItem(override val id: String, val entries: List<PlanEntry>) : Item
+    data class Notice(override val id: String, val text: String, val error: Boolean) : Item
+}
+
+data class PlanEntry(val content: String, val status: String)
+
+data class AgentNode(
+    val id: String,
+    val name: String,
+    val state: SessionState,
+    val activity: String,
+    val startedAt: Long,
+    val endedAt: Long? = null,
+)
+
+data class SlashCommand(val name: String, val description: String)
+
+data class NotifyPrefs(val approval: Boolean = true, val done: Boolean = true, val fail: Boolean = false)

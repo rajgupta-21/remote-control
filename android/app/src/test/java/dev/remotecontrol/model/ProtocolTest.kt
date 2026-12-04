@@ -1,0 +1,44 @@
+package dev.remotecontrol.model
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ProtocolTest {
+    private fun fixture(name: String) = javaClass.classLoader!!.getResource("fixtures/$name")!!.readText()
+
+    @Test fun helloReplyParsesWithPendingPermission() {
+        val r = parseFrame(fixture("hello_ok.json")) as Inbound.Reply
+        assertEquals(1L, r.replyTo)
+        assertTrue(r.ok)
+        val hello = RcJson.decodeFromJsonElement(HelloOk.serializer(), r.body)
+        assertEquals("MacBook Pro", hello.machine.name)
+        val s = hello.sessions.single()
+        assertEquals(SessionState.needs_you, s.state)
+        assertEquals(AskBefore.risky, s.askBefore)
+        assertEquals(3, s.pendingPermission!!.options.size)
+        assertEquals("allow_always", s.pendingPermission!!.options[1].kind)
+    }
+
+    @Test fun everyEventLineParses() {
+        val frames = fixture("events.jsonl").lines().filter { it.isNotBlank() }.map { parseFrame(it) as Inbound.EventIn }
+        val kinds = frames.map { it.frame.event::class.simpleName }
+        assertEquals(
+            listOf("State", "User", "Acp", "Acp", "Acp", "Permission", "PermissionResolved", "Changes", "TurnEnd", "Error", "MachineEv", "PermissionResolved", "Unknown"),
+            kinds,
+        )
+        val machine = frames[10].frame
+        assertNull(machine.sessionId)
+        assertEquals(0L, machine.seq)
+        val cancelled = frames[11].frame.event as Event.PermissionResolved
+        assertNull(cancelled.optionId)
+        assertEquals("cancel", cancelled.by)
+    }
+
+    @Test fun errorReplyCarriesCodeAndPaths() {
+        val r = parseFrame("""{"replyTo":7,"ok":false,"error":{"code":"conflict","message":"x","paths":["a.txt"]}}""") as Inbound.Reply
+        assertEquals("conflict", r.error!!.code)
+        assertEquals(listOf("a.txt"), r.error!!.paths)
+    }
+}
