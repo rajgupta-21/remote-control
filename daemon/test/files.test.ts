@@ -51,3 +51,8 @@ test('listDirs returns only visible subfolders', () => {
   const r = root();
   assert.deepEqual(listDirs(r).map((d) => d.name), ['src']);
 });
+
+test('readText refuses directories and special files', () => {
+  const r = root();
+  assert.throws(() => readText(r, 'src'), { name: 'BadRequest' });
+});

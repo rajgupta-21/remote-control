@@ -15,13 +15,17 @@ let n = 0;
 const app = agent({ name: 'fake' })
   .onRequest(methods.agent.initialize, () => ({
     protocolVersion: 1,
-    agentCapabilities: { loadSession: false },
+    agentCapabilities: { loadSession: process.env.FAKE_LOAD === '1' },
     agentInfo: { name: 'fake', version: '0.0.1' },
   }))
   .onRequest(methods.agent.session.new, ({ params }) => {
     const sessionId = `s${++n}`;
     sessions.set(sessionId, { cwd: params.cwd });
     return { sessionId };
+  })
+  .onRequest(methods.agent.session.load, ({ params }) => {
+    sessions.set(params.sessionId, { cwd: params.cwd });
+    return {};
   })
   .onNotification(methods.agent.session.cancel, ({ params }) => {
     sessions.get(params.sessionId)?.cancel?.();
@@ -65,6 +69,11 @@ const app = agent({ name: 'fake' })
       });
       const o = res.outcome as any;
       await say(o.outcome === 'selected' ? `chose:${o.optionId}` : 'chose:cancelled');
+      return { stopReason: 'end_turn' };
+    }
+    if (text === 'noisy') {
+      process.stderr.write('x'.repeat(256 * 1024));
+      await say('quiet now');
       return { stopReason: 'end_turn' };
     }
     if (text === 'crash') {

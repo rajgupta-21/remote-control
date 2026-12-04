@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { UsageDay } from './types/index.ts';
@@ -24,8 +24,13 @@ export function usageDays(dir: string, days: number, now = new Date()): UsageDay
     out.set(key, { date: key, prompts: 0, toolCalls: 0, filesChanged: 0, activeMinutes: 0, files: new Set() });
   }
   if (!existsSync(dir)) return [...out.values()].map(strip);
+  const first = new Date(now);
+  first.setDate(first.getDate() - (days - 1));
+  first.setHours(0, 0, 0, 0);
+  const windowStart = first.getTime();
   for (const f of readdirSync(dir)) {
     if (!f.endsWith('.jsonl')) continue;
+    if (statSync(join(dir, f)).mtimeMs < windowStart) continue; // nothing in this file can fall inside the window
     let activeSince: number | null = null;
     const toolKinds = new Map<string, string>();
     for (const line of readFileSync(join(dir, f), 'utf8').split('\n')) {

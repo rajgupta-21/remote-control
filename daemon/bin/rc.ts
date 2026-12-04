@@ -14,7 +14,7 @@ import { tailscaleIp } from '../src/net.ts';
 import { pairPayload } from '../src/pair.ts';
 import { plist, sudoersLine } from '../src/launchd.ts';
 import { kiroAdapter } from '../src/adapters/kiro.ts';
-import { LAUNCHD_LABEL, LOCALHOST, LOG_FILE, SESSIONS_DIRNAME, SUDOERS_FILE } from '../src/constants/index.ts';
+import { LAUNCHD_LABEL, LOCALHOST, LOG_FILE, SESSIONS_DIRNAME, SUDOERS_FILE, TAILSCALE_RETRY_MS } from '../src/constants/index.ts';
 import type { ExecFn } from '../src/types/index.ts';
 
 const adapters = [kiroAdapter];
@@ -30,19 +30,29 @@ async function start() {
   await awake.init();
   const ts = tailscaleIp();
   const hosts = ts ? [ts, LOCALHOST] : [LOCALHOST];
-  if (!ts) console.warn('[rc] No Tailscale address found — listening on 127.0.0.1 only. Start Tailscale and restart rc.');
+  if (!ts) {
+    console.warn('[rc] No Tailscale address yet — listening on 127.0.0.1 only. Will restart once Tailscale is up.');
+    // launchd (KeepAlive) restarts us; exiting is the simplest way to re-bind on the new address.
+    const t = setInterval(() => {
+      if (tailscaleIp() && sessions.list().every((x) => x.state !== 'working' && x.state !== 'needs_you')) {
+        console.log('[rc] Tailscale is up — restarting to listen on it');
+        clearInterval(t);
+        void stop(75);
+      }
+    }, TAILSCALE_RETRY_MS);
+  }
   const sessions = new SessionManager({ adapters, dir: join(rcHome(), SESSIONS_DIRNAME) });
   const server = await startServer({ config, sessions, awake, adapters, hosts });
   console.log(`[rc] listening on ${hosts.map((h) => `${h}:${server.port}`).join(', ')}`);
-  const stop = async () => {
+  async function stop(code: number) {
     console.log('[rc] stopping');
     sessions.endAll();
     await awake.set(false);
     await server.close();
-    process.exit(0);
-  };
-  process.on('SIGTERM', stop);
-  process.on('SIGINT', stop);
+    process.exit(code);
+  }
+  process.on('SIGTERM', () => void stop(0));
+  process.on('SIGINT', () => void stop(0));
 }
 
 function pair() {

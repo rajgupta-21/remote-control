@@ -8,6 +8,8 @@ export const WS_MAX_PAYLOAD = 1024 * 1024;
 export const CLOSE_UNAUTHORIZED = 4401;
 export const CLOSE_BAD_JSON = 4400;
 export const LOCALHOST = '127.0.0.1';
+export const HELLO_TIMEOUT_MS = 10_000;
+export const TAILSCALE_RETRY_MS = 30_000;
 
 // Storage
 export const RC_HOME_DIRNAME = '.remote-control';
@@ -35,10 +37,12 @@ export const HIDDEN_ENTRIES = new Set(['.git', 'node_modules', '.DS_Store']);
 // Usage
 export const USAGE_DEFAULT_DAYS = 7;
 export const USAGE_MAX_DAYS = 90;
+export const ENDED_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 
 // CLI detection
 export const CLI_DETECT_CACHE_MS = 60_000;
 export const CLI_EXEC_TIMEOUT_MS = 15_000;
+export const STDERR_TAIL_BYTES = 4096;
 export const KIRO_BIN = 'kiro-cli';
 
 // Keep-awake (macOS)

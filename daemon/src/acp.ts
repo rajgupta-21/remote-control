@@ -5,7 +5,7 @@ import { client, ndJsonStream, methods, type ClientConnection } from '@agentclie
 
 import { Unsupported } from './errors.ts';
 import type { AcpPermissionReq as PermissionReq, AgentSessionInfo as SessionInfo } from './types/index.ts';
-import { CLIENT_INFO } from './constants/index.ts';
+import { CLIENT_INFO, STDERR_TAIL_BYTES } from './constants/index.ts';
 
 export { Unsupported };
 export type { PermissionReq };
@@ -21,6 +21,12 @@ export class AcpAgent extends EventEmitter {
   private child: ChildProcess;
   private exited = false;
   private exitWaiters: ((e: Error) => void)[] = [];
+  private errTail = '';
+
+  /** Last few KB the CLI wrote to stderr (it is always drained so the CLI can never block on it). */
+  stderrTail(): string {
+    return this.errTail;
+  }
 
   private constructor(child: ChildProcess) {
     super();
@@ -45,6 +51,9 @@ export class AcpAgent extends EventEmitter {
           a.emit('permission', params as unknown as PermissionReq, respond);
         }),
       );
+    child.stderr?.on('data', (d: Buffer) => {
+      a.errTail = (a.errTail + d.toString('utf8')).slice(-STDERR_TAIL_BYTES);
+    });
     a.conn = app.connect(
       ndJsonStream(Writable.toWeb(child.stdin!) as WritableStream<Uint8Array>, Readable.toWeb(child.stdout!) as ReadableStream<Uint8Array>),
     );

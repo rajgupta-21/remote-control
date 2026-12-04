@@ -89,3 +89,12 @@ test('setModel throws Unsupported when the agent advertises no model option', as
   await assert.rejects(a.setModel(id, 'x'), { name: 'Unsupported' });
   a.kill();
 });
+
+test('a CLI that floods stderr does not freeze the turn', async () => {
+  const a = await AcpAgent.start(spawn(process.execPath, [FAKE], { stdio: ['pipe', 'pipe', 'pipe'] }));
+  const id = await a.newSession(cwd());
+  const r = await Promise.race([a.prompt(id, 'noisy'), new Promise<any>((res) => setTimeout(() => res({ stopReason: 'HUNG' }), 3000))]);
+  assert.equal(r.stopReason, 'end_turn');
+  assert.ok(a.stderrTail().length > 0 && a.stderrTail().length <= 4096);
+  a.kill();
+});

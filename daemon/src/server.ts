@@ -14,6 +14,8 @@ import { usageDays } from './usage.ts';
 import type { CliAdapter, CliInfo, Config, Machine } from './types/index.ts';
 import {
   CLI_DETECT_CACHE_MS,
+  HELLO_TIMEOUT_MS,
+  PROTOCOL_VERSION,
   CLOSE_BAD_JSON,
   CLOSE_UNAUTHORIZED,
   MAX_RECENT_PROJECTS,
@@ -137,6 +139,7 @@ export async function startServer(deps: ServerDeps): Promise<{ port: number; clo
       const s = sess(m);
       const touched = sessions.touched(s.id);
       const paths: string[] = Array.isArray(m.paths) ? m.paths.map(String) : [...touched];
+      paths.forEach((p) => safeResolve(s.cwd, p));
       const foreign = paths.filter((p) => !touched.has(p));
       if (foreign.length) throw new RcError('bad_request', 'only files changed by this session can be discarded', { paths: foreign });
       if (!m.confirmPrior) {
@@ -150,6 +153,8 @@ export async function startServer(deps: ServerDeps): Promise<{ port: number; clo
 
   function onConnection(ws: WebSocket) {
     let authed = false;
+    const helloTimer = setTimeout(() => { if (!authed) ws.close(CLOSE_UNAUTHORIZED, 'hello timeout'); }, HELLO_TIMEOUT_MS);
+    helloTimer.unref();
     ws.on('message', async (data) => {
       let msg: any;
       try {
@@ -160,11 +165,16 @@ export async function startServer(deps: ServerDeps): Promise<{ port: number; clo
       const id = msg?.id;
       if (!authed) {
         if (msg?.type !== 'hello') return ws.close(CLOSE_UNAUTHORIZED, 'hello first');
+        if (msg.protocol !== PROTOCOL_VERSION) {
+          send(ws, { replyTo: id, ok: false, error: { code: 'bad_request', message: 'Update the app or the daemon — protocol versions differ.' } });
+          return ws.close(CLOSE_BAD_JSON, 'protocol');
+        }
         if (!tokenOk(msg.token, config.token)) {
           send(ws, { replyTo: id, ok: false, error: { code: 'unauthorized', message: 'This phone is not paired with this computer.' } });
           return ws.close(CLOSE_UNAUTHORIZED, 'unauthorized');
         }
         authed = true;
+        clearTimeout(helloTimer);
         const m = await machine();
         send(ws, { replyTo: id, ok: true, machine: m, sessions: sessions.list() });
         const last = (msg.lastSeq ?? {}) as Record<string, number>;

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { SessionManager, ConflictError } from '../src/sessions.ts';
+import { SessionManager, ConflictError, relInside } from '../src/sessions.ts';
 import { fakeAdapter, until } from './helpers.ts';
 
 const managers: SessionManager[] = [];
@@ -116,4 +116,59 @@ test('turn_end comes after the changes event for that turn', async () => {
     const kinds = events.filter((e) => e.id === s.id).map((e) => e.event.kind);
     assert.ok(kinds.indexOf('changes') > -1 && kinds.indexOf('changes') < kinds.indexOf('turn_end'), kinds.join(','));
   }
+});
+
+test('a session created without a prompt is idle, not starting', async () => {
+  const { m, cwd } = setup();
+  const s = await m.create({ cwd, cli: 'fake', askBefore: 'risky' });
+  assert.equal(m.get(s.id)!.state, 'idle');
+  m.end(s.id);
+});
+
+test('end() cancels pending permissions so they cannot be answered or re-notified', async () => {
+  const { m, events, cwd } = setup();
+  const s = await m.create({ cwd, cli: 'fake', askBefore: 'risky' });
+  m.prompt(s.id, 'run ls').catch(() => {});
+  await until(() => m.get(s.id)!.state === 'needs_you');
+  const rid = m.get(s.id)!.pendingPermission!.requestId;
+  m.end(s.id);
+  assert.equal(m.get(s.id)!.pendingPermission, undefined);
+  assert.ok(events.some((e) => e.event.kind === 'permission_resolved' && e.event.by === 'cancel'));
+  assert.throws(() => m.answer(s.id, rid, 'allow'), ConflictError);
+});
+
+test('two prompts racing on an idled-out session revive one agent; the second is rejected', async () => {
+  process.env.FAKE_LOAD = '1';
+  try {
+    let spawns = 0;
+    const counting = { ...fakeAdapter, spawn: (o: any) => { spawns++; return fakeAdapter.spawn(o); } };
+    const m = new SessionManager({ adapters: [counting], dir: mkdtempSync(join(tmpdir(), 'rc-sess-')), idleMs: 50 });
+    managers.push(m);
+    const cwd = mkdtempSync(join(tmpdir(), 'rc-cwd-'));
+    const s = await m.create({ cwd, cli: 'fake', askBefore: 'risky', prompt: 'echo a' });
+    await until(() => spawns === 1 && m.get(s.id)!.state === 'idle' && !(m as any).sessions.get(s.id).agent);
+    const results = await Promise.allSettled([m.prompt(s.id, 'echo b'), m.prompt(s.id, 'echo c')]);
+    assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1);
+    assert.equal(results.filter((r) => r.status === 'rejected' && (r as any).reason.name === 'ConflictError').length, 1);
+    assert.equal(spawns, 2);
+    m.end(s.id);
+  } finally {
+    delete process.env.FAKE_LOAD;
+  }
+});
+
+test('relInside keeps agent paths inside the project', () => {
+  assert.equal(relInside('/p', 'a/../../x'), undefined);
+  assert.equal(relInside('/p', '/p/a/../b.txt'), 'b.txt');
+  assert.equal(relInside('/p', '/etc/passwd'), undefined);
+  assert.equal(relInside('/p', '..env'), '..env');
+});
+
+test('ended sessions are forgotten after the TTL (logs stay on disk)', async () => {
+  const m = new SessionManager({ adapters: [fakeAdapter], dir: mkdtempSync(join(tmpdir(), 'rc-sess-')), endedTtlMs: 50 });
+  managers.push(m);
+  const s = await m.create({ cwd: mkdtempSync(join(tmpdir(), 'rc-cwd-')), cli: 'fake', askBefore: 'risky' });
+  m.end(s.id);
+  await until(() => m.get(s.id) === undefined);
+  assert.deepEqual(m.list(), []);
 });

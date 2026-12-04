@@ -40,7 +40,9 @@ export function listFiles(root: string, rel: string): Entry[] {
 
 export function readText(root: string, rel: string): ReadResult {
   const abs = safeResolve(root, rel);
-  const size = statSync(abs).size;
+  const st = statSync(abs);
+  if (!st.isFile()) throw new BadRequest('not a regular file');
+  const size = st.size;
   const buf = Buffer.alloc(Math.min(size, READ_CAP));
   const fd = openSync(abs, 'r');
   try {

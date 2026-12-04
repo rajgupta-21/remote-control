@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { usageDays } from '../src/usage.ts';
@@ -29,4 +29,14 @@ test('usageDays counts prompts, tool calls, files and active minutes per local d
   assert.deepEqual(days[5], { date: '2026-12-03', prompts: 1, toolCalls: 1, filesChanged: 1, activeMinutes: 10 });
   assert.deepEqual(days[6], { date: '2026-12-04', prompts: 2, toolCalls: 0, filesChanged: 0, activeMinutes: 7 });
   assert.deepEqual(days[0], { date: '2026-11-28', prompts: 0, toolCalls: 0, filesChanged: 0, activeMinutes: 0 });
+});
+
+test('usageDays skips log files not modified within the window', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rc-usage-'));
+  const f = join(dir, 'old.jsonl');
+  writeFileSync(f, line(1, day('2026-12-04', 9), { kind: 'user', text: 'x' }));
+  const old = new Date('2026-01-01T00:00:00');
+  utimesSync(f, old, old);
+  const days = usageDays(dir, 7, new Date('2026-12-04T12:00:00'));
+  assert.equal(days[6].prompts, 0);
 });

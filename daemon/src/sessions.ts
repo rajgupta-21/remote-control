@@ -1,11 +1,11 @@
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
-import { basename, isAbsolute, relative } from 'node:path';
+import { basename, isAbsolute, normalize, relative, sep } from 'node:path';
 import { AcpAgent } from './acp.ts';
 import { EventLog } from './eventlog.ts';
 import { decide, ruleFor } from './policy.ts';
 import * as git from './git.ts';
-import { ConflictError, NotFound, Unsupported } from './errors.ts';
+import { BadRequest, ConflictError, NotFound, Unsupported } from './errors.ts';
 import type {
   AcpPermissionReq as PermissionReq,
   CliAdapter,
@@ -14,12 +14,20 @@ import type {
   SessionState,
   SessionSummary,
 } from './types/index.ts';
-import { ACTIVE_STATES, EDIT_TOOL_KINDS as EDIT_KINDS, IDLE_TIMEOUT_MS, TITLE_MAX_CHARS } from './constants/index.ts';
+import { ACTIVE_STATES, EDIT_TOOL_KINDS as EDIT_KINDS, ENDED_SESSION_TTL_MS, IDLE_TIMEOUT_MS, TITLE_MAX_CHARS } from './constants/index.ts';
 
 export { ConflictError, NotFound };
 export type { SessionState, PermissionRequest, SessionSummary };
 
 const ACTIVE: readonly SessionState[] = ACTIVE_STATES;
+
+/** A path the agent reported, made relative to `cwd`, or undefined if it points outside the project. */
+export function relInside(cwd: string, p: string | undefined): string | undefined {
+  if (!p) return undefined;
+  const r = normalize(isAbsolute(p) ? relative(cwd, p) : p);
+  if (r === '..' || r.startsWith('..' + sep) || isAbsolute(r) || r === '.') return undefined;
+  return r;
+}
 
 type Sess = {
   summary: SessionSummary;
@@ -41,14 +49,16 @@ export class SessionManager extends EventEmitter {
   private readonly adapters: CliAdapter[];
   readonly dir: string;
   private readonly idleMs: number;
+  private readonly endedTtlMs: number;
   private readonly sessions = new Map<string, Sess>();
   private active = false;
 
-  constructor(o: { adapters: CliAdapter[]; dir: string; idleMs?: number }) {
+  constructor(o: { adapters: CliAdapter[]; dir: string; idleMs?: number; endedTtlMs?: number }) {
     super();
     this.adapters = o.adapters;
     this.dir = o.dir;
     this.idleMs = o.idleMs ?? IDLE_TIMEOUT_MS;
+    this.endedTtlMs = o.endedTtlMs ?? ENDED_SESSION_TTL_MS;
   }
 
   list(): SessionSummary[] {
@@ -116,6 +126,7 @@ export class SessionManager extends EventEmitter {
     this.attach(s, agent);
     this.setState(s, 'starting');
     if (o.prompt) this.prompt(id, o.prompt).catch(() => {});
+    else this.setState(s, 'idle');
     return this.view(s);
   }
 
@@ -153,10 +164,17 @@ export class SessionManager extends EventEmitter {
     const s = this.must(id);
     if (s.summary.state === 'ended') throw new Error('session ended');
     if (s.turn) throw new ConflictError('a turn is already running');
-    if (!s.agent) await this.revive(s);
+    s.turn = true; // claim the turn before any await so a second prompt can't race a revive
+    if (!s.agent) {
+      try {
+        await this.revive(s);
+      } catch (e) {
+        s.turn = false;
+        throw e;
+      }
+    }
     const agent = s.agent!;
     this.append(s, { kind: 'user', text });
-    s.turn = true;
     this.setState(s, 'working');
     try {
       const r = await agent.prompt(s.acpId, text);
@@ -178,20 +196,26 @@ export class SessionManager extends EventEmitter {
 
   cancel(id: string): void {
     const s = this.must(id);
+    this.cancelPending(s);
+    s.agent?.cancel(s.acpId);
+  }
+
+  private cancelPending(s: Sess): void {
     for (const [rid, p] of s.pending) {
       p.respond(null);
-      s.pending.delete(rid);
       this.append(s, { kind: 'permission_resolved', requestId: rid, optionId: null, by: 'cancel' });
     }
-    s.agent?.cancel(s.acpId);
+    s.pending.clear();
   }
 
   end(id: string): void {
     const s = this.must(id);
     clearTimeout(s.idleTimer);
+    this.cancelPending(s);
     const a = s.agent;
     s.agent = null;
     a?.kill();
+    s.turn = false;
     if (s.summary.state !== 'ended') this.setState(s, 'ended');
   }
 
@@ -204,7 +228,7 @@ export class SessionManager extends EventEmitter {
     const p = s.pending.get(requestId);
     if (!p) throw new ConflictError('permission already answered');
     const opt = p.req.options.find((o) => o.optionId === optionId);
-    if (!opt) throw new Error('unknown option');
+    if (!opt) throw new BadRequest('unknown option');
     s.pending.delete(requestId);
     if (opt.kind === 'allow_always') s.rules.push(ruleFor(p.toolKind, p.toolTitle));
     p.respond(optionId);
@@ -258,6 +282,11 @@ export class SessionManager extends EventEmitter {
     s.summary.state = state;
     this.append(s, { kind: 'state', state, summary: this.view(s) });
     clearTimeout(s.idleTimer);
+    if (state === 'ended') {
+      // free memory; the event log stays on disk for usage stats
+      const t = setTimeout(() => { if (s.summary.state === 'ended') this.sessions.delete(s.summary.id); }, this.endedTtlMs);
+      t.unref();
+    }
     if (state === 'idle' || state === 'done' || state === 'starting') {
       s.idleTimer = setTimeout(() => this.idleOut(s), this.idleMs);
       s.idleTimer.unref();
@@ -346,9 +375,7 @@ export class SessionManager extends EventEmitter {
   }
 
   private rel(s: Sess, p: string | undefined): string | undefined {
-    if (!p) return undefined;
-    const r = isAbsolute(p) ? relative(s.summary.cwd, p) : p;
-    return r.startsWith('..') ? undefined : r;
+    return relInside(s.summary.cwd, p);
   }
 
   private onPermission(s: Sess, req: PermissionReq, respond: (o: string | null) => void): void {
