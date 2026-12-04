@@ -32,6 +32,7 @@ export function usageDays(dir: string, days: number, now = new Date()): UsageDay
     if (!f.endsWith('.jsonl')) continue;
     if (statSync(join(dir, f)).mtimeMs < windowStart) continue; // nothing in this file can fall inside the window
     let activeSince: number | null = null;
+    const maxTokens = new Map<string, number>(); // per day: this session's peak context size
     const toolKinds = new Map<string, string>();
     for (const line of readFileSync(join(dir, f), 'utf8').split('\n')) {
       if (!line) continue;
@@ -58,8 +59,21 @@ export function usageDays(dir: string, days: number, now = new Date()): UsageDay
         toolKinds.set(ev.update.toolCallId, ev.update.kind);
         if (EDIT.has(ev.update.kind)) for (const l of ev.update.locations ?? []) day.files.add(`${f}:${l.path}`);
       }
+      if (ev.kind === 'acp' && ev.update?.sessionUpdate === 'tool_call_update' && EDIT.has(toolKinds.get(ev.update.toolCallId) ?? '')) {
+        for (const l of ev.update.locations ?? []) day.files.add(`${f}:${l.path}`);
+      }
+      if (ev.kind === 'acp' && ev.update?.sessionUpdate === 'usage_update') {
+        const amount = Number(ev.update.cost?.amount);
+        if (!Number.isNaN(amount) && (ev.update.cost?.currency ?? 'USD') === 'USD') day.costUsd = (day.costUsd ?? 0) + amount;
+        const used = Number(ev.update.used);
+        if (!Number.isNaN(used)) maxTokens.set(day.date, Math.max(maxTokens.get(day.date) ?? 0, used));
+      }
       const credits = ev.kind === 'usage' ? Number(ev.credits) : NaN;
       if (!Number.isNaN(credits)) day.credits = (day.credits ?? 0) + credits;
+    }
+    for (const [date, t] of maxTokens) {
+      const d = out.get(date)!;
+      d.tokens = (d.tokens ?? 0) + t;
     }
   }
   return [...out.values()].map(strip);

@@ -1,6 +1,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, realpathSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SessionManager, ConflictError, relInside } from '../src/sessions.ts';
@@ -171,4 +171,12 @@ test('ended sessions are forgotten after the TTL (logs stay on disk)', async () 
   m.end(s.id);
   await until(() => m.get(s.id) === undefined);
   assert.deepEqual(m.list(), []);
+});
+
+test('relInside accepts real paths when the project was opened through a symlink', () => {
+  const real = mkdtempSync(join(tmpdir(), 'rc-real-'));
+  const link = real + '-link';
+  symlinkSync(real, link);
+  assert.equal(relInside(link, join(realpathSync(real), 'notes.txt'), realpathSync(link)), 'notes.txt');
+  assert.equal(relInside(link, join(link, 'a.txt'), realpathSync(link)), 'a.txt');
 });

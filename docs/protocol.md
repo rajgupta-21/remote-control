@@ -21,7 +21,7 @@ Wrong token → reply `unauthorized` then close with code 4401. Reply `ok` carri
 
 ```
 Machine        { id, name, clis: CliInfo[], awake: { holding: bool, lidSleepDisabled: bool } }
-CliInfo        { id: "kiro", name: "kiro-cli", installed: bool, version?: string, loggedIn?: bool }
+CliInfo        { id: "kiro" | "claude", name: "kiro-cli" | "Claude Code", installed: bool, version?: string, loggedIn?: bool }
 SessionState   "starting" | "working" | "needs_you" | "idle" | "done" | "error" | "ended"
 AskBefore      "everything" | "risky" | "nothing"
 SessionSummary { id, title, cwd, project, branch?: string, cli, model?: string, agent?: string,
@@ -31,7 +31,7 @@ PermissionRequest { requestId, toolCallId, title, kind: string, detail?: string,
                     options: { optionId, name, kind: "allow_once"|"allow_always"|"reject_once"|"reject_always" }[] }
 ChangeFile     { path, status: "M"|"A"|"D"|"R"|"?", added: int, removed: int, fromSession: bool, hadPriorChanges: bool }
 SavedSession   { id, cwd, title, updatedAt }
-UsageDay       { date: "YYYY-MM-DD", credits?: number, prompts: int, toolCalls: int, filesChanged: int, activeMinutes: int }
+UsageDay       { date: "YYYY-MM-DD", credits?: number, costUsd?: number, tokens?: int, prompts: int, toolCalls: int, filesChanged: int, activeMinutes: int }
 ```
 
 ## Requests

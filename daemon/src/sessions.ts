@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import { basename, isAbsolute, normalize, relative, sep } from 'node:path';
 import { AcpAgent } from './acp.ts';
 import { EventLog } from './eventlog.ts';
@@ -21,12 +22,24 @@ export type { SessionState, PermissionRequest, SessionSummary };
 
 const ACTIVE: readonly SessionState[] = ACTIVE_STATES;
 
+function realCwd(cwd: string): string {
+  try { return realpathSync(cwd); } catch { return cwd; }
+}
+
 /** A path the agent reported, made relative to `cwd`, or undefined if it points outside the project. */
-export function relInside(cwd: string, p: string | undefined): string | undefined {
+export function relInside(cwd: string, p: string | undefined, realCwd?: string): string | undefined {
   if (!p) return undefined;
-  const r = normalize(isAbsolute(p) ? relative(cwd, p) : p);
-  if (r === '..' || r.startsWith('..' + sep) || isAbsolute(r) || r === '.') return undefined;
-  return r;
+  const inside = (r: string) => !(r === '..' || r.startsWith('..' + sep) || isAbsolute(r) || r === '.');
+  if (!isAbsolute(p)) {
+    const r = normalize(p);
+    return inside(r) ? r : undefined;
+  }
+  // CLIs often report real paths (/private/var/…) while the project was opened via a symlink (/var/…)
+  for (const base of realCwd && realCwd !== cwd ? [cwd, realCwd] : [cwd]) {
+    const r = normalize(relative(base, p));
+    if (inside(r)) return r;
+  }
+  return undefined;
 }
 
 type Sess = {
@@ -43,6 +56,7 @@ type Sess = {
   idleTimer?: NodeJS.Timeout;
   turn: boolean;
   refreshing: Promise<void>;
+  realCwd: string;
 };
 
 export class SessionManager extends EventEmitter {
@@ -121,6 +135,7 @@ export class SessionManager extends EventEmitter {
       tools: new Map(),
       turn: false,
       refreshing: Promise.resolve(),
+      realCwd: realCwd(o.cwd),
     };
     this.sessions.set(id, s);
     this.attach(s, agent);
@@ -150,7 +165,7 @@ export class SessionManager extends EventEmitter {
           askBefore: 'risky', state: 'starting', createdAt: now, updatedAt: now, lastSeq: 0, added: 0, removed: 0, filesChanged: 0,
         },
         adapter, agent: null, acpId: savedId, log: new EventLog(id, this.dir), touched: new Set(),
-        prior: await git.snapshot(hit.cwd), rules: [], pending: new Map(), tools: new Map(), turn: false, refreshing: Promise.resolve(),
+        prior: await git.snapshot(hit.cwd), rules: [], pending: new Map(), tools: new Map(), turn: false, refreshing: Promise.resolve(), realCwd: realCwd(hit.cwd),
       };
       this.sessions.set(id, s);
       this.attach(s, agent);
@@ -375,7 +390,7 @@ export class SessionManager extends EventEmitter {
   }
 
   private rel(s: Sess, p: string | undefined): string | undefined {
-    return relInside(s.summary.cwd, p);
+    return relInside(s.summary.cwd, p, s.realCwd);
   }
 
   private onPermission(s: Sess, req: PermissionReq, respond: (o: string | null) => void): void {

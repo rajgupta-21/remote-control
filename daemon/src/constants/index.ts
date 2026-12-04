@@ -44,6 +44,9 @@ export const CLI_DETECT_CACHE_MS = 60_000;
 export const CLI_EXEC_TIMEOUT_MS = 15_000;
 export const STDERR_TAIL_BYTES = 4096;
 export const KIRO_BIN = 'kiro-cli';
+export const CLAUDE_BIN = 'claude';
+export const CLAUDE_NAME = 'Claude Code';
+export const CLAUDE_ACP_PACKAGE = '@agentclientprotocol/claude-agent-acp';
 
 // Keep-awake (macOS)
 export const CAFFEINATE_ARGS = ['-i', '-s'];

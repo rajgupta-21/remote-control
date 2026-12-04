@@ -1,5 +1,5 @@
 // End-to-end check against a running `rc start` and the real kiro-cli.
-// Usage: node daemon/scripts/smoke.ts   → prints SMOKE OK
+// Usage: node daemon/scripts/smoke.ts [kiro|claude]   → prints SMOKE OK
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -9,6 +9,7 @@ import { loadConfig } from '../src/config.ts';
 import { LOCALHOST, WS_PATH } from '../src/constants/index.ts';
 
 const config = loadConfig();
+const cli = process.argv[2] ?? 'kiro';
 const cwd = mkdtempSync(join(tmpdir(), 'rc-smoke-'));
 execFileSync('git', ['init', '-q', '-b', 'main'], { cwd });
 execFileSync('git', ['-c', 'user.email=s@s', '-c', 'user.name=s', 'commit', '-q', '--allow-empty', '-m', 'init'], { cwd });
@@ -45,7 +46,7 @@ ws.on('message', async (d) => {
 ws.on('open', async () => {
   const h = await req('hello', { token: config.token, protocol: 1, lastSeq: {} });
   if (!h.ok) fail(JSON.stringify(h.error));
-  const r = await req('newSession', { cwd, cli: 'kiro', askBefore: 'risky', prompt: 'Create a file notes.txt containing one line: hello from the phone. Do nothing else.' });
+  const r = await req('newSession', { cwd, cli, askBefore: 'risky', prompt: 'Create a file notes.txt containing one line: hello from the phone. Do nothing else.' });
   if (!r.ok) fail(JSON.stringify(r.error));
   sessionId = r.session.id;
 });

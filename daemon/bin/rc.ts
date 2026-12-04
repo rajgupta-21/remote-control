@@ -14,10 +14,11 @@ import { tailscaleIp } from '../src/net.ts';
 import { pairPayload } from '../src/pair.ts';
 import { plist, sudoersLine } from '../src/launchd.ts';
 import { kiroAdapter } from '../src/adapters/kiro.ts';
+import { claudeAdapter } from '../src/adapters/claude.ts';
 import { LAUNCHD_LABEL, LOCALHOST, LOG_FILE, SESSIONS_DIRNAME, SUDOERS_FILE, TAILSCALE_RETRY_MS } from '../src/constants/index.ts';
 import type { ExecFn } from '../src/types/index.ts';
 
-const adapters = [kiroAdapter];
+const adapters = [kiroAdapter, claudeAdapter];
 const plistPath = join(homedir(), 'Library', 'LaunchAgents', `${LAUNCHD_LABEL}.plist`);
 const uid = process.getuid?.() ?? 501;
 
@@ -73,11 +74,13 @@ function pair() {
 async function status() {
   const config = loadConfig();
   const kiro = await kiroAdapter.detect();
+  const claude = await claudeAdapter.detect();
   const loaded = spawnSync('launchctl', ['print', `gui/${uid}/${LAUNCHD_LABEL}`], { stdio: 'ignore' }).status === 0;
   console.log(`Computer:   ${config.name}`);
   console.log(`Tailscale:  ${tailscaleIp() ?? 'not running'}`);
   console.log(`Port:       ${config.port}`);
   console.log(`kiro-cli:   ${kiro.installed ? `${kiro.version} (${kiro.loggedIn ? 'logged in' : 'NOT logged in — run kiro-cli login'})` : 'not installed'}`);
+  console.log(`Claude:     ${claude.installed ? `${claude.version} (${claude.loggedIn ? 'logged in' : 'NOT logged in — run claude auth login'})` : 'not installed'}`);
   console.log(`Background: ${loaded ? 'running at login (LaunchAgent loaded)' : 'not installed — run rc install'}`);
   console.log(`Lid-closed: ${existsSync(SUDOERS_FILE) ? 'allowed' : 'not set up (keep the lid open while tasks run)'}`);
 }

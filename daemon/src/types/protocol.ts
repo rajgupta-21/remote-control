@@ -50,7 +50,7 @@ export type DirEntry = { name: string; path: string };
 export type ReadResult = { text: string; truncated: boolean; binary?: boolean };
 export type DiffResult = { diff: string; truncated: boolean };
 
-export type UsageDay = { date: string; credits?: number; prompts: number; toolCalls: number; filesChanged: number; activeMinutes: number };
+export type UsageDay = { date: string; credits?: number; costUsd?: number; tokens?: number; prompts: number; toolCalls: number; filesChanged: number; activeMinutes: number };
 
 export type Machine = { id: string; name: string; clis: CliInfo[]; awake: AwakeStatus };
 export type AwakeStatus = { holding: boolean; lidSleepDisabled: boolean };
