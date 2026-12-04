@@ -25,6 +25,8 @@ import dev.remotecontrol.model.AskBefore
 import dev.remotecontrol.model.Conn
 import dev.remotecontrol.model.SessionState
 import dev.remotecontrol.model.SessionSummary
+import dev.remotecontrol.model.defaultTool
+import dev.remotecontrol.model.ready
 import dev.remotecontrol.state.Store
 import dev.remotecontrol.ui.UsageChart
 import dev.remotecontrol.ui.components.Composer
@@ -48,9 +50,10 @@ fun connLabel(c: Conn, name: String?): Pair<String, SessionState> = when (c) {
 }
 
 @Composable
-fun HomeScreen(state: AppState, lastProject: String?, onOpen: (String) -> Unit, onNewSession: () -> Unit) {
+fun HomeScreen(state: AppState, lastProject: String?, lastTool: String?, onOpen: (String) -> Unit, onNewSession: () -> Unit) {
     val m = homeModel(state)
     var draft by remember { mutableStateOf("") }
+    val tool = defaultTool(state.machine?.clis.orEmpty(), lastTool)
     Column(Modifier.fillMaxSize().background(Rc.base).statusBarsPadding()) {
         LazyColumn(Modifier.weight(1f)) {
             item {
@@ -62,11 +65,18 @@ fun HomeScreen(state: AppState, lastProject: String?, onOpen: (String) -> Unit, 
                 Text("Today", style = RcType.title22, modifier = Modifier.padding(horizontal = Rc.gutter, vertical = 2.dp))
                 Spacer(Modifier.height(14.dp))
                 Row(Modifier.padding(horizontal = Rc.gutter), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val credits = m.creditsToday
-                    Text(credits?.let { "%.1f".format(it) } ?: "${m.promptsToday}", style = RcType.stat26)
-                    Text(if (credits != null) "credits used" else "prompts today", style = RcType.body12_5.copy(color = Rc.soft), modifier = Modifier.padding(bottom = 5.dp))
+                    val (big, unit) = when {
+                        m.costToday != null -> "$" + "%.2f".format(m.costToday) to "spent today"
+                        m.creditsToday != null -> "%.1f".format(m.creditsToday) to "credits used"
+                        else -> "${m.promptsToday}" to "prompts today"
+                    }
+                    Text(big, style = RcType.stat26)
+                    Text(unit, style = RcType.body12_5.copy(color = Rc.soft), modifier = Modifier.padding(bottom = 5.dp))
                     Spacer(Modifier.weight(1f))
-                    Text("${m.sessionCount} sessions", style = RcType.small11_5, modifier = Modifier.padding(bottom = 5.dp))
+                    Text(
+                        listOfNotNull(m.tokensToday?.let { if (it >= 1000) "${it / 1000}k tokens" else "$it tokens" }, "${m.sessionCount} sessions").joinToString(" · "),
+                        style = RcType.small11_5, modifier = Modifier.padding(bottom = 5.dp),
+                    )
                 }
                 UsageChart(m.bars, m.dayLabels, Modifier.padding(horizontal = Rc.gutter, vertical = 10.dp))
             }
@@ -84,14 +94,14 @@ fun HomeScreen(state: AppState, lastProject: String?, onOpen: (String) -> Unit, 
         Composer(
             value = draft,
             onValueChange = { draft = it },
-            placeholder = project?.let { "New task in ${File(it).name}…" } ?: "Pick a project to start…",
+            placeholder = project?.let { "New ${tool?.name?.let { n -> "$n " } ?: ""}task in ${File(it).name}…" } ?: "Pick a project to start…",
             leadingIcon = R.drawable.ic_folder,
             onLeading = onNewSession,
-            sendEnabled = draft.isNotBlank() && project != null && m.conn is Conn.Online,
+            sendEnabled = draft.isNotBlank() && project != null && m.conn is Conn.Online && tool?.ready() == true,
             onSend = {
                 val text = draft
                 draft = ""
-                Store.launch { onOpen(Store.newSession(project!!, text, AskBefore.risky).id) }
+                Store.launch { onOpen(Store.newSession(project!!, text, AskBefore.risky, cli = tool!!.id).id) }
             },
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
         )

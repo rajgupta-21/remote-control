@@ -90,6 +90,8 @@ data class SavedSession(val id: String, val cwd: String, val title: String, val 
 data class UsageDay(
     val date: String,
     val credits: Double? = null,
+    val costUsd: Double? = null,
+    val tokens: Long? = null,
     val prompts: Int = 0,
     val toolCalls: Int = 0,
     val filesChanged: Int = 0,

@@ -41,3 +41,13 @@ class HomeModelTest {
         assertEquals(42.8, m.creditsToday!!, 0.001)
     }
 }
+
+class HomeModelCostTest {
+    @Test fun costShownWhenTheCliReportsIt() {
+        val days = listOf(UsageDay("2026-12-03", costUsd = 1.0, prompts = 9), UsageDay("2026-12-04", costUsd = 0.25, tokens = 32000, prompts = 2))
+        val m = homeModel(AppState(usage = days), java.time.Instant.parse("2026-12-04T12:00:00Z").toEpochMilli())
+        assertEquals(0.25, m.costToday!!, 0.001)
+        assertEquals(32000L, m.tokensToday)
+        assertEquals(listOf(1f, 0.25f), m.bars)
+    }
+}

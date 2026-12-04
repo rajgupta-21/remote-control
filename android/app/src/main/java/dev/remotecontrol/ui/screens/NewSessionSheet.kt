@@ -26,6 +26,9 @@ import androidx.compose.ui.unit.dp
 import dev.remotecontrol.model.AskBefore
 import dev.remotecontrol.model.CliInfo
 import dev.remotecontrol.model.Project
+import dev.remotecontrol.model.defaultTool
+import dev.remotecontrol.model.installedTools
+import dev.remotecontrol.model.ready
 import dev.remotecontrol.state.Store
 import dev.remotecontrol.ui.components.Chip
 import dev.remotecontrol.ui.components.Field
@@ -39,15 +42,17 @@ import java.io.File
 private val ASK = listOf(AskBefore.everything to "Everything", AskBefore.risky to "Risky actions", AskBefore.nothing to "Nothing")
 
 @Composable
-fun NewSessionSheet(initialProject: String?, clis: List<CliInfo>, onDismiss: () -> Unit, onBrowse: () -> Unit, onStarted: (String) -> Unit) {
+fun NewSessionSheet(initialProject: String?, clis: List<CliInfo>, lastTool: String?, onDismiss: () -> Unit, onBrowse: () -> Unit, onStarted: (String) -> Unit) {
     var project by remember { mutableStateOf(initialProject) }
     var recent by remember { mutableStateOf<List<Project>>(emptyList()) }
     var ask by remember { mutableIntStateOf(1) }
     var task by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { Store.launch { recent = Store.listProjects() } }
-    val kiro = clis.firstOrNull { it.id == "kiro" }
-    val ready = kiro?.installed == true && kiro.loggedIn != false
+    val tools = installedTools(clis)
+    var toolId by remember(clis) { mutableStateOf(defaultTool(clis, lastTool)?.id) }
+    val tool = tools.firstOrNull { it.id == toolId }
+    val ready = tool?.ready() == true
 
     RcSheet(onDismiss) {
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -62,8 +67,15 @@ fun NewSessionSheet(initialProject: String?, clis: List<CliInfo>, onDismiss: () 
             }
             Column {
                 Text("Tool", style = RcType.small11_5, modifier = Modifier.padding(bottom = 6.dp))
-                Field("kiro-cli" + (kiro?.version?.let { " $it" } ?: ""), trailingDown = false)
-                if (!ready) Text("Run kiro-cli login on your laptop", style = RcType.small11_5.copy(color = Rc.amber), modifier = Modifier.padding(top = 6.dp))
+                when {
+                    tools.isEmpty() -> Field("No coding tools found on your computer", placeholder = true, trailingDown = false)
+                    tools.size == 1 -> Field(tools[0].name + (tools[0].version?.let { " $it" } ?: ""), trailingDown = false)
+                    else -> Segmented(tools.map { it.name }, tools.indexOfFirst { it.id == toolId }.coerceAtLeast(0)) { toolId = tools[it].id }
+                }
+                if (tool != null && !ready) Text(
+                    if (tool.id == "claude") "Run claude auth login on your laptop" else "Run ${tool.name} login on your laptop",
+                    style = RcType.small11_5.copy(color = Rc.amber), modifier = Modifier.padding(top = 6.dp),
+                )
             }
             Column {
                 Text("Ask before", style = RcType.small11_5, modifier = Modifier.padding(bottom = 6.dp))
@@ -78,7 +90,7 @@ fun NewSessionSheet(initialProject: String?, clis: List<CliInfo>, onDismiss: () 
             RcButton("Start session", modifier = Modifier.fillMaxWidth(), enabled = project != null && ready && !busy) {
                 busy = true
                 Store.launch {
-                    try { onStarted(Store.newSession(project!!, task, ASK[ask].first).id) } finally { busy = false }
+                    try { onStarted(Store.newSession(project!!, task, ASK[ask].first, cli = tool!!.id).id) } finally { busy = false }
                 }
             }
         }

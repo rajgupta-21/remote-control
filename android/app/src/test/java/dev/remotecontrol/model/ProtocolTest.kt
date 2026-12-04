@@ -42,3 +42,17 @@ class ProtocolTest {
         assertEquals(listOf("a.txt"), r.error!!.paths)
     }
 }
+
+class ToolChoiceTest {
+    @Test fun onlyInstalledAndLoggedInToolsAreReady() {
+        val clis = listOf(
+            CliInfo("kiro", "kiro-cli", installed = true, version = "3.8.1", loggedIn = false),
+            CliInfo("claude", "Claude Code", installed = true, version = "2.1.335", loggedIn = true),
+            CliInfo("x", "Other", installed = false),
+        )
+        assertEquals(listOf("kiro", "claude"), installedTools(clis).map { it.id })
+        assertEquals("claude", defaultTool(clis, last = null)?.id)
+        assertEquals("claude", defaultTool(clis, last = "kiro")?.id)
+        assertEquals("kiro", defaultTool(clis.map { it.copy(loggedIn = true) }, last = "kiro")?.id)
+    }
+}

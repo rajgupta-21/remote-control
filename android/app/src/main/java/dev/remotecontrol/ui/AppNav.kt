@@ -65,6 +65,7 @@ fun AppNav(startSession: String? = null) {
     val nav = rememberNavController()
     val state by Store.state.collectAsState()
     val lastProject by Store.prefs.lastProject.collectAsState(initial = null)
+    val lastTool by Store.prefs.lastTool.collectAsState(initial = null)
     val error by Store.errors.collectAsState()
     var sheet by remember { mutableStateOf(false) }
     var pickedProject by remember { mutableStateOf<String?>(null) }
@@ -84,7 +85,7 @@ fun AppNav(startSession: String? = null) {
     Box(Modifier.fillMaxSize().background(Rc.base)) {
         Column(Modifier.fillMaxSize()) {
             NavHost(nav, startDestination = start, modifier = Modifier.weight(1f)) {
-                composable(Routes.HOME) { HomeScreen(state, pickedProject ?: lastProject, onOpen = open, onNewSession = { sheet = true }) }
+                composable(Routes.HOME) { HomeScreen(state, pickedProject ?: lastProject, lastTool, onOpen = open, onNewSession = { sheet = true }) }
                 composable(Routes.SESSIONS) { SessionsScreen(state, onOpen = open) }
                 composable(Routes.SETTINGS) { SettingsScreen(state, onPair = { nav.navigate(Routes.PAIR) }) }
                 composable(Routes.SESSION) { e -> SessionScreen(state, e.arguments?.getString("id") ?: "", onBack = { nav.popBackStack() }) }
@@ -107,6 +108,7 @@ fun AppNav(startSession: String? = null) {
         if (sheet) NewSessionSheet(
             initialProject = pickedProject ?: lastProject,
             clis = state.machine?.clis.orEmpty(),
+            lastTool = lastTool,
             onDismiss = { sheet = false },
             onBrowse = { sheet = false; nav.navigate(Routes.FOLDERS) },
             onStarted = { id -> sheet = false; open(id) },

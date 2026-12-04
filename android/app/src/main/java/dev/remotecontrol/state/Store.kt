@@ -99,6 +99,7 @@ object Store {
     suspend fun newSession(cwd: String, prompt: String?, askBefore: AskBefore = AskBefore.risky, model: String? = null, agent: String? = null, cli: String = "kiro"): SessionSummary {
         val r = call("newSession", SessionReply.serializer(), obj("cwd" to cwd, "cli" to cli, "askBefore" to askBefore.name, "prompt" to prompt?.takeIf { it.isNotBlank() }, "model" to model, "agent" to agent))
         prefs.setLastProject(cwd)
+        prefs.setLastTool(cli)
         _state.update { s -> if (r.session.id in s.sessions) s else s.copy(sessions = s.sessions + (r.session.id to SessionUi(r.session))) }
         return r.session
     }

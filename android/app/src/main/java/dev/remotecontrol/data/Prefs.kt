@@ -23,6 +23,7 @@ class Prefs(private val ctx: Context) {
         val notifyDone = booleanPreferencesKey("notify_done")
         val notifyFail = booleanPreferencesKey("notify_fail")
         val askedBattery = booleanPreferencesKey("asked_battery")
+        val lastTool = stringPreferencesKey("last_tool")
     }
 
     val pairing: Flow<Pairing?> = ctx.store.data.map { p ->
@@ -32,6 +33,7 @@ class Prefs(private val ctx: Context) {
         NotifyPrefs(p[K.notifyApproval] ?: true, p[K.notifyDone] ?: true, p[K.notifyFail] ?: false)
     }
     val lastProject: Flow<String?> = ctx.store.data.map { it[K.lastProject] }
+    val lastTool: Flow<String?> = ctx.store.data.map { it[K.lastTool] }
     val askedBattery: Flow<Boolean> = ctx.store.data.map { it[K.askedBattery] ?: false }
 
     suspend fun savePairing(p: Pairing) = ctx.store.edit { it[K.pairing] = TokenCipher.encrypt(RcJson.encodeToString(Pairing.serializer(), p)) }
@@ -40,6 +42,7 @@ class Prefs(private val ctx: Context) {
     suspend fun setNotify(n: NotifyPrefs) = ctx.store.edit {
         it[K.notifyApproval] = n.approval; it[K.notifyDone] = n.done; it[K.notifyFail] = n.fail
     }
+    suspend fun setLastTool(id: String) = ctx.store.edit { it[K.lastTool] = id }
     suspend fun setAskedBattery() = ctx.store.edit { it[K.askedBattery] = true }
 
     @Suppress("unused") private fun Preferences.dump() = asMap()

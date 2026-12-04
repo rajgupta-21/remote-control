@@ -11,6 +11,8 @@ data class HomeModel(
     val machineName: String?,
     val conn: Conn,
     val creditsToday: Double?,
+    val costToday: Double?,
+    val tokensToday: Long?,
     val promptsToday: Int,
     val bars: List<Float>,
     val dayLabels: List<String>,
@@ -28,14 +30,23 @@ fun homeModel(s: AppState, now: Long = System.currentTimeMillis()): HomeModel {
             (it.state == SessionState.done && now - epoch(it.updatedAt) <= Constants.RECENT_DONE_MS)
     }
     val days = s.usage.takeLast(Constants.USAGE_DAYS)
-    val useCredits = days.any { it.credits != null }
-    val values = days.map { if (useCredits) (it.credits ?: 0.0).toFloat() else it.prompts.toFloat() }
+    val useCost = days.any { it.costUsd != null }
+    val useCredits = !useCost && days.any { it.credits != null }
+    val values = days.map {
+        when {
+            useCost -> (it.costUsd ?: 0.0).toFloat()
+            useCredits -> (it.credits ?: 0.0).toFloat()
+            else -> it.prompts.toFloat()
+        }
+    }
     val max = values.maxOrNull()?.takeIf { it > 0f } ?: 1f
     val today = days.lastOrNull()
     return HomeModel(
         machineName = s.machine?.name,
         conn = s.conn,
         creditsToday = today?.credits,
+        costToday = today?.costUsd,
+        tokensToday = today?.tokens,
         promptsToday = today?.prompts ?: 0,
         bars = values.map { it / max },
         dayLabels = days.map { d -> runCatching { java.time.LocalDate.parse(d.date).dayOfWeek.name.take(1) }.getOrDefault("") },

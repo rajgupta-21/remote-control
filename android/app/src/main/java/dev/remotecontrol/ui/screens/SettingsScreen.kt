@@ -78,11 +78,15 @@ fun SettingsScreen(state: AppState, onPair: () -> Unit) {
             clis.forEachIndexed { i, c ->
                 GroupItem(
                     c.name, divider = i > 0, leading = { RcIcon(R.drawable.ic_term) },
-                    subtitle = when { !c.installed -> "Not installed on your computer"; c.loggedIn == false -> "Not logged in — run kiro-cli login on your laptop"; else -> "Version ${c.version ?: "?"}" },
+                    subtitle = when {
+                        !c.installed -> "Not installed on your computer"
+                        c.loggedIn == false -> if (c.id == "claude") "Not logged in — run claude auth login on your laptop" else "Not logged in — run ${c.name} login on your laptop"
+                        else -> "Version ${c.version ?: "?"}"
+                    },
                     trailing = { StatusDot(if (c.installed && c.loggedIn != false) SessionState.done else SessionState.needs_you) },
                 )
             }
-            GroupItem("Add another tool", subtitle = "Coming after the first version", divider = true, titleColor = Rc.faint, leading = { RcIcon(R.drawable.ic_term, tint = Rc.faint) })
+            GroupItem("Any tool that speaks ACP can be added", subtitle = "Ask Claude to add an adapter in the daemon", divider = true, titleColor = Rc.faint, leading = { RcIcon(R.drawable.ic_term, tint = Rc.faint) })
         }
         SectionTitle("Notify me when")
         Group {
