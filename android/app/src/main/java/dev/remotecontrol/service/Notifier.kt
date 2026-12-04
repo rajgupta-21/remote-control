@@ -74,7 +74,7 @@ class Notifier(private val ctx: Context) {
                 .setContentText(n.message)
             is Note.Cancel -> return
         }
-        b.setSmallIcon(R.drawable.ic_bolt).setColor(0xFF7B6BFF.toInt()).setAutoCancel(true).setContentIntent(openIntent(n.sessionId))
+        b.setSmallIcon(R.drawable.ic_stat_rc).setColor(0xFF7B6BFF.toInt()).setAutoCancel(true).setContentIntent(openIntent(n.sessionId))
         @Suppress("MissingPermission") nm.notify(idFor(n.sessionId), b.build())
     }
 
@@ -82,7 +82,7 @@ class Notifier(private val ctx: Context) {
     fun failedAnswer(sessionId: String) {
         if (!allowed()) return
         val b = NotificationCompat.Builder(ctx, Constants.CHANNEL_APPROVAL)
-            .setSmallIcon(R.drawable.ic_bolt).setColor(0xFF7B6BFF.toInt())
+            .setSmallIcon(R.drawable.ic_stat_rc).setColor(0xFF7B6BFF.toInt())
             .setContentTitle("Couldn't send your answer")
             .setContentText("Your computer isn't reachable. Tap to open and try again.")
             .setAutoCancel(true).setContentIntent(openIntent(sessionId))
@@ -90,7 +90,7 @@ class Notifier(private val ctx: Context) {
     }
 
     fun live(count: Int) = NotificationCompat.Builder(ctx, Constants.CHANNEL_LIVE)
-        .setSmallIcon(R.drawable.ic_bolt)
+        .setSmallIcon(R.drawable.ic_stat_rc)
         .setContentTitle(if (count == 1) "Working on 1 task" else "Working on $count tasks")
         .setOngoing(true).setSilent(true).setPriority(NotificationCompat.PRIORITY_MIN)
         .setContentIntent(openIntent(null))

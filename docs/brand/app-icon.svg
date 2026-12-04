@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="108" y2="108" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#8E80FF"/><stop offset=".5" stop-color="#6A58F5"/><stop offset="1" stop-color="#3A2BB8"/></linearGradient>
+    <radialGradient id="sheen" cx="27" cy="10.8" r="75.6" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fff" stop-opacity=".35"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+    <linearGradient id="glass" x1="0" y1="34" x2="0" y2="72" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fff" stop-opacity=".22"/><stop offset="1" stop-color="#fff" stop-opacity=".06"/></linearGradient>
+    <linearGradient id="edge" x1="0" y1="34" x2="0" y2="72" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fff" stop-opacity=".6"/><stop offset="1" stop-color="#fff" stop-opacity=".08"/></linearGradient>
+  </defs>
+  <rect width="108" height="108" fill="url(#bg)"/>
+  <rect width="108" height="108" fill="url(#sheen)"/>
+  <ellipse cx="56" cy="76" rx="24" ry="4.5" fill="#1B1270" opacity=".35"/>
+  <path d="M41,34 H67 A11,11 0 0 1 78,45 V61 A11,11 0 0 1 67,72 H41 A11,11 0 0 1 30,61 V45 A11,11 0 0 1 41,34 Z" fill="url(#glass)"/>
+  <path d="M41.0,34.5 H67.0 A10.5,10.5 0 0 1 77.5,45.0 V61.0 A10.5,10.5 0 0 1 67.0,71.5 H41.0 A10.5,10.5 0 0 1 30.5,61.0 V45.0 A10.5,10.5 0 0 1 41.0,34.5 Z" fill="none" stroke="url(#edge)" stroke-width="1.1"/>
+  <circle cx="38" cy="41" r="1.6" fill="#fff" opacity=".55"/><circle cx="43" cy="41" r="1.6" fill="#fff" opacity=".35"/>
+  <path d="M40,50 L48,56.5 L40,63" fill="none" stroke="#fff" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M54.3,60.5 H64.7 A2.3,2.3 0 0 1 67,62.8 V62.8 A2.3,2.3 0 0 1 64.7,65.1 H54.3 A2.3,2.3 0 0 1 52,62.8 V62.8 A2.3,2.3 0 0 1 54.3,60.5 Z" fill="#fff" fill-opacity=".9"/>
+</svg>
