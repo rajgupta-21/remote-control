@@ -46,3 +46,19 @@ class NotifierModelTest {
         assertTrue(notificationFor(st(SessionState.working), st(SessionState.needs_you, req), all.copy(approval = false)).isEmpty())
     }
 }
+
+class NotifierReplayTest {
+    private fun ui(state: SessionState, lastSeq: Long, synced: Long) = AppState(
+        sessions = mapOf("s1" to SessionUi(SessionSummary("s1", "Old task", "/p", "p", cli = "kiro", state = state, createdAt = "", updatedAt = ""), lastSeq = lastSeq, syncedSeq = synced)),
+    )
+
+    @Test fun replayingHistoryAfterColdStartPostsNothing() {
+        val n = notificationFor(ui(SessionState.working, 10, 42), ui(SessionState.done, 11, 42), NotifyPrefs(true, true, true))
+        assertTrue(n.isEmpty())
+    }
+
+    @Test fun liveEventsAfterCatchUpStillNotify() {
+        val n = notificationFor(ui(SessionState.working, 42, 42), ui(SessionState.done, 43, 42), NotifyPrefs(true, true, true))
+        assertEquals(1, n.size)
+    }
+}

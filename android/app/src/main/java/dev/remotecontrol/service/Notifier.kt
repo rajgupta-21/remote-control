@@ -78,6 +78,17 @@ class Notifier(private val ctx: Context) {
         @Suppress("MissingPermission") nm.notify(idFor(n.sessionId), b.build())
     }
 
+    /** Replaces an approval notification whose answer couldn't be delivered. */
+    fun failedAnswer(sessionId: String) {
+        if (!allowed()) return
+        val b = NotificationCompat.Builder(ctx, Constants.CHANNEL_APPROVAL)
+            .setSmallIcon(R.drawable.ic_bolt).setColor(0xFF7B6BFF.toInt())
+            .setContentTitle("Couldn't send your answer")
+            .setContentText("Your computer isn't reachable. Tap to open and try again.")
+            .setAutoCancel(true).setContentIntent(openIntent(sessionId))
+        @Suppress("MissingPermission") nm.notify(idFor(sessionId), b.build())
+    }
+
     fun live(count: Int) = NotificationCompat.Builder(ctx, Constants.CHANNEL_LIVE)
         .setSmallIcon(R.drawable.ic_bolt)
         .setContentTitle(if (count == 1) "Working on 1 task" else "Working on $count tasks")

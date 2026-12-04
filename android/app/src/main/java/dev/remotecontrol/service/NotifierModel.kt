@@ -20,6 +20,7 @@ fun notificationFor(prev: AppState, next: AppState, prefs: NotifyPrefs): List<No
     val out = ArrayList<Note>()
     for ((id, n) in next.sessions) {
         val p = prev.sessions[id]
+        if (!n.caughtUp || (p != null && !p.caughtUp)) continue // replaying history: don't re-announce old events
         val title = n.summary.title
         val newReq = n.pending
         if (newReq != null && newReq.requestId != p?.pending?.requestId) {

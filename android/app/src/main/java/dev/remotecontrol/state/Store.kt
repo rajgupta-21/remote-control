@@ -70,14 +70,7 @@ object Store {
         }
     }
 
-    private fun onHello(h: HelloOk) = _state.update { s ->
-        val known = h.sessions.associateBy { it.id }
-        val merged = s.sessions.mapValues { (id, ui) ->
-            known[id]?.let { ui.copy(summary = it, pending = it.pendingPermission) }
-                ?: ui.copy(summary = ui.summary.copy(state = SessionState.ended), pending = null) // daemon restarted
-        } + h.sessions.filter { it.id !in s.sessions }.associate { it.id to SessionUi(it, pending = it.pendingPermission) }
-        s.copy(machine = h.machine, sessions = merged)
-    }
+    private fun onHello(h: HelloOk) = _state.update { mergeHello(it, h) }
 
     // ---- pairing ----
     suspend fun pair(p: Pairing) = prefs.savePairing(p)

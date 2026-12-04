@@ -24,6 +24,11 @@ class LiveService : Service() {
         return START_NOT_STICKY
     }
 
+    /** Android 15 gives dataSync services a daily time budget; stop promptly when it runs out instead of crashing. */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopSelf()
+    }
+
     companion object {
         private const val COUNT = "count"
         fun update(ctx: Context, active: Int) {

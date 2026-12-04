@@ -27,7 +27,11 @@ data class SessionUi(
     val commands: List<SlashCommand> = emptyList(),
     val activeToolId: String? = null,
     val lastError: String? = null,
-)
+    /** Daemon's lastSeq when we (re)connected; until [lastSeq] reaches it we are replaying history. */
+    val syncedSeq: Long = 0,
+) {
+    val caughtUp: Boolean get() = lastSeq >= syncedSeq
+}
 
 sealed interface Item {
     val id: String
