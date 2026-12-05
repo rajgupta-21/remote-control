@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// rc — Remote Control daemon CLI: start | pair | status | install | uninstall
-import { spawn, spawnSync, execFile } from 'node:child_process';
-import { existsSync, mkdirSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir, userInfo } from 'node:os';
+// rc — Remote Control daemon CLI: start | tunnel | supervise | pair | status | install | uninstall
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, openSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
+import { arch, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import qrcode from 'qrcode-terminal';
@@ -10,106 +10,139 @@ import { loadConfig, rcHome } from '../src/config.ts';
 import { SessionManager } from '../src/sessions.ts';
 import { Awake } from '../src/awake.ts';
 import { startServer } from '../src/server.ts';
-import { tailscaleIp } from '../src/net.ts';
 import { pairPayload } from '../src/pair.ts';
-import { plist, sudoersLine } from '../src/launchd.ts';
+import { platform } from '../src/platform/index.ts';
+import { sudoersLine } from '../src/platform/service-mac.ts';
+import { supervise } from '../src/supervise.ts';
+import { TunnelWatch, downloadCloudflared, findCloudflared, runTunnel, whichBin } from '../src/tunnel.ts';
 import { kiroAdapter } from '../src/adapters/kiro.ts';
 import { claudeAdapter } from '../src/adapters/claude.ts';
-import { LAUNCHD_LABEL, LOCALHOST, LOG_FILE, SESSIONS_DIRNAME, SUDOERS_FILE, TAILSCALE_RETRY_MS } from '../src/constants/index.ts';
-import type { ExecFn } from '../src/types/index.ts';
+import { LOG_FILE, SESSIONS_DIRNAME, SUDOERS_FILE, TUNNEL_METRICS_PORT, TUNNEL_STATE_FILE } from '../src/constants/index.ts';
 
 const adapters = [kiroAdapter, claudeAdapter];
-const plistPath = join(homedir(), 'Library', 'LaunchAgents', `${LAUNCHD_LABEL}.plist`);
-const uid = process.getuid?.() ?? 501;
+const plat = platform();
+const stateFile = () => join(rcHome(), TUNNEL_STATE_FILE);
+const watch = (onChange?: () => void) => new TunnelWatch({ metricsPort: TUNNEL_METRICS_PORT, stateFile: stateFile(), onChange });
 
-const exec: ExecFn = (cmd, args) =>
-  new Promise((resolve) => execFile(cmd, args, (err) => resolve({ code: err ? 1 : 0 })));
+const INSTALL_HINT = {
+  mac: 'brew install cloudflared',
+  linux: 'see https://pkg.cloudflare.com (apt/dnf) or download cloudflared-linux-amd64 from GitHub',
+  wsl: 'see https://pkg.cloudflare.com (apt) or download cloudflared-linux-amd64 from GitHub',
+  windows: 'winget install --id Cloudflare.cloudflared',
+}[plat.os];
+
+async function ask(q: string): Promise<string> {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const a = (await rl.question(q)).trim().toLowerCase();
+  rl.close();
+  return a;
+}
 
 async function start() {
   const config = loadConfig();
-  const awake = new Awake(exec, spawn);
+  const awake = new Awake(plat.awake());
   await awake.init();
-  const ts = tailscaleIp();
-  const hosts = ts ? [ts, LOCALHOST] : [LOCALHOST];
-  if (!ts) {
-    console.warn('[rc] No Tailscale address yet — listening on 127.0.0.1 only. Will restart once Tailscale is up.');
-    // launchd (KeepAlive) restarts us; exiting is the simplest way to re-bind on the new address.
-    const t = setInterval(() => {
-      if (tailscaleIp() && sessions.list().every((x) => x.state !== 'working' && x.state !== 'needs_you')) {
-        console.log('[rc] Tailscale is up — restarting to listen on it');
-        clearInterval(t);
-        void stop(75);
-      }
-    }, TAILSCALE_RETRY_MS);
-  }
   const sessions = new SessionManager({ adapters, dir: join(rcHome(), SESSIONS_DIRNAME) });
-  const server = await startServer({ config, sessions, awake, adapters, hosts });
-  console.log(`[rc] listening on ${hosts.map((h) => `${h}:${server.port}`).join(', ')}`);
+  let server: Awaited<ReturnType<typeof startServer>> | null = null;
+  const tunnel = watch(() => void server?.broadcastMachine());
+  server = await startServer({ config, sessions, awake, adapters, os: plat.os, tunnel: () => tunnel.status() });
+  tunnel.start();
+  console.log(`[rc] listening on 127.0.0.1:${server.port} (${plat.os})`);
   async function stop(code: number) {
     console.log('[rc] stopping');
+    tunnel.stop();
     sessions.endAll();
     await awake.set(false);
-    await server.close();
+    await server!.close();
     process.exit(code);
   }
   process.on('SIGTERM', () => void stop(0));
   process.on('SIGINT', () => void stop(0));
 }
 
-function pair() {
-  const config = loadConfig();
-  const ts = tailscaleIp();
-  if (!ts) {
-    console.error('Tailscale is not running on this Mac. Open Tailscale, sign in, then run `rc pair` again.');
+async function tunnel() {
+  const bin = findCloudflared(rcHome(), whichBin);
+  if (!bin) {
+    console.error(`cloudflared is not installed. Run rc install, or: ${INSTALL_HINT}`);
     process.exit(1);
   }
-  const payload = pairPayload(config, ts);
-  console.log('Scan this with the Remote Control app (Settings → Pair a computer):\n');
+  const config = loadConfig();
+  let child: ReturnType<typeof spawn> | null = null;
+  const tracked = ((cmd: string, args: string[], opts: any) => (child = spawn(cmd, args, opts))) as typeof spawn;
+  const end = () => { child?.kill(); };
+  process.on('SIGTERM', end);
+  process.on('SIGINT', end);
+  const code = await runTunnel({ bin, port: config.port, metricsPort: TUNNEL_METRICS_PORT, stateFile: stateFile(), spawn: tracked });
+  process.exit(code);
+}
+
+function superviseCmd() {
+  const fd = openSync(join(rcHome(), LOG_FILE), 'a');
+  const logged = ((cmd: string, args: string[], opts: any) => spawn(cmd, args, { ...opts, stdio: ['ignore', fd, fd], windowsHide: true })) as typeof spawn;
+  const s = supervise([{ name: 'daemon', args: ['start'] }, { name: 'tunnel', args: ['tunnel'] }], logged);
+  const end = () => { s.stop(); setTimeout(() => process.exit(0), 500); };
+  process.on('SIGTERM', end);
+  process.on('SIGINT', end);
+}
+
+async function pair(): Promise<boolean> {
+  const config = loadConfig();
+  const { url } = await watch().refresh();
+  if (!url) {
+    console.error("The tunnel isn't up yet. Run rc install (or rc status to see why), then rc pair again.");
+    return false;
+  }
+  const payload = pairPayload(config, url);
+  console.log('Scan this with the Remote Control app (Settings → Scan a new pairing code):\n');
   qrcode.generate(payload, { small: true });
   console.log('\nOr choose "Enter code instead" and paste:\n');
   console.log(payload);
   console.log('\nKeep this code private — it lets a phone control this computer.');
+  console.log('The address changes when this computer restarts — run rc pair again then.');
+  return true;
 }
 
 async function status() {
   const config = loadConfig();
-  const kiro = await kiroAdapter.detect();
-  const claude = await claudeAdapter.detect();
-  const loaded = spawnSync('launchctl', ['print', `gui/${uid}/${LAUNCHD_LABEL}`], { stdio: 'ignore' }).status === 0;
-  console.log(`Computer:   ${config.name}`);
-  console.log(`Tailscale:  ${tailscaleIp() ?? 'not running'}`);
-  console.log(`Port:       ${config.port}`);
+  const [kiro, claude, t, installed] = await Promise.all([kiroAdapter.detect(), claudeAdapter.detect(), watch().refresh(), plat.service().installed()]);
+  const svc = plat.service();
+  const awake = plat.awake();
+  console.log(`Computer:   ${config.name} (${plat.os})`);
+  console.log(`Tunnel:     ${t.url ? `${t.url} — ${t.healthy ? 'reachable' : 'NOT reachable yet'}` : 'not running — rc install'}`);
+  console.log(`Port:       ${config.port} (127.0.0.1 only)`);
   console.log(`kiro-cli:   ${kiro.installed ? `${kiro.version} (${kiro.loggedIn ? 'logged in' : 'NOT logged in — run kiro-cli login'})` : 'not installed'}`);
   console.log(`Claude:     ${claude.installed ? `${claude.version} (${claude.loggedIn ? 'logged in' : 'NOT logged in — run claude auth login'})` : 'not installed'}`);
-  console.log(`Background: ${loaded ? 'running at login (LaunchAgent loaded)' : 'not installed — run rc install'}`);
-  console.log(`Lid-closed: ${existsSync(SUDOERS_FILE) ? 'allowed' : 'not set up (keep the lid open while tasks run)'}`);
+  console.log(`Background: ${installed ? `starts at login (${svc.kind})` : 'not installed — run rc install'}`);
+  console.log(`Keep awake: ${awake?.method ?? 'not available'} while tasks run`);
+  console.log(
+    `Lid-close:  ${plat.os === 'mac' ? (existsSync(SUDOERS_FILE) ? 'allowed' : 'not set up (keep the lid open while tasks run)') : 'tried when tasks run — the app shows whether it worked'}`,
+  );
+  const log = join(rcHome(), LOG_FILE);
+  if (existsSync(log) && readFileSync(log, 'utf8').slice(-200_000).includes('[rc] ALARM')) {
+    console.log('\n⚠  Many wrong pairing codes were tried recently. If this keeps happening, delete config.json in ~/.remote-control, run rc install and pair again.');
+  }
 }
 
-async function install() {
-  const log = join(rcHome(), LOG_FILE);
-  const rcPath = realpathSync(process.argv[1]);
-  mkdirSync(join(homedir(), 'Library', 'LaunchAgents'), { recursive: true });
-  writeFileSync(plistPath, plist(process.execPath, rcPath, log));
-  spawnSync('launchctl', ['bootout', `gui/${uid}/${LAUNCHD_LABEL}`], { stdio: 'ignore' });
-  const r = spawnSync('launchctl', ['bootstrap', `gui/${uid}`, plistPath], { stdio: 'inherit' });
-  if (r.status !== 0) {
-    console.error('Could not register the background service with launchctl.');
-    process.exit(1);
+async function ensureCloudflared(): Promise<boolean> {
+  if (findCloudflared(rcHome(), whichBin)) return true;
+  const a = await ask("cloudflared isn't installed. Download it from Cloudflare's GitHub releases into ~/.remote-control/bin? [Y/n] ");
+  if (a === 'n' || a === 'no') {
+    console.log(`Install it yourself (${INSTALL_HINT}), then run rc install again.`);
+    return false;
   }
-  console.log(`rc now runs in the background and starts at login. Logs: ${log}`);
+  const p = await downloadCloudflared(plat.os, arch(), rcHome());
+  console.log(`Installed ${p}`);
+  return true;
+}
 
-  if (existsSync(SUDOERS_FILE)) return;
+async function macLidRule() {
+  if (plat.os !== 'mac' || existsSync(SUDOERS_FILE)) return;
   const line = sudoersLine(userInfo().username);
-  console.log('\nOptional: let tasks keep running if the lid is closed.');
+  console.log('\nOptional (needs an admin password): let tasks keep running if the lid is closed.');
   console.log('This adds one sudo rule that only allows turning lid-close sleep on and off:\n');
   console.log(`  ${line}\n`);
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
-  const answer = (await rl.question('Add it now? You will be asked for your Mac password. [y/N] ')).trim().toLowerCase();
-  rl.close();
-  if (answer !== 'y' && answer !== 'yes') {
-    console.log('Skipped. Tasks still run while the lid is open.');
-    return;
-  }
+  const a = await ask('Add it now? [y/N] ');
+  if (a !== 'y' && a !== 'yes') return void console.log('Skipped. Tasks still run while the lid is open.');
   const tmp = join(tmpdir(), `rc-sudoers-${process.pid}`);
   writeFileSync(tmp, line + '\n', { mode: 0o440 });
   const ok =
@@ -119,21 +152,40 @@ async function install() {
   console.log(ok ? 'Done. Tasks keep running with the lid closed.' : 'Could not add the rule. Tasks still run while the lid is open.');
 }
 
-function uninstall() {
-  spawnSync('launchctl', ['bootout', `gui/${uid}/${LAUNCHD_LABEL}`], { stdio: 'ignore' });
-  if (existsSync(plistPath)) unlinkSync(plistPath);
-  console.log('Background service removed.');
-  if (existsSync(SUDOERS_FILE)) console.log(`To remove the lid-close rule: sudo rm ${SUDOERS_FILE}`);
+async function install() {
+  if (!(await ensureCloudflared())) process.exit(1);
+  const svc = plat.service();
+  await svc.install({ node: process.execPath, rc: realpathSync(process.argv[1]), log: join(rcHome(), LOG_FILE), path: process.env.PATH ?? '/usr/bin:/bin' });
+  console.log(`rc now runs in the background and starts at login (${svc.kind}). Logs: ${join(rcHome(), LOG_FILE)}`);
+  if (svc.kind === 'systemd') console.log('Tip: `loginctl enable-linger $USER` keeps it running when you are logged out.');
+  await macLidRule();
+  process.stdout.write('\nWaiting for the tunnel');
+  for (let i = 0; i < 15; i++) {
+    if ((await watch().refresh()).url) break;
+    process.stdout.write('.');
+    await new Promise((r) => setTimeout(r, 2_000));
+  }
+  console.log('\n');
+  if (!(await pair())) process.exit(1);
+}
+
+async function uninstall() {
+  await plat.service().uninstall();
+  await plat.awake()?.recover();
+  console.log('Background services removed.');
+  if (plat.os === 'mac' && existsSync(SUDOERS_FILE)) console.log(`To remove the lid-close rule: sudo rm ${SUDOERS_FILE}`);
 }
 
 const cmd = process.argv[2];
 switch (cmd) {
   case 'start': await start(); break;
-  case 'pair': pair(); break;
+  case 'tunnel': await tunnel(); break;
+  case 'supervise': superviseCmd(); break;
+  case 'pair': if (!(await pair())) process.exit(1); break;
   case 'status': await status(); break;
   case 'install': await install(); break;
-  case 'uninstall': uninstall(); break;
+  case 'uninstall': await uninstall(); break;
   default:
-    console.log('Usage: rc <start|pair|status|install|uninstall>');
+    console.log('Usage: rc <start|tunnel|supervise|pair|status|install|uninstall>');
     process.exit(cmd ? 1 : 0);
 }

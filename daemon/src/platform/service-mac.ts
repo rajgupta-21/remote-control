@@ -6,7 +6,7 @@ import type { RunOut, ServiceBackend, ServiceSpec } from './service.ts';
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const labelFor = (cmd: 'start' | 'tunnel') => (cmd === 'start' ? LAUNCHD_LABEL : LAUNCHD_TUNNEL_LABEL);
 
-/** LaunchAgent running `rc start` or `rc tunnel` at login, restarted if it exits. The tunnel's cloudflared child is left alone when the agent stops. */
+/** LaunchAgent running `rc start` or `rc tunnel` at login, restarted if it exits. Separate agents, so restarting the daemon never touches the tunnel. */
 export function plist(s: ServiceSpec, cmd: 'start' | 'tunnel'): string {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -28,7 +28,7 @@ export function plist(s: ServiceSpec, cmd: 'start' | 'tunnel'): string {
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
-  <true/>${cmd === 'tunnel' ? '\n  <key>AbandonProcessGroup</key>\n  <true/>' : ''}
+  <true/>
   <key>StandardOutPath</key>
   <string>${esc(s.log)}</string>
   <key>StandardErrorPath</key>

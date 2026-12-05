@@ -14,14 +14,13 @@ test('daemon plist runs rc start at login and keeps it alive', () => {
   assert.match(x, /<key>RunAtLoad<\/key>\s*<true\/>/);
   assert.match(x, /<key>KeepAlive<\/key>\s*<true\/>/);
   assert.match(x, /daemon\.log/);
-  assert.doesNotMatch(x, /AbandonProcessGroup/);
 });
 
 test('tunnel plist runs rc tunnel as its own agent', () => {
   const x = plist(spec, 'tunnel');
   assert.match(x, /<string>dev\.remote-control\.tunnel<\/string>/);
   assert.match(x, /<string>tunnel<\/string>/);
-  assert.match(x, /<key>AbandonProcessGroup<\/key>\s*<true\/>/);
+  assert.doesNotMatch(x, /AbandonProcessGroup/); // a surviving cloudflared would fight the restarted one for the metrics port
 });
 
 test('sudoers line allows only the two pmset commands', () => {
