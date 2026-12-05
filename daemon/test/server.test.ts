@@ -243,3 +243,20 @@ test('broadcastMachine pushes a machine event (used when the tunnel changes)', a
   await srv.broadcastMachine();
   await until(() => c.frames.some((f) => f.type === 'event' && f.sessionId === null && f.event.kind === 'machine'));
 });
+
+test('a follow-up queued by a phone that then disconnects still runs, and replays once', async () => {
+  const { config, sessions, srv } = await boot();
+  const c = await connect(srv.port);
+  await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
+  const { session } = await c.req('newSession', { cwd: repo(), cli: 'fake', askBefore: 'risky', prompt: 'run ls' });
+  await until(() => (sessions.get(session.id)!.pending?.length ?? 0) === 1);
+  const r = await c.req('prompt', { sessionId: session.id, text: 'echo later' });
+  assert.equal(r.ok, true);
+  c.ws.close();
+  sessions.answer(session.id, sessions.get(session.id)!.pending![0].requestId, 'allow');
+  await until(() => sessions.log(session.id).since(0).filter((e) => e.event.kind === 'turn_end').length === 2);
+  const c2 = await connect(srv.port);
+  await c2.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
+  await until(() => events(c2).some((f) => f.event.kind === 'turn_end' && f.seq === sessions.get(session.id)!.lastSeq - 1) || events(c2).length >= sessions.get(session.id)!.lastSeq);
+  assert.equal(events(c2).filter((f) => f.event.kind === 'user' && f.event.text === 'echo later').length, 1);
+});

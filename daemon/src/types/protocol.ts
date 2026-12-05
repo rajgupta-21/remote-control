@@ -33,6 +33,8 @@ export type SessionSummary = {
   added: number;
   removed: number;
   filesChanged: number;
+  /** Follow-up prompts waiting for the current turn to end. */
+  queued?: number;
   /** Every approval waiting for an answer, oldest first. */
   pending?: PermissionRequest[];
   /** = pending[0]; kept for older clients. */

@@ -39,6 +39,7 @@ export const EVENT_LOG_MEM_CAP = 5000;
 // Sessions
 export const IDLE_TIMEOUT_MS = 60 * 60 * 1000; // owner decision: 1 hour
 export const TITLE_MAX_CHARS = 60;
+export const PROMPT_QUEUE_MAX = 5;
 export const ACTIVE_STATES = ['working', 'needs_you'] as const;
 /** ACP tool kinds that change files. */
 export const EDIT_TOOL_KINDS = new Set(['edit', 'delete', 'move']);

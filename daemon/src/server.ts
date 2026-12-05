@@ -110,7 +110,6 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     prompt: async (m) => {
       const s = sess(m);
       if (s.state === 'ended') throw new RcError('conflict', 'session ended');
-      if (s.state === 'working' || s.state === 'needs_you') throw new RcError('conflict', 'kiro is still working on the last message');
       sessions.prompt(s.id, String(m.text ?? '')).catch(() => {});
     },
     cancel: async (m) => sessions.cancel(sess(m).id),

@@ -39,7 +39,7 @@ SessionState   "starting" | "working" | "needs_you" | "idle" | "done" | "error" 
 AskBefore      "everything" | "risky" | "nothing"
 SessionSummary { id, title, cwd, project, branch?: string, cli, model?: string, agent?: string,
                  askBefore, state, createdAt, updatedAt, lastSeq, added: int, removed: int, filesChanged: int,
-                 pending: PermissionRequest[] /* oldest first */, pendingPermission?: PermissionRequest /* = pending[0] */ }
+                 queued: int, pending: PermissionRequest[] /* oldest first */, pendingPermission?: PermissionRequest /* = pending[0] */ }
 PermissionRequest { requestId, toolCallId, title, kind: string, detail?: string,  // command or path
                     options: { optionId, name, kind: "allow_once"|"allow_always"|"reject_once"|"reject_always" }[] }
 ChangeFile     { path, status: "M"|"A"|"D"|"R"|"?", added: int, removed: int, fromSession: bool, hadPriorChanges: bool }
@@ -58,7 +58,7 @@ UsageDay       { date: "YYYY-MM-DD", credits?: number, costUsd?: number, tokens?
 | `listSaved` | — | `saved: SavedSession[]` (kiro history) |
 | `newSession` | cwd, cli, model?, agent?, askBefore, prompt? | `session: SessionSummary` |
 | `resume` | savedSessionId | `session` or error `unsupported` |
-| `prompt` | sessionId, text | — (progress arrives as events) |
+| `prompt` | sessionId, text, attachments? | — (progress arrives as events). If a turn is running the prompt is **queued** (max 5, else `conflict`) and runs when the turn ends; `cancel`, errors and `endSession` clear the queue. |
 | `cancel` | sessionId | — |
 | `endSession` | sessionId | — |
 | `permission` | sessionId, requestId, optionId | — ; error `conflict` if already answered |
@@ -80,6 +80,8 @@ All `path` fields in file/diff requests are relative to the session cwd; anythin
 |---|---|
 | `state` | `state: SessionState, summary: SessionSummary` |
 | `user` | `text` (echo of a prompt, so other views see it) |
+| `queued` | `text, position` — a follow-up is waiting; a later `user` event with the same text means it started |
+| `queue_cleared` | `count` — waiting follow-ups were dropped (cancel, error, end) |
 | `acp` | `update`: the ACP `session/update` `update` object, verbatim (`agent_message_chunk`, `agent_thought_chunk`, `tool_call`, `tool_call_update`, `plan`, `available_commands_update`, `current_mode_update`, …) |
 | `permission` | `request: PermissionRequest` |
 | `permission_resolved` | `requestId, optionId, by: "phone"|"policy"|"cancel"` |

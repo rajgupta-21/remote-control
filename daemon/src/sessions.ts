@@ -15,7 +15,7 @@ import type {
   SessionState,
   SessionSummary,
 } from './types/index.ts';
-import { ACTIVE_STATES, EDIT_TOOL_KINDS as EDIT_KINDS, ENDED_SESSION_TTL_MS, IDLE_TIMEOUT_MS, TITLE_MAX_CHARS } from './constants/index.ts';
+import { PROMPT_QUEUE_MAX, ACTIVE_STATES, EDIT_TOOL_KINDS as EDIT_KINDS, ENDED_SESSION_TTL_MS, IDLE_TIMEOUT_MS, TITLE_MAX_CHARS } from './constants/index.ts';
 
 export { ConflictError, NotFound };
 export type { SessionState, PermissionRequest, SessionSummary };
@@ -55,9 +55,13 @@ type Sess = {
   tools: Map<string, { kind: string; paths: string[] }>;
   idleTimer?: NodeJS.Timeout;
   turn: boolean;
+  /** Follow-ups sent while a turn was running; started one by one when it ends. */
+  queue: QueuedPrompt[];
   refreshing: Promise<void>;
   realCwd: string;
 };
+
+type QueuedPrompt = { text: string; attachments?: unknown[] };
 
 export class SessionManager extends EventEmitter {
   private readonly adapters: CliAdapter[];
@@ -134,6 +138,7 @@ export class SessionManager extends EventEmitter {
       pending: new Map(),
       tools: new Map(),
       turn: false,
+      queue: [],
       refreshing: Promise.resolve(),
       realCwd: realCwd(o.cwd),
     };
@@ -165,7 +170,7 @@ export class SessionManager extends EventEmitter {
           askBefore: 'risky', state: 'starting', createdAt: now, updatedAt: now, lastSeq: 0, added: 0, removed: 0, filesChanged: 0,
         },
         adapter, agent: null, acpId: savedId, log: new EventLog(id, this.dir), touched: new Set(),
-        prior: await git.snapshot(hit.cwd), rules: [], pending: new Map(), tools: new Map(), turn: false, refreshing: Promise.resolve(), realCwd: realCwd(hit.cwd),
+        prior: await git.snapshot(hit.cwd), rules: [], pending: new Map(), tools: new Map(), turn: false, queue: [], refreshing: Promise.resolve(), realCwd: realCwd(hit.cwd),
       };
       this.sessions.set(id, s);
       this.attach(s, agent);
@@ -178,7 +183,7 @@ export class SessionManager extends EventEmitter {
   async prompt(id: string, text: string): Promise<void> {
     const s = this.must(id);
     if (s.summary.state === 'ended') throw new Error('session ended');
-    if (s.turn) throw new ConflictError('a turn is already running');
+    if (s.turn) return this.enqueue(s, { text });
     s.turn = true; // claim the turn before any await so a second prompt can't race a revive
     if (!s.agent) {
       try {
@@ -197,8 +202,10 @@ export class SessionManager extends EventEmitter {
       s.turn = false;
       this.append(s, { kind: 'turn_end', stopReason: r.stopReason });
       this.setState(s, r.stopReason === 'end_turn' ? 'done' : 'idle');
+      this.drain(s);
     } catch (e) {
       s.turn = false;
+      this.clearQueue(s);
       const now = s.summary.state as SessionState; // may have changed while awaiting (exit handler)
       if (now !== 'error' && now !== 'ended') {
         const msg = (e as Error).message;
@@ -211,8 +218,33 @@ export class SessionManager extends EventEmitter {
 
   cancel(id: string): void {
     const s = this.must(id);
+    this.clearQueue(s);
     this.cancelPending(s);
     s.agent?.cancel(s.acpId);
+  }
+
+  private enqueue(s: Sess, q: QueuedPrompt): void {
+    if (s.queue.length >= PROMPT_QUEUE_MAX) throw new ConflictError(`at most ${PROMPT_QUEUE_MAX} follow-ups can wait`);
+    s.queue.push(q);
+    s.summary.queued = s.queue.length;
+    this.append(s, { kind: 'queued', text: q.text, position: s.queue.length });
+    this.setState(s, s.summary.state as SessionState); // broadcast the new count
+  }
+
+  /** Starts the next queued follow-up, if any. */
+  private drain(s: Sess): void {
+    const next = s.queue.shift();
+    s.summary.queued = s.queue.length;
+    if (!next) return;
+    this.prompt(s.summary.id, next.text).catch(() => {});
+  }
+
+  private clearQueue(s: Sess): void {
+    if (!s.queue.length) return;
+    const count = s.queue.length;
+    s.queue = [];
+    s.summary.queued = 0;
+    this.append(s, { kind: 'queue_cleared', count });
   }
 
   private cancelPending(s: Sess): void {
@@ -226,6 +258,7 @@ export class SessionManager extends EventEmitter {
   end(id: string): void {
     const s = this.must(id);
     clearTimeout(s.idleTimer);
+    this.clearQueue(s);
     this.cancelPending(s);
     const a = s.agent;
     s.agent = null;
