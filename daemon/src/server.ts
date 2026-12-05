@@ -143,6 +143,8 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
       const message = String(m.message ?? '').trim() || s.title;
       return { commit: await git.commit(s.cwd, paths, message) };
     },
+    gitBlame: async (m) => { const s = sess(m); const rel = String(m.path ?? ''); safeResolve(s.cwd, rel); return { lines: await git.blame(s.cwd, rel) }; },
+    gitFileLog: async (m) => { const s = sess(m); const rel = String(m.path ?? ''); safeResolve(s.cwd, rel); return { commits: await git.fileLog(s.cwd, rel) }; },
     searchFiles: async (m) => ({ files: await searchFiles(sess(m).cwd, String(m.query ?? '')) }),
     grep: async (m) => grep(sess(m).cwd, String(m.query ?? ''), { regex: !!m.regex, caseSensitive: !!m.caseSensitive }, rgPath()),
     revertHunk: async (m) => {

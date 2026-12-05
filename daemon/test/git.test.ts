@@ -124,3 +124,34 @@ test('revertHunk refuses when the file changed since the phone looked', async ()
   await assert.rejects(revertHunk(d, 'a.txt', 1, hs[1].hash), ConflictError);
   assert.match(readFileSync(join(d, 'a.txt'), 'utf8'), /line 36 AGAIN/);
 });
+
+import { blame, fileLog } from '../src/git.ts';
+
+test('blame attributes lines to authors; uncommitted lines say so', async () => {
+  const d = repo();
+  const g = (env: Record<string, string>, ...a: string[]) => execFileSync('git', a, { cwd: d, env: { ...process.env, ...env } });
+  writeFileSync(join(d, 'b.txt'), 'first\n');
+  g({}, 'add', 'b.txt');
+  g({ GIT_AUTHOR_NAME: 'Asha', GIT_AUTHOR_EMAIL: 'a@a' }, 'commit', '-qm', 'add b');
+  writeFileSync(join(d, 'b.txt'), 'first\nsecond\n');
+  g({}, 'add', 'b.txt');
+  g({ GIT_AUTHOR_NAME: 'Ravi', GIT_AUTHOR_EMAIL: 'r@r' }, 'commit', '-qm', 'more b');
+  writeFileSync(join(d, 'b.txt'), 'first\nsecond\nthird\n');
+  const lines = await blame(d, 'b.txt');
+  assert.deepEqual(lines.map((l) => [l.line, l.author]), [[1, 'Asha'], [2, 'Ravi'], [3, 'Not committed yet']]);
+  assert.equal(lines[0].summary, 'add b');
+  assert.match(lines[0].sha, /^[0-9a-f]{7}$/);
+});
+
+test('fileLog lists commits newest first and follows renames', async () => {
+  const d = repo();
+  const g = (...a: string[]) => execFileSync('git', a, { cwd: d });
+  writeFileSync(join(d, 'old.txt'), 'x\n'.repeat(20));
+  g('add', 'old.txt'); g('commit', '-qm', 'create');
+  g('mv', 'old.txt', 'new.txt'); g('commit', '-qm', 'rename');
+  writeFileSync(join(d, 'new.txt'), 'x\n'.repeat(20) + 'y\n');
+  g('commit', '-qam', 'edit');
+  const log = await fileLog(d, 'new.txt');
+  assert.deepEqual(log.map((c) => c.subject), ['edit', 'rename', 'create']);
+  assert.ok(log[0].time > 0);
+});

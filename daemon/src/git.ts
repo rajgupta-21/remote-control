@@ -153,3 +153,35 @@ export async function revertHunk(cwd: string, path: string, index: number, hash:
   if (!h || h.hash !== hash) throw new ConflictError('the file changed — reload the diff');
   await git(cwd, ['apply', '-R', '--whitespace=nowarn', '-'], [0], h.text);
 }
+
+export type BlameLine = { line: number; sha: string; author: string; time: number; summary: string };
+
+/** Who last touched each line (`git blame --line-porcelain`). Uncommitted lines get sha 0000000. */
+export async function blame(cwd: string, path: string): Promise<BlameLine[]> {
+  const out = await git(cwd, ['blame', '--line-porcelain', '--', path]);
+  const lines: BlameLine[] = [];
+  let cur: Partial<BlameLine> = {};
+  for (const l of out.split('\n')) {
+    const head = l.match(/^([0-9a-f]{40}) \d+ (\d+)/);
+    if (head) { cur = { sha: head[1].slice(0, 7), line: Number(head[2]) }; continue; }
+    if (l.startsWith('author ')) cur.author = l.slice(7);
+    else if (l.startsWith('author-time ')) cur.time = Number(l.slice(12));
+    else if (l.startsWith('summary ')) cur.summary = l.slice(8);
+    else if (l.startsWith('\t')) {
+      const uncommitted = /^0+$/.test(cur.sha ?? '');
+      lines.push({ line: cur.line!, sha: cur.sha!, author: uncommitted ? 'Not committed yet' : (cur.author ?? ''), time: cur.time ?? 0, summary: cur.summary ?? '' });
+    }
+  }
+  return lines;
+}
+
+export type FileCommit = { sha: string; author: string; time: number; subject: string };
+
+/** The file's history, newest first, across renames. */
+export async function fileLog(cwd: string, path: string, limit = 30): Promise<FileCommit[]> {
+  const out = await git(cwd, ['log', '--follow', '-n', String(limit), '--format=%h%x1f%an%x1f%at%x1f%s', '--', path]);
+  return out.split('\n').filter(Boolean).map((l) => {
+    const [sha, author, time, subject] = l.split('\x1f');
+    return { sha, author, time: Number(time), subject };
+  });
+}
