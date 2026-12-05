@@ -85,3 +85,26 @@ test('real PTY smoke test', async (t) => {
   assert.match(m.replay(info.termId, 0).data, /rc-hi/);
   assert.equal(info.basic, false);
 });
+
+test('fix: only the 5 newest exited terminals are kept', () => {
+  const { f, made } = fakeFactory();
+  const m = new TerminalManager({ spawnPty: f });
+  const ids = Array.from({ length: 7 }, () => m.open({ cwd: '/p', cols: 80, rows: 24 }).termId);
+  made.forEach((x) => x.exit(0));
+  assert.deepEqual(m.list().map((t) => t.termId), ids.slice(2));
+});
+
+test('fix: basic (pipe) mode stops the whole process group', async () => {
+  const { pipeFactory } = await import('../src/terminals.ts');
+  const { execFileSync } = await import('node:child_process');
+  const m = new TerminalManager({ spawnPty: pipeFactory });
+  const t = m.open({ cwd: process.cwd(), cmd: 'sleep 987; echo after', cols: 80, rows: 24 });
+  await new Promise((r) => setTimeout(r, 300));
+  const exited = new Promise<void>((r) => m.on('exit', () => r()));
+  m.kill(t.termId);
+  await exited;
+  await new Promise((r) => setTimeout(r, 200));
+  let left = '';
+  try { left = String(execFileSync('pgrep', ['-f', 'sleep 987'])); } catch { /* none */ }
+  assert.equal(left.trim(), '');
+});

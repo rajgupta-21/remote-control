@@ -48,4 +48,23 @@ class TerminalsTest {
         t.onExit("a", 130)
         assertFalse(t.get("a")!!.running); assertEquals(130, t.get("a")!!.exitCode)
     }
+
+    @Test fun fixTheSameDroppedReplayTwiceAppliesOnce() {
+        val t = Terminals(); t.opened(info("a"))
+        val r = TermReplayReply(offset = 300, data = "tail of the ring", dropped = true)
+        t.applyReplay("a", r); t.applyReplay("a", r)
+        assertEquals(listOf("… earlier output dropped", "tail of the ring"), t.get("a")!!.buffer.lines.map { it.text })
+    }
+
+    @Test fun fixOnlyOneReplayIsInFlightPerTerminal() {
+        val asked = mutableListOf<Pair<String, Long>>()
+        val t = Terminals(onGap = { id, from -> asked += id to from })
+        t.opened(info("a"))
+        t.requestReplay("a")
+        t.onData("a", 50, "x"); t.onData("a", 60, "y")
+        assertEquals(1, asked.size)
+        t.applyReplay("a", TermReplayReply(offset = 60, data = "y".repeat(60)))
+        t.onData("a", 100, "z")
+        assertEquals(2, asked.size)
+    }
 }

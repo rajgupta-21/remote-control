@@ -102,3 +102,4 @@ export const TERM_MAX = 8;
 export const TERM_RING_BYTES = 256 * 1024;
 export const TERM_IDLE_MS = 24 * 3600_000;
 export const PORTS_POLL_MS = 10_000;
+export const TERM_KEEP_EXITED = 5;

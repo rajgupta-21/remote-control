@@ -69,6 +69,11 @@ export async function listListeners(os: OsKind): Promise<Listener[]> {
   return parseSs(await run('ss', ['-ltnpH']));
 }
 
+export async function parentOf(pid: number, os: OsKind): Promise<number | undefined> {
+  if (os === 'windows' || !pid) return undefined;
+  try { return Number((await run('ps', ['-o', 'ppid=', '-p', String(pid)])).trim()) || undefined; } catch { return undefined; }
+}
+
 export async function cwdOf(pid: number, os: OsKind): Promise<string | undefined> {
   if (!pid) return undefined;
   try {
@@ -90,14 +95,16 @@ export function answersHttp(port: number): Promise<boolean> {
   });
 }
 
-const DEV_RUNTIME = /^(node|bun|deno|python\d*(\.\d+)?|ruby|php|java|go|dotnet|next-server|vite|esbuild|uvicorn|gunicorn|rails)/i;
+const DEV_RUNTIME = /^(node|bun|deno|python\d*(\.\d+)?|ruby|php|java|go|dotnet|next-server|vite|esbuild|uvicorn|gunicorn|rails)\b/i;
 const inside = (dir: string, roots: string[]) => roots.find((r) => dir === r || dir.startsWith(r.endsWith(sep) ? r : r + sep));
 
 type PollerDeps = {
   list: () => Promise<Listener[]>;
   cwdOf: (pid: number) => Promise<string | undefined>;
   projects: () => string[];
-  terminalCwds: () => string[];
+  /** Processes we started in our terminals (shell pids); a listener descending from one is "from terminal". */
+  terminalPids: () => number[];
+  parentOf: (pid: number) => Promise<number | undefined>;
   probe?: (port: number) => Promise<boolean>;
   log?: (m: string) => void;
 };
@@ -126,13 +133,24 @@ export class DevServerPoller extends EventEmitter {
     for (const l of ls.filter((x) => x.pid !== process.pid).sort((a, b) => a.port - b.port)) {
       const cwd = await this.o.cwdOf(l.pid);
       const project = cwd ? inside(cwd, this.o.projects()) : undefined;
-      const fromTerminal = !!(cwd && inside(cwd, this.o.terminalCwds()));
-      if (!project && !fromTerminal && !(DEV_RUNTIME.test(l.process) && (await probe(l.port)))) continue;
+      const fromTerminal = await this.descendsFrom(l.pid, new Set(this.o.terminalPids()));
+      // A project folder alone isn't enough (adb, debuggers, databases live there too): it must also answer HTTP.
+      if (!fromTerminal && !((project || DEV_RUNTIME.test(l.process)) && (await probe(l.port)))) continue;
       out.push({ port: l.port, pid: l.pid || undefined, process: l.process, cwd, project, framework: cwd ? guessFramework(cwd) : undefined, fromTerminal });
     }
     const changed = JSON.stringify(out) !== JSON.stringify(this.current);
     this.current = out;
     if (changed) this.emit('change', out);
+  }
+
+  private async descendsFrom(pid: number, roots: Set<number>): Promise<boolean> {
+    if (!roots.size || !pid) return false;
+    let p: number | undefined = pid;
+    for (let i = 0; i < 12 && p && p > 1; i++) {
+      if (roots.has(p)) return true;
+      p = await this.o.parentOf(p);
+    }
+    return false;
   }
 
   /** Poll every [ms] while [active] says a phone is connected. */

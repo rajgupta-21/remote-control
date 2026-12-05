@@ -16,7 +16,7 @@ import { grep, searchFiles } from './search.ts';
 import * as repo from './gitrepo.ts';
 import { TerminalManager } from './terminals.ts';
 import { listScripts } from './scripts.ts';
-import { DevServerPoller, listListeners, cwdOf } from './ports.ts';
+import { DevServerPoller, listListeners, cwdOf, parentOf } from './ports.ts';
 import { PORTS_POLL_MS } from './constants/index.ts';
 import { whichBin } from './tunnel.ts';
 import type { CliAdapter, CliInfo, Config, Machine, OsKind, TunnelStatus } from './types/index.ts';
@@ -102,7 +102,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
   const ports = deps.ports ?? new DevServerPoller({
     list: () => listListeners(deps.os), cwdOf: (pid) => cwdOf(pid, deps.os),
     projects: () => [...config.recentProjects, ...sessions.list().map((x) => x.cwd)],
-    terminalCwds: () => terms.list().filter((t) => t.running).map((t) => t.cwd),
+    terminalPids: () => terms.pids(), parentOf: (pid) => parentOf(pid, deps.os),
     log: (m) => console.error(m),
   });
   const onPorts = () => { void broadcastMachine(); };

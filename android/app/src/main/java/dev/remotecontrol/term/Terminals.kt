@@ -25,6 +25,8 @@ class TermUi(info: TermInfo) {
  */
 class Terminals(private val onGap: (String, Long) -> Unit = { _, _ -> }) {
     private val map = mutableStateMapOf<String, TermUi>()
+    /** Terminals with a replay request outstanding: further gaps wait for it instead of asking again. */
+    private val inFlight = HashSet<String>()
 
     fun all(): List<TermUi> = map.values.sortedBy { it.info.termId }
     fun get(id: String): TermUi? = map[id]
@@ -33,7 +35,7 @@ class Terminals(private val onGap: (String, Long) -> Unit = { _, _ -> }) {
 
     fun onHello(list: List<TermInfo>) {
         val ids = list.map { it.termId }.toSet()
-        map.keys.filter { it !in ids }.forEach { map.remove(it) }
+        map.keys.filter { it !in ids }.forEach { map.remove(it); inFlight.remove(it) }
         list.forEach { i -> val t = opened(i); t.running = i.running; t.exitCode = i.exitCode }
     }
 
@@ -42,22 +44,25 @@ class Terminals(private val onGap: (String, Long) -> Unit = { _, _ -> }) {
         val start = offset - data.length
         when {
             offset <= t.offset -> return
-            start > t.offset -> { onGap(id, t.offset); return }
+            start > t.offset -> { requestReplay(id); return }
             else -> { t.buffer.append(data.substring((t.offset - start).toInt())); t.offset = offset; t.version++ }
         }
     }
 
     fun applyReplay(id: String, r: TermReplayReply) {
+        inFlight.remove(id)
         val t = map[id] ?: return
-        if (r.dropped) {
+        if (r.offset <= t.offset) return // already have all of it (a repeated or late reply)
+        val overlaps = t.offset >= r.offset - r.data.length
+        if (r.dropped && !overlaps) {
             if (t.buffer.size > 0 && t.buffer.line(t.buffer.size - 1).text.isNotEmpty()) t.buffer.append("\r\n")
             t.buffer.append("… earlier output dropped\r\n")
             t.buffer.append(r.data)
-        } else if (r.offset > t.offset) {
+        } else {
             val start = r.offset - r.data.length
             t.buffer.append(r.data.substring((t.offset - start).coerceIn(0, r.data.length.toLong()).toInt()))
         }
-        t.offset = maxOf(t.offset, r.offset)
+        t.offset = r.offset
         t.version++
     }
 
@@ -65,6 +70,14 @@ class Terminals(private val onGap: (String, Long) -> Unit = { _, _ -> }) {
         val t = map[id] ?: return
         t.running = false; t.exitCode = code
     }
+
+    fun requestReplay(id: String) {
+        if (!inFlight.add(id)) return
+        onGap(id, map[id]?.offset ?: 0)
+    }
+
+    /** The replay request failed: let the next gap ask again. */
+    fun replayFailed(id: String) { inFlight.remove(id) }
 
     fun remove(id: String) { map.remove(id) }
 }

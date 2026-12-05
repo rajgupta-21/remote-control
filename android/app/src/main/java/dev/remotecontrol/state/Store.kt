@@ -85,15 +85,15 @@ object Store {
 
     private fun onHello(h: HelloOk) {
         _state.update { mergeHello(it, h) }
-        scope.launch(Dispatchers.Main) { terminals.onHello(h.terminals); h.terminals.forEach { t -> replayTerm(t.termId) } }
+        scope.launch(Dispatchers.Main) { terminals.onHello(h.terminals); h.terminals.forEach { t -> terminals.requestReplay(t.termId) } }
     }
 
     // ---- terminals ----
-    val terminals: dev.remotecontrol.term.Terminals = dev.remotecontrol.term.Terminals(onGap = { id, _ -> replayTerm(id) })
-    private fun replayTerm(id: String): kotlinx.coroutines.Job = scope.launch {
-        val from = terminals.get(id)?.offset ?: 0
+    val terminals: dev.remotecontrol.term.Terminals = dev.remotecontrol.term.Terminals(onGap = { id, from -> replayTerm(id, from) })
+    private fun replayTerm(id: String, from: Long): kotlinx.coroutines.Job = scope.launch {
         runCatching { call("termReplay", dev.remotecontrol.model.TermReplayReply.serializer(), obj("termId" to id, "fromOffset" to from)) }
             .onSuccess { r -> kotlinx.coroutines.withContext(Dispatchers.Main) { terminals.applyReplay(id, r) } }
+            .onFailure { kotlinx.coroutines.withContext(Dispatchers.Main) { terminals.replayFailed(id) } }
     }
     suspend fun termOpen(cwd: String?, sessionId: String?, cmd: String?, cols: Int, rows: Int) =
         call("termOpen", dev.remotecontrol.model.TermOpenReply.serializer(), obj("cwd" to cwd, "sessionId" to sessionId, "cmd" to cmd, "cols" to cols, "rows" to rows)).terminal

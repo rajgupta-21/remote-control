@@ -5,7 +5,7 @@ import { EventEmitter } from 'node:events';
 import { createRequire } from 'node:module';
 import { randomUUID } from 'node:crypto';
 import { ConflictError, NotFound } from './errors.ts';
-import { TERM_IDLE_MS, TERM_MAX, TERM_RING_BYTES } from './constants/index.ts';
+import { TERM_IDLE_MS, TERM_KEEP_EXITED, TERM_MAX, TERM_RING_BYTES } from './constants/index.ts';
 
 export type Pty = {
   pid: number;
@@ -32,17 +32,26 @@ function loadPty(): PtyFactory | null {
 }
 
 /** Pipes instead of a PTY: no line editing or job control, but colours (FORCE_COLOR) and Ctrl-C still work. */
-const pipeFactory: PtyFactory = (file, args, o) => {
-  const c = spawn(file, args, { cwd: o.cwd, env: { ...o.env, FORCE_COLOR: '1' }, stdio: ['pipe', 'pipe', 'pipe'] });
+export const pipeFactory: PtyFactory = (file, args, o) => {
+  const win = process.platform === 'win32';
+  // Own process group, so Ctrl-C and close reach the shell's children too (no orphaned dev servers).
+  const c = spawn(file, args, { cwd: o.cwd, env: { ...o.env, FORCE_COLOR: '1' }, stdio: ['pipe', 'pipe', 'pipe'], detached: !win });
+  c.stdout?.setEncoding('utf8');
+  c.stderr?.setEncoding('utf8');
   let onE: (e: { exitCode: number }) => void = () => {};
   c.on('exit', (code, sig) => onE({ exitCode: code ?? (sig ? 130 : 1) }));
+  const signal = (sig: NodeJS.Signals) => {
+    if (!c.pid) return;
+    if (win) { if (sig !== 'SIGINT') spawn('taskkill', ['/T', '/F', '/PID', String(c.pid)], { stdio: 'ignore' }); return; }
+    try { process.kill(-c.pid, sig); } catch { /* already gone */ }
+  };
   return {
     pid: c.pid ?? 0,
-    onData: (cb) => { c.stdout?.on('data', (b) => cb(String(b))); c.stderr?.on('data', (b) => cb(String(b))); },
+    onData: (cb) => { c.stdout?.on('data', (d) => cb(String(d))); c.stderr?.on('data', (d) => cb(String(d))); },
     onExit: (cb) => { onE = cb; },
-    write: (s) => { if (s === '\u0003') c.kill('SIGINT'); else c.stdin?.write(s.replace(/\r/g, '\n')); },
+    write: (s) => { if (s === '\u0003') signal('SIGINT'); else c.stdin?.write(s.replace(/\r/g, '\n')); },
     resize: () => {},
-    kill: () => { c.kill('SIGTERM'); },
+    kill: () => { signal('SIGTERM'); setTimeout(() => signal('SIGKILL'), 2000).unref(); },
   };
 };
 
@@ -88,6 +97,7 @@ export class TerminalManager extends EventEmitter {
       t.info.running = false;
       t.info.exitCode = exitCode;
       this.emit('exit', termId, exitCode);
+      this.pruneExited();
     });
     return { ...info };
   }
@@ -109,6 +119,12 @@ export class TerminalManager extends EventEmitter {
     const from = Math.max(0, fromOffset | 0);
     if (from < t.start) return { offset: t.info.offset, data: t.buf, dropped: true };
     return { offset: t.info.offset, data: t.buf.slice(from - t.start), dropped: false };
+  }
+
+  /** Keep only the newest few finished terminals (each holds up to 256 KB of output). */
+  private pruneExited(): void {
+    const done = [...this.terms.values()].filter((t) => !t.info.running);
+    for (const t of done.slice(0, Math.max(0, done.length - TERM_KEEP_EXITED))) this.terms.delete(t.info.termId);
   }
 
   /** Kill terminals that printed nothing for 24 h. Called periodically by the server. */
