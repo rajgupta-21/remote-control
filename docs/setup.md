@@ -44,6 +44,10 @@ Same as WSL without the Windows parts. With systemd, `rc install` creates two us
 
 Works the same way as WSL (start-up entry + `rc supervise`), with `cloudflared.exe` downloaded or installed via `winget install --id Cloudflare.cloudflared`. Less tested than macOS and WSL.
 
+### Terminals
+
+The Terminal tab uses a prebuilt PTY module (`@lydell/node-pty`, installed by `npm install`) — no compiler needed on macOS, Linux, WSL or Windows. If it can't load, terminals still work in a simpler "basic" mode (no line editing; the app labels it).
+
 ### Optional: GitHub CLI for "Create PR"
 
 The Git tab's **Create PR** uses the GitHub CLI on the computer: install `gh` and run `gh auth login` once. Without it the app opens GitHub's compare page in your browser instead. Push, pull and fetch use your existing git credentials (ssh keys or a credential helper); the daemon never prompts, so a missing login shows up as an error in the app.

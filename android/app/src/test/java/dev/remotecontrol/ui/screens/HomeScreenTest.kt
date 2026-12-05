@@ -7,6 +7,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.remotecontrol.model.AppState
@@ -59,5 +60,16 @@ class HomeScreenTest {
         rule.onNodeWithTag("sessions-search").performTextInput("cart")
         rule.onAllNodesWithText("Refactor cart store").assertCountEquals(1)
         rule.onAllNodesWithText("Add Stripe webhook handler").assertCountEquals(0)
+    }
+
+    @Test fun devServersOnTheLaptopAreListed() {
+        val m = dev.remotecontrol.model.Machine("m", "Mac", devServers = listOf(
+            dev.remotecontrol.model.DevServer(3000, process = "node", cwd = "/p/storefront", project = "/p/storefront", framework = "next"),
+            dev.remotecontrol.model.DevServer(5173, process = "node", fromTerminal = true),
+        ))
+        rule.smallPhone { HomeScreen(state.copy(machine = m), "/p/storefront", "claude", onOpen = {}, onNewSession = {}, onNavigate = {}) }
+        rule.onNodeWithText("Running on your laptop").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText(":3000 · next").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText(":5173").performScrollTo().assertIsDisplayed()
     }
 }

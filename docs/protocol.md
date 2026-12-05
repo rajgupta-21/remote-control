@@ -96,6 +96,13 @@ Images go to the agent as ACP image blocks when it supports them; otherwise they
 | `gitRevertCommit` / `gitCherryPick` | sessionId, sha | `{sha}` — conflicts are aborted → `conflict`, nothing changed |
 | `gitCreatePr` | sessionId, title?, body? | `{url}` via `gh pr create`; without `gh` → `unsupported` with `compareUrl` (GitHub remotes) |
 | `suggestCommitMessage` | sessionId | `{message}` from the staged diff via the session's CLI in one-shot mode; CLI without one-shot → `unsupported` |
+| `listScripts` | sessionId \| cwd | `{manager: npm\|pnpm\|yarn\|bun, scripts: {name, cmd}[]}` |
+| `termOpen` | sessionId \| cwd (inside a known project), cmd?, cols, rows | `{terminal: TermInfo}` — max 8 running → `conflict` |
+| `termInput` | termId, data | — (raw bytes: `\r` for Enter, `\u0003` for Ctrl-C) |
+| `termResize` | termId, cols, rows | — |
+| `termKill` | termId | — (an exited terminal is removed) |
+| `termList` | — | `{terminals: TermInfo[]}` |
+| `termReplay` | termId, fromOffset | `{offset, data, dropped}` — `dropped` when output before the ring's 256 KB was discarded |
 | `getUsage` | days (default 7) | `days: UsageDay[]` |
 
 All `path` fields in file/diff requests are relative to the session cwd; anything resolving outside it (`..`, absolute, symlink escape) → `bad_request`.
@@ -115,3 +122,9 @@ All `path` fields in file/diff requests are relative to the session cwd; anythin
 | `changes` | `files: ChangeFile[]` (sent after any edit-kind tool call completes) |
 | `error` | `message` |
 | `machine` (sessionId null) | `machine: Machine` |
+
+## Terminals
+
+`TermInfo = {termId, cwd, cmd?, title, sessionId?, basic, running, exitCode?, offset, pid}`. Offsets count UTF-16 code units of output since the terminal started. `hello_ok` carries `terminals: TermInfo[]`; the phone replays each from its last offset. Events (sessionId `null`): `term {termId, offset, data}` — `offset` is the end offset of `data`; `term_exit {termId, code}`. `basic: true` means no PTY was available (pipes with `FORCE_COLOR=1`).
+
+`machine.devServers: {port, pid?, process, cwd?, project?, framework?, fromTerminal}[]` — refreshed every 10 s while a phone is connected; a `machine` event is sent when it changes.

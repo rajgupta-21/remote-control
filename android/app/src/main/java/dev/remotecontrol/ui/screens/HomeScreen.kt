@@ -110,6 +110,21 @@ fun HomeScreen(state: AppState, lastProject: String?, lastTool: String?, onOpen:
                     }
                 }
             }
+            val servers = state.machine?.devServers.orEmpty()
+            if (servers.isNotEmpty()) {
+                item { SectionTitle("Running on your laptop") }
+                item {
+                    Group {
+                        servers.forEachIndexed { i, d ->
+                            GroupItem(
+                                listOfNotNull(":${d.port}", d.framework).joinToString(" · "), mono = true, divider = i > 0,
+                                subtitle = listOfNotNull(d.project?.substringAfterLast('/') ?: d.cwd?.substringAfterLast('/') ?: d.process.ifEmpty { null }, if (d.fromTerminal) "from terminal" else null).joinToString(" · ").ifEmpty { null },
+                                leading = { RcIcon(R.drawable.ic_globe) },
+                            )
+                        }
+                    }
+                }
+            }
             item { SectionTitle("Today") }
             item {
                 Group {
