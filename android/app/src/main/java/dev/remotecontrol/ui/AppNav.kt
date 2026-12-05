@@ -93,7 +93,17 @@ fun AppNav(startSession: String? = null) {
             NavHost(nav, startDestination = start, modifier = Modifier.weight(1f)) {
                 composable(Routes.HOME) { HomeScreen(state, pickedProject ?: lastProject, lastTool, onOpen = open, onNewSession = { sheet = true }, onNavigate = go) }
                 composable(Routes.SESSIONS) { SessionsScreen(state, onOpen = open, onNew = { sheet = true }, onNavigate = go) }
-                composable(Routes.SETTINGS) { SettingsScreen(state, onPair = { nav.navigate(Routes.PAIR) }, onNavigate = go) }
+                composable(Routes.SETTINGS) {
+                    val notify by Store.prefs.notify.collectAsState(initial = dev.remotecontrol.model.NotifyPrefs())
+                    val look by Store.prefs.appearance.collectAsState(initial = dev.remotecontrol.data.Appearance())
+                    SettingsScreen(
+                        state, notify, look, askDefault,
+                        onPair = { nav.navigate(Routes.PAIR) }, onNavigate = go,
+                        onNotify = { n -> Store.launch { Store.prefs.setNotify(n) } },
+                        onAppearance = { a -> Store.launch { Store.prefs.setTheme(a.theme); Store.prefs.setTextSize(a.textSize); Store.prefs.setCodeSize(a.codeSp); Store.prefs.setHaptics(a.haptics) } },
+                        onAskDefault = { v -> Store.launch { Store.prefs.setAskBefore(v.name) } },
+                    )
+                }
                 composable(Routes.SESSION) { e -> SessionScreen(state, e.arguments?.getString("id") ?: "", onBack = { nav.popBackStack() }) }
                 composable(Routes.PAIR) {
                     ScanScreen(
@@ -106,6 +116,15 @@ fun AppNav(startSession: String? = null) {
                 composable(Routes.FOLDERS) { FolderPicker(onPick = { p -> pickedProject = p; nav.popBackStack(); sheet = true }, onBack = { nav.popBackStack() }) }
             }
         }
+        val conn = state.conn
+        val blocked = (conn is Conn.Rejected || (conn is Conn.Unreachable && conn.addressGone)) && route != Routes.PAIR && route != Routes.PAIR_MANUAL
+        if (blocked) dev.remotecontrol.ui.screens.ReconnectScreen(
+            name = state.machine?.name ?: "your computer",
+            lastSeenMs = (conn as? Conn.Unreachable)?.let { System.currentTimeMillis() - it.since },
+            reason = if (conn is Conn.Rejected) dev.remotecontrol.ui.screens.ReconnectReason.Rejected else dev.remotecontrol.ui.screens.ReconnectReason.AddressGone,
+            onScan = { nav.navigate(Routes.PAIR) },
+            onRetry = { Store.reconnect() },
+        )
         if (sheet) NewSessionSheet(
             initialProject = pickedProject ?: lastProject,
             clis = state.machine?.clis.orEmpty(),

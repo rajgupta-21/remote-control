@@ -77,6 +77,9 @@ object Store {
 
     private fun onHello(h: HelloOk) = _state.update { mergeHello(it, h) }
 
+    /** Drop the current attempt and dial again now (Reconnect → Try again). */
+    fun reconnect() = scope.launch { prefs.pairing.first()?.let { p -> client.connect(p) { _state.value.sessions.mapValues { it.value.lastSeq } } } }
+
     // ---- pairing ----
     suspend fun pair(p: Pairing) = prefs.savePairing(p)
     suspend fun unpair() = prefs.clearPairing()
