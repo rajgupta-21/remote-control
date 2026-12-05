@@ -62,6 +62,7 @@ dependencies {
     implementation(libs.lifecycle.service)
     implementation(libs.navigation.compose)
     implementation(libs.okhttp)
+    implementation(libs.androidx.webkit)
     implementation(libs.serialization.json)
     implementation(libs.datastore.preferences)
     implementation(libs.camerax.camera2)
