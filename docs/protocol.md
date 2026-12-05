@@ -1,6 +1,6 @@
-# Phone ↔ daemon protocol (v1)
+# Phone ↔ daemon protocol (v2)
 
-One WebSocket per phone: `ws://<tailscale-ip>:<port>/v1`. Every frame is one UTF-8 JSON object. Both plans (daemon, Android) implement exactly this file; change it here first.
+One WebSocket per phone: `wss://<tunnel-host>/v1`, where `<tunnel-host>` is the Cloudflare quick-tunnel host (`*.trycloudflare.com`) from the pairing QR. The daemon itself listens on `127.0.0.1:<port>` only; `cloudflared` forwards to it. Every frame is one UTF-8 JSON object. Both plans (daemon, Android) implement exactly this file; change it here first.
 
 ## Envelope
 
@@ -14,13 +14,26 @@ State notes: a turn that ends with ACP stopReason `end_turn` moves the session t
 
 ## Handshake
 
-First frame must be `{"id":1,"type":"hello","token":"<hex>","protocol":1,"lastSeq":{"<sessionId>":<int>,...}}`.
+First frame must be `{"id":1,"type":"hello","token":"<hex>","protocol":2,"lastSeq":{"<sessionId>":<int>,...}}`.
 Wrong token → reply `unauthorized` then close with code 4401. Reply `ok` carries `machine` (see below) and `sessions: SessionSummary[]`. The daemon then sends every event with `seq > lastSeq[sessionId]` for each live or ended session in its log (all events if the session is absent from `lastSeq`).
+
+## Connection rules
+
+- `hello` must arrive within **5 s** of the WebSocket opening, or the daemon closes with 4401.
+- Wrong tokens are counted per client IP (`CF-Connecting-IP`): after **5 in 10 min** that IP's upgrades get **HTTP 429** for **1 h**, before any token check. 50 failures across all IPs in an hour raise `machine.alarm`.
+- The daemon pings every **25 s** and drops a client that missed the previous pong. Clients ping at ≤ 25 s too (Cloudflare closes idle WebSockets after ~100 s).
+- HTTP: `GET /healthz` → `200 ok`; any other path → 404. Only `/v1` upgrades.
+
+## Pairing payload (QR)
+
+`{"v":2,"url":"wss://<host>.trycloudflare.com/v1","token":"<64 hex>","name":"<computer>","id":"<machine id>"}`. v1 payloads (`host`/`port`) are not accepted; re-pair.
 
 ## Types
 
 ```
-Machine        { id, name, clis: CliInfo[], awake: { holding: bool, lidSleepDisabled: bool } }
+Machine        { id, name, os: "mac"|"linux"|"wsl"|"windows", clis: CliInfo[],
+                 awake: { holding: bool, lidProtected: bool, method: "pmset"|"systemd-inhibit"|"powercfg"|null },
+                 tunnel: { url: string|null, healthy: bool }, alarm?: true }
 CliInfo        { id: "kiro" | "claude", name: "kiro-cli" | "Claude Code", installed: bool, version?: string, loggedIn?: bool }
 SessionState   "starting" | "working" | "needs_you" | "idle" | "done" | "error" | "ended"
 AskBefore      "everything" | "risky" | "nothing"

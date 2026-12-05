@@ -1,20 +1,32 @@
 // End-to-end check against a running `rc start` and the real kiro-cli.
-// Usage: node daemon/scripts/smoke.ts [kiro|claude]   → prints SMOKE OK
+// Usage: node daemon/scripts/smoke.ts [kiro|claude] [--tunnel]   → prints SMOKE OK
+// --tunnel connects through the public Cloudflare URL instead of 127.0.0.1.
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import WebSocket from 'ws';
 import { loadConfig } from '../src/config.ts';
-import { LOCALHOST, WS_PATH } from '../src/constants/index.ts';
+import { LOCALHOST, TUNNEL_METRICS_PORT, TUNNEL_STATE_FILE, WS_PATH } from '../src/constants/index.ts';
+import { rcHome } from '../src/config.ts';
+import { TunnelWatch, wsUrl } from '../src/tunnel.ts';
 
 const config = loadConfig();
-const cli = process.argv[2] ?? 'kiro';
+const args = process.argv.slice(2);
+const cli = args.find((a) => !a.startsWith('--')) ?? 'kiro';
+const viaTunnel = args.includes('--tunnel');
 const cwd = mkdtempSync(join(tmpdir(), 'rc-smoke-'));
 execFileSync('git', ['init', '-q', '-b', 'main'], { cwd });
 execFileSync('git', ['-c', 'user.email=s@s', '-c', 'user.name=s', 'commit', '-q', '--allow-empty', '-m', 'init'], { cwd });
 
-const ws = new WebSocket(`ws://${LOCALHOST}:${config.port}${WS_PATH}`);
+let address = `ws://${LOCALHOST}:${config.port}${WS_PATH}`;
+if (viaTunnel) {
+  const t = await new TunnelWatch({ metricsPort: TUNNEL_METRICS_PORT, stateFile: join(rcHome(), TUNNEL_STATE_FILE) }).refresh();
+  if (!t.url) { console.error('SMOKE FAIL: tunnel not running'); process.exit(1); }
+  address = wsUrl(t.url);
+}
+console.log(`connecting to ${address}`);
+const ws = new WebSocket(address);
 let id = 0;
 const waiters = new Map<number, (f: any) => void>();
 const req = (type: string, body: object = {}) =>
@@ -44,7 +56,7 @@ ws.on('message', async (d) => {
   }
 });
 ws.on('open', async () => {
-  const h = await req('hello', { token: config.token, protocol: 1, lastSeq: {} });
+  const h = await req('hello', { token: config.token, protocol: 2, lastSeq: {} });
   if (!h.ok) fail(JSON.stringify(h.error));
   const r = await req('newSession', { cwd, cli, askBefore: 'risky', prompt: 'Create a file notes.txt containing one line: hello from the phone. Do nothing else.' });
   if (!r.ok) fail(JSON.stringify(r.error));
