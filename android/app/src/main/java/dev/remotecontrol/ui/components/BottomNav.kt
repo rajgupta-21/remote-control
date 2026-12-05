@@ -5,7 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -20,11 +20,14 @@ import dev.remotecontrol.ui.theme.RcType
 
 enum class Tab(val label: String, val icon: Int) { Home("Home", R.drawable.ic_home), Sessions("Sessions", R.drawable.ic_list), Settings("Settings", R.drawable.ic_sliders) }
 
+/** Home · Sessions · Settings. Lives in each tab screen's bottom slot; hidden while the keyboard is up. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun BottomNav(selected: Tab, onSelect: (Tab) -> Unit) {
+    if (androidx.compose.foundation.layout.WindowInsets.isImeVisible) return
     Row(
         Modifier.fillMaxWidth().drawBehind { drawLine(Rc.hair, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) }
-            .navigationBarsPadding().padding(top = 7.dp, bottom = 6.dp),
+            .padding(top = 7.dp, bottom = 6.dp),
         horizontalArrangement = Arrangement.SpaceAround,
     ) {
         Tab.entries.forEach { t ->

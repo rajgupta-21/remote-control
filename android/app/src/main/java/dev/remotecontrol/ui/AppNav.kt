@@ -81,13 +81,17 @@ fun AppNav(startSession: String? = null) {
     val saved = loaded ?: run { Box(Modifier.fillMaxSize().background(Rc.base)); return }
     val start = if (saved.isPresent) Routes.HOME else Routes.PAIR
     val open: (String) -> Unit = { id -> scope.launch { nav.navigate(Routes.session(id)) } }
+    val go: (Tab) -> Unit = { t ->
+        val r = when (t) { Tab.Home -> Routes.HOME; Tab.Sessions -> Routes.SESSIONS; Tab.Settings -> Routes.SETTINGS }
+        nav.navigate(r) { popUpTo(Routes.HOME) { saveState = true }; launchSingleTop = true; restoreState = true }
+    }
 
     Box(Modifier.fillMaxSize().background(Rc.base)) {
         Column(Modifier.fillMaxSize()) {
             NavHost(nav, startDestination = start, modifier = Modifier.weight(1f)) {
-                composable(Routes.HOME) { HomeScreen(state, pickedProject ?: lastProject, lastTool, onOpen = open, onNewSession = { sheet = true }) }
-                composable(Routes.SESSIONS) { SessionsScreen(state, onOpen = open) }
-                composable(Routes.SETTINGS) { SettingsScreen(state, onPair = { nav.navigate(Routes.PAIR) }) }
+                composable(Routes.HOME) { HomeScreen(state, pickedProject ?: lastProject, lastTool, onOpen = open, onNewSession = { sheet = true }, onNavigate = go) }
+                composable(Routes.SESSIONS) { SessionsScreen(state, onOpen = open, onNew = { sheet = true }, onNavigate = go) }
+                composable(Routes.SETTINGS) { SettingsScreen(state, onPair = { nav.navigate(Routes.PAIR) }, onNavigate = go) }
                 composable(Routes.SESSION) { e -> SessionScreen(state, e.arguments?.getString("id") ?: "", onBack = { nav.popBackStack() }) }
                 composable(Routes.PAIR) {
                     ScanScreen(
@@ -98,11 +102,6 @@ fun AppNav(startSession: String? = null) {
                 }
                 composable(Routes.PAIR_MANUAL) { ManualPairScreen(onPaired = { p -> scope.launch { Store.pair(p); nav.goHome() } }, onBack = { nav.popBackStack() }) }
                 composable(Routes.FOLDERS) { FolderPicker(onPick = { p -> pickedProject = p; nav.popBackStack(); sheet = true }, onBack = { nav.popBackStack() }) }
-            }
-            val tab = when (route) { Routes.HOME -> Tab.Home; Routes.SESSIONS -> Tab.Sessions; Routes.SETTINGS -> Tab.Settings; else -> null }
-            if (tab != null) BottomNav(tab) { t ->
-                val r = when (t) { Tab.Home -> Routes.HOME; Tab.Sessions -> Routes.SESSIONS; Tab.Settings -> Routes.SETTINGS }
-                nav.navigate(r) { popUpTo(Routes.HOME) { saveState = true }; launchSingleTop = true; restoreState = true }
             }
         }
         if (sheet) NewSessionSheet(

@@ -43,7 +43,7 @@ import dev.remotecontrol.ui.theme.RcType
 
 @SuppressLint("BatteryLife")
 @Composable
-fun SettingsScreen(state: AppState, onPair: () -> Unit) {
+fun SettingsScreen(state: AppState, onPair: () -> Unit, onNavigate: (dev.remotecontrol.ui.components.Tab) -> Unit) {
     val ctx = LocalContext.current
     val notify by Store.prefs.notify.collectAsState(initial = NotifyPrefs())
     var confirmReplace by remember { mutableStateOf(false) }
@@ -51,7 +51,8 @@ fun SettingsScreen(state: AppState, onPair: () -> Unit) {
     val pm = ctx.getSystemService(PowerManager::class.java)
     val exempt = pm?.isIgnoringBatteryOptimizations(ctx.packageName) == true
 
-    Column(Modifier.fillMaxSize().background(Rc.base).statusBarsPadding().verticalScroll(rememberScrollState())) {
+    dev.remotecontrol.ui.components.RcScreen(bottom = { dev.remotecontrol.ui.components.BottomNav(dev.remotecontrol.ui.components.Tab.Settings, onNavigate) }) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         ScreenTitle("Settings")
         SectionTitle("Computers")
         Group {
@@ -103,6 +104,7 @@ fun SettingsScreen(state: AppState, onPair: () -> Unit) {
             )
         }
         Spacer(Modifier.height(24.dp))
+    }
     }
     if (confirmReplace) AlertDialog(
         onDismissRequest = { confirmReplace = false }, containerColor = Rc.raised,

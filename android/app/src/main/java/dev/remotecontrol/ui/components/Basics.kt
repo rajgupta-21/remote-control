@@ -91,6 +91,7 @@ fun GroupItem(
     title: String,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
+    subtitleMono: Boolean = false,
     divider: Boolean = false,
     titleColor: Color = Rc.text,
     mono: Boolean = false,
@@ -110,7 +111,7 @@ fun GroupItem(
         leading?.invoke()
         Column(Modifier.weight(1f)) {
             Text(title, style = (if (mono) RcType.mono11 else RcType.label13).copy(color = titleColor), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            subtitle?.let { Text(it, style = RcType.small11_5, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            subtitle?.let { Text(it, style = if (subtitleMono) RcType.mono10.copy(color = Rc.soft) else RcType.small11_5, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
         trailing?.invoke(this)
     }

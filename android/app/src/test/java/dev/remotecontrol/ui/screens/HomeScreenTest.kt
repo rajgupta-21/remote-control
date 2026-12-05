@@ -1,0 +1,63 @@
+package dev.remotecontrol.ui.screens
+
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.remotecontrol.model.AppState
+import dev.remotecontrol.model.AskBefore
+import dev.remotecontrol.model.Conn
+import dev.remotecontrol.model.SessionState
+import dev.remotecontrol.model.SessionSummary
+import dev.remotecontrol.model.SessionUi
+import dev.remotecontrol.ui.components.smallPhone
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+
+@RunWith(AndroidJUnit4::class)
+@Config(qualifiers = "w360dp-h640dp")
+class HomeScreenTest {
+    @get:Rule val rule = createComposeRule()
+
+    private fun sum(id: String, title: String, project: String, st: SessionState) = SessionSummary(
+        id = id, title = title, cwd = "/p/$project", project = project, cli = "claude", askBefore = AskBefore.risky, state = st,
+        createdAt = "2026-12-04T11:00:00Z", updatedAt = "2026-12-04T11:58:00Z",
+    )
+    private val state = AppState(
+        conn = Conn.Online(48),
+        sessions = listOf(
+            sum("a", "Fix checkout total rounding", "storefront", SessionState.needs_you),
+            sum("b", "Add Stripe webhook handler", "api-gateway", SessionState.working),
+            sum("c", "Refactor cart store", "storefront", SessionState.idle),
+        ).associate { it.id to SessionUi(it) },
+    )
+
+    @Test fun needsYouRowOpensTheSession() {
+        var opened = ""
+        rule.smallPhone { HomeScreen(state, "/p/storefront", "claude", onOpen = { opened = it }, onNewSession = {}, onNavigate = {}) }
+        rule.onNodeWithText("Review").performClick()
+        assertEquals("a", opened)
+    }
+
+    @Test fun quickBarOpensTheNewSessionSheet() {
+        var asked = false
+        rule.smallPhone { HomeScreen(state, "/p/storefront", "claude", onOpen = {}, onNewSession = { asked = true }, onNavigate = {}) }
+        rule.onNodeWithText("New task in storefront…").assertIsDisplayed().performClick()
+        assertEquals(true, asked)
+    }
+
+    @Test fun sessionsSearchFiltersRows() {
+        rule.smallPhone { SessionsScreen(state, onOpen = {}, onNew = {}, onNavigate = {}) }
+        rule.onNodeWithTag("sessions-search").performTextInput("cart")
+        rule.onAllNodesWithText("Refactor cart store").assertCountEquals(1)
+        rule.onAllNodesWithText("Add Stripe webhook handler").assertCountEquals(0)
+    }
+}
