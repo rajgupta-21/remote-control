@@ -7,7 +7,8 @@ import dev.remotecontrol.model.SessionState
 
 sealed interface Note {
     val sessionId: String
-    data class Approval(override val sessionId: String, val title: String, val req: PermissionRequest) : Note
+    /** The oldest waiting approval, plus how many more are queued behind it. */
+    data class Approval(override val sessionId: String, val title: String, val req: PermissionRequest, val more: Int = 0) : Note
     data class Finished(override val sessionId: String, val title: String, val added: Int, val removed: Int) : Note
     data class Failed(override val sessionId: String, val title: String, val message: String) : Note
     data class Cancel(override val sessionId: String) : Note
@@ -22,11 +23,12 @@ fun notificationFor(prev: AppState, next: AppState, prefs: NotifyPrefs): List<No
         val p = prev.sessions[id]
         if (!n.caughtUp || (p != null && !p.caughtUp)) continue // replaying history: don't re-announce old events
         val title = n.summary.title
-        val seen = p?.pending?.map { it.requestId }?.toSet() ?: emptySet()
-        val newReq = n.pending.firstOrNull { it.requestId !in seen }
-        if (newReq != null) {
-            if (prefs.approval) out += Note.Approval(id, title, newReq)
-        } else if (n.pending.isEmpty() && p?.pending?.isNotEmpty() == true) {
+        // Always show the oldest waiting approval (the one the dock shows first); re-post when it or the count changes.
+        val head = n.pending.firstOrNull()
+        val prevHead = p?.pending?.firstOrNull()
+        if (head != null && (head.requestId != prevHead?.requestId || n.pending.size != p?.pending?.size)) {
+            if (prefs.approval) out += Note.Approval(id, title, head, more = n.pending.size - 1)
+        } else if (head == null && prevHead != null) {
             out += Note.Cancel(id)
         }
         val was = p?.summary?.state

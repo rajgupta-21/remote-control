@@ -181,7 +181,7 @@ export class SessionManager extends EventEmitter {
     throw new NotFound('saved session not found');
   }
 
-  async prompt(id: string, text: string, attachments: Attachment[] = []): Promise<void> {
+  async prompt(id: string, text: string, attachments: Attachment[] = [], fromQueue = false): Promise<void> {
     const s = this.must(id);
     if (s.summary.state === 'ended') throw new Error('session ended');
     if (s.turn) return this.enqueue(s, { text, attachments });
@@ -199,7 +199,11 @@ export class SessionManager extends EventEmitter {
     try {
       blocks = toContentBlocks(text, attachments, { cwd: s.summary.cwd, imageOk: agent.imageOk });
     } catch (e) {
+      // The message never reached the agent: say so, and don't leave the session stuck or the queue stalled.
       s.turn = false;
+      this.append(s, { kind: 'error', message: `Couldn't send ${fromQueue ? 'a queued message' : 'your message'}: ${(e as Error).message}` });
+      if (s.summary.state === 'starting') this.setState(s, 'idle');
+      if (fromQueue) this.drain(s);
       throw e;
     }
     this.append(s, attachments.length ? { kind: 'user', text, attachments: attachmentChips(attachments) } : { kind: 'user', text });
@@ -249,7 +253,7 @@ export class SessionManager extends EventEmitter {
     const next = s.queue.shift();
     s.summary.queued = s.queue.length;
     if (!next) return;
-    this.prompt(s.summary.id, next.text, next.attachments).catch(() => {});
+    this.prompt(s.summary.id, next.text, next.attachments, true).catch(() => {});
   }
 
   private clearQueue(s: Sess): void {

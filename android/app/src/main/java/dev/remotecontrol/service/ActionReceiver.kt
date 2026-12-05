@@ -28,7 +28,8 @@ class ActionReceiver : BroadcastReceiver() {
                 // The process may have just been started by this tap, or the socket may be reconnecting.
                 withTimeout(Constants.ACTION_CONNECT_WAIT_MS) { Store.state.first { it.conn is Conn.Online } }
                 Store.answer(session, request, option)
-                nm.cancel(notificationId) // only once kiro actually got the answer
+                // Only clear it when nothing else waits; otherwise the watcher re-posts it with the next request.
+                if (Store.state.value.sessions[session]?.pending.isNullOrEmpty()) nm.cancel(notificationId)
             } catch (_: Exception) {
                 Notifier(ctx).failedAnswer(session)
             } finally {

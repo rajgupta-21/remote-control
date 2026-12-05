@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.remotecontrol.model.PermOption
@@ -77,5 +78,52 @@ class ApprovalDockTest {
         rule.onNodeWithText("Reply instead").performClick()
         rule.onNodeWithText("Send to Claude").performClick()
         assertEquals(Triple("r1", "d", "only clean dist"), got)
+    }
+
+    private fun buttonsFullSizeAt(h: Int) {
+        var answered = ""
+        rule.smallPhone(fontScale = 1.3f) {
+            Box(Modifier.size(360.dp, h.dp)) {
+                RcScreen(maxBottomFraction = APPROVAL_BOTTOM_FRACTION, bottom = { ApprovalDock(listOf(req("r1", longCmd)), "storefront", "Claude", { _, o -> answered = o }, { _, _, _ -> }, compact = true) }) { Text("chat") }
+            }
+        }
+        // The button's text is merged into the clickable button node, so these are the button's bounds.
+        val btn = rule.onNodeWithText("Allow").fetchSemanticsNode().boundsInRoot
+        org.junit.Assert.assertTrue("Allow button is ${btn.height}px tall at $h dp", btn.height >= 40f)
+        rule.onNodeWithText("Deny").assertIsDisplayed()
+        rule.onNodeWithText("Allow").performClick()
+        assertEquals("a", answered)
+    }
+
+    /** Review fix: at realistic keyboard heights the buttons must be full size, not squashed. */
+    @Test fun buttonsKeepTheirFullHeightWith300dpLeft() = buttonsFullSizeAt(300)
+    @Test fun buttonsKeepTheirFullHeightWith260dpLeft() = buttonsFullSizeAt(260)
+
+    /** Review fix: a fast double tap must not approve the next, different request. */
+    @Test fun doubleTapDoesNotApproveTheNextRequest() {
+        var pending by mutableStateOf(listOf(req("r1", "npm test"), req("r2", "rm -rf build")))
+        val answered = mutableListOf<String>()
+        rule.smallPhone {
+            ApprovalDock(pending, "storefront", "Claude", { rid, _ -> answered += rid; pending = pending.filterNot { it.requestId == rid } }, { _, _, _ -> })
+        }
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithText("Allow").performClick()
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
+        rule.onNodeWithText("Allow").performClick()
+        assertEquals(listOf("r1"), answered)
+        rule.mainClock.advanceTimeBy(600)
+        rule.onNodeWithText("Allow").performClick()
+        assertEquals(listOf("r1", "r2"), answered)
+    }
+
+    /** Review fix: the typed reply survives rotation. */
+    @Test fun replyNoteSurvivesRecreation() {
+        val restore = androidx.compose.ui.test.junit4.StateRestorationTester(rule)
+        restore.setContent { dev.remotecontrol.ui.theme.RcTheme { ApprovalDock(listOf(req("r1", "rm -rf build")), "storefront", "Claude", { _, _ -> }, { _, _, _ -> }) } }
+        rule.onNodeWithText("Reply instead").performClick()
+        rule.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("only dist")
+        restore.emulateSavedInstanceStateRestore()
+        rule.onNodeWithText("only dist").assertIsDisplayed()
     }
 }

@@ -53,7 +53,7 @@ class Notifier(private val ctx: Context) {
             is Note.Approval -> {
                 val r = n.req
                 val b = NotificationCompat.Builder(ctx, Constants.CHANNEL_APPROVAL)
-                    .setContentTitle("${n.title} needs you")
+                    .setContentTitle("${n.title} needs you" + if (n.more > 0) " · ${n.more} more waiting" else "")
                     .setContentText("Wants to ${verb(r.kind)}: ${r.detail ?: r.title}")
                     .setStyle(NotificationCompat.BigTextStyle().bigText("Wants to ${verb(r.kind)}:\n${r.detail ?: r.title}"))
                     .setPriority(NotificationCompat.PRIORITY_HIGH)

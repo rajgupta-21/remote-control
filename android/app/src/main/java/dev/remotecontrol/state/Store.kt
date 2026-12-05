@@ -77,6 +77,11 @@ object Store {
 
     private fun onHello(h: HelloOk) = _state.update { mergeHello(it, h) }
 
+    /** Attachments picked but not sent yet, per session, and for the new-session sheet. Kept here so rotation can't drop them. */
+    private val outgoingBySession = mutableMapOf<String, androidx.compose.runtime.snapshots.SnapshotStateList<Pair<dev.remotecontrol.ui.components.AttachmentPreview, OutAttachment>>>()
+    fun outgoing(sessionId: String) = outgoingBySession.getOrPut(sessionId) { androidx.compose.runtime.mutableStateListOf() }
+    val newSessionPhotos = androidx.compose.runtime.mutableStateListOf<Pair<dev.remotecontrol.ui.components.AttachmentPreview, OutAttachment>>()
+
     /** Drop the current attempt and dial again now (Reconnect → Try again). */
     fun reconnect() = scope.launch { prefs.pairing.first()?.let { p -> client.connect(p) { _state.value.sessions.mapValues { it.value.lastSeq } } } }
 

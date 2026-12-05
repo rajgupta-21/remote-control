@@ -76,7 +76,7 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit) {
     val sum = s.summary
     var tab by rememberSaveable { mutableStateOf("chat") }
     var draft by rememberSaveable { mutableStateOf("") }
-    val outgoing = remember { mutableStateListOf<Pair<AttachmentPreview, OutAttachment>>() }
+    val outgoing = remember(id) { Store.outgoing(id) }
     var attaching by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var options by remember { mutableStateOf(AgentOptions(null, null)) }
@@ -98,6 +98,7 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit) {
     }
 
     RcScreen(
+        maxBottomFraction = if (s.pending.isNotEmpty()) APPROVAL_BOTTOM_FRACTION else 0.45f,
         header = {
             Column {
                 TopBar(sum.title, subtitle = sessionSubtitle(sum, state.machine?.clis.orEmpty()), onBack = onBack) {

@@ -59,7 +59,8 @@ fun RcSheet(
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = maxHeight * maxHeightFraction)
                     .graphicsLayer { translationY = slide.value * size.height }
-                    .clip(RoundedCornerShape(Rc.sheetRadius)) // uniform corners: a partial-corner path also hit-tests as a path (and fails under Robolectric).background(Rc.raised)
+                    // Uniform corners: a top-only rounded clip hit-tests as a path, and taps fell through to the scrim.
+                    .clip(RoundedCornerShape(Rc.sheetRadius)).background(Rc.raised)
                     .clickable(remember { MutableInteractionSource() }, null) {}
                     .navigationBarsPadding(),
             ) {

@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.remotecontrol.model.AskBefore
 import dev.remotecontrol.model.CliInfo
@@ -43,5 +44,13 @@ class NewSessionSheetTest {
         rule.smallPhone { NewSessionSheet("/p/storefront", clis, "claude", AskBefore.risky, onDismiss = {}, onBrowse = {}, onStarted = {}) }
         rule.onNodeWithText("Claude Code").assertIsDisplayed()
         rule.onAllNodesWithText("Codex").assertCountEquals(0)
+    }
+
+    @Test fun typedTaskSurvivesRotation() {
+        val restore = androidx.compose.ui.test.junit4.StateRestorationTester(rule)
+        restore.setContent { dev.remotecontrol.ui.theme.RcTheme { NewSessionSheet("/p/storefront", clis, "claude", AskBefore.risky, onDismiss = {}, onBrowse = {}, onStarted = {}) } }
+        rule.onNodeWithText("Describe the task…").performTextInput("fix the tax rounding")
+        restore.emulateSavedInstanceStateRestore()
+        rule.onNodeWithText("fix the tax rounding").assertIsDisplayed()
     }
 }

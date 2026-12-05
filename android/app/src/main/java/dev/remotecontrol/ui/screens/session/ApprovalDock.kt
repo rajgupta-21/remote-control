@@ -26,6 +26,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.saveable.rememberSaveable
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,6 +57,10 @@ fun approvalTitle(kind: String) = when (kind) {
 }
 
 /** Collapsed command height: about 4 lines, or 2 while the keyboard is up. Expanded: up to 200 dp, scrolling inside. */
+/** While an approval waits, the dock may take most of the space left above the keyboard. */
+const val APPROVAL_BOTTOM_FRACTION = 0.8f
+private const val REARM_MS = 450L
+
 private const val LINES_COLLAPSED = 4
 private const val LINES_COMPACT = 2
 
@@ -74,12 +81,24 @@ fun ApprovalDock(
     initialNote: String = "",
 ) {
     if (pending.isEmpty()) return
-    var index by remember { mutableIntStateOf(0) }
+    var index by rememberSaveable { mutableIntStateOf(0) }
     val i = index.coerceIn(0, pending.lastIndex)
     val req = pending[i]
-    var expanded by remember(req.requestId) { mutableStateOf(false) }
-    var replying by remember(req.requestId) { mutableStateOf(false) }
-    var note by remember(req.requestId) { mutableStateOf(initialNote) }
+    var expanded by rememberSaveable(req.requestId) { mutableStateOf(false) }
+    var replying by rememberSaveable(req.requestId) { mutableStateOf(false) }
+    var note by rememberSaveable(req.requestId) { mutableStateOf(initialNote) }
+    // When the request on screen changes (one was answered), ignore taps briefly so a double tap can't approve the next one.
+    var armed by remember { mutableStateOf(true) }
+    var shownId by remember { mutableStateOf(req.requestId) }
+    LaunchedEffect(req.requestId) {
+        if (req.requestId != shownId) {
+            shownId = req.requestId
+            armed = false
+            delay(REARM_MS)
+            armed = true
+        }
+    }
+    val answer = { optionId: String -> if (armed) onAnswer(req.requestId, optionId) }
 
     val deny = req.options.firstOrNull { it.kind == "reject_once" } ?: req.options.firstOrNull { it.kind.startsWith("reject") }
     val allow = req.options.firstOrNull { it.kind == "allow_once" } ?: req.options.firstOrNull { it.kind.startsWith("allow") }
@@ -109,7 +128,7 @@ fun ApprovalDock(
                 RcIcon(R.drawable.ic_right, tint = Rc.faint, size = 12.dp)
             }
         }
-        // middle: shrinks first when space is short, scrolls on its own
+        // middle: shrinks first when space is short, scrolls on its own (header and buttons never do)
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp)).background(Rc.sunken).animateContentSize()) {
                 val cap = if (expanded) 200.dp else (lineH * collapsedLines + 18).dp
@@ -133,29 +152,29 @@ fun ApprovalDock(
                     }
                 }
             }
-        }
-        // reply-instead field (also shown while typing with the keyboard up)
-        if ((replying || compact) && deny != null) Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp)).background(Rc.sunken).padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(Modifier.weight(1f).padding(vertical = 6.dp)) {
-                if (note.isEmpty()) Text("Tell $agent what to do instead…", style = RcType.body12_5.copy(color = Rc.faint), maxLines = 1)
-                BasicTextField(note, { note = it }, textStyle = RcType.body12_5, cursorBrush = SolidColor(Rc.accent), singleLine = true, modifier = Modifier.fillMaxWidth())
+            // reply-instead field (also shown while typing with the keyboard up)
+            if ((replying || compact) && deny != null) Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp)).background(Rc.sunken).padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.weight(1f).padding(vertical = 6.dp)) {
+                    if (note.isEmpty()) Text("Tell $agent what to do instead…", style = RcType.body12_5.copy(color = Rc.faint), maxLines = 1)
+                    BasicTextField(note, { note = it }, textStyle = RcType.body12_5, cursorBrush = SolidColor(Rc.accent), singleLine = true, modifier = Modifier.fillMaxWidth())
+                }
+                Text("Send to $agent", style = RcType.tiny11.copy(color = Rc.accentHi), modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = note.isNotBlank()) { onReplyInstead(req.requestId, deny.optionId, note.trim()) }.padding(horizontal = 8.dp, vertical = 6.dp))
             }
-            Text("Send to $agent", style = RcType.tiny11.copy(color = Rc.accentHi), modifier = Modifier.clip(RoundedCornerShape(8.dp))
-                .clickable(enabled = note.isNotBlank()) { onReplyInstead(req.requestId, deny.optionId, note.trim()) }.padding(horizontal = 8.dp, vertical = 6.dp))
         }
         // the buttons — always rendered, never inside the scrolling part
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            deny?.let { RcButton("Deny", ButtonKind.Ghost, Modifier.weight(1f)) { onAnswer(req.requestId, it.optionId) } }
-            allow?.let { RcButton("Allow", ButtonKind.Primary, Modifier.weight(1.4f)) { onAnswer(req.requestId, it.optionId) } }
+            deny?.let { RcButton("Deny", ButtonKind.Ghost, Modifier.weight(1f)) { answer(it.optionId) } }
+            allow?.let { RcButton("Allow", ButtonKind.Primary, Modifier.weight(1.4f)) { answer(it.optionId) } }
         }
         if (!compact) Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             always?.let {
                 val what = command.trim().split(Regex("\\s+")).take(2).joinToString(" ")
                 Text("Always allow $what", style = RcType.tiny11.copy(color = Rc.accentHi), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false).clickable { onAnswer(req.requestId, it.optionId) })
+                    modifier = Modifier.weight(1f, fill = false).clickable { answer(it.optionId) })
             } ?: Box(Modifier)
             if (deny != null && !replying) Text("Reply instead", style = RcType.tiny11.copy(color = Rc.accentHi), modifier = Modifier.clickable { replying = true })
         }

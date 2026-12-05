@@ -6,7 +6,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import dev.remotecontrol.data.Appearance
+import kotlinx.coroutines.flow.first
 import dev.remotecontrol.state.Store
 import dev.remotecontrol.ui.AppNav
 import dev.remotecontrol.ui.theme.RcTheme
@@ -16,8 +16,10 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val openSession = intent?.getStringExtra(EXTRA_SESSION)
+        // Read once up front so a light-theme or large-text user never sees a frame of the defaults.
+        val first = kotlinx.coroutines.runBlocking { Store.prefs.appearance.first() }
         setContent {
-            val look by Store.prefs.appearance.collectAsState(initial = Appearance())
+            val look by Store.prefs.appearance.collectAsState(initial = first)
             RcTheme(look.theme, look.textSize, look.codeSp) { AppNav(startSession = openSession) }
         }
     }

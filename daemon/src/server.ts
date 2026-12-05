@@ -107,7 +107,9 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
         throw new BadRequest('project folder not found');
       }
       const askBefore = ['everything', 'risky', 'nothing'].includes(m.askBefore) ? m.askBefore : 'risky';
-      const session = await sessions.create({ cwd, cli: String(m.cli ?? 'kiro'), model: m.model, agent: m.agent, askBefore, prompt: m.prompt, attachments: parseAttachments(m.attachments) });
+      const atts = parseAttachments(m.attachments);
+      validateAttachments(atts, cwd);
+      const session = await sessions.create({ cwd, cli: String(m.cli ?? 'kiro'), model: m.model, agent: m.agent, askBefore, prompt: m.prompt, attachments: atts });
       config.recentProjects = [cwd, ...config.recentProjects.filter((p) => p !== cwd)].slice(0, MAX_RECENT_PROJECTS);
       saveConfig(config);
       return { session };

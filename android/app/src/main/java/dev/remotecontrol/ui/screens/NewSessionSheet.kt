@@ -18,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -60,12 +61,12 @@ fun NewSessionSheet(
     initialTask: String = "",
 ) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    var project by remember { mutableStateOf(initialProject) }
+    var project by rememberSaveable { mutableStateOf(initialProject) }
     var recent by remember { mutableStateOf<List<Project>>(emptyList()) }
-    var ask by remember { mutableIntStateOf(ASK.indexOfFirst { it.first == defaultAsk }.coerceAtLeast(0)) }
-    var task by remember { mutableStateOf(initialTask) }
+    var ask by rememberSaveable { mutableIntStateOf(ASK.indexOfFirst { it.first == defaultAsk }.coerceAtLeast(0)) }
+    var task by rememberSaveable { mutableStateOf(initialTask) }
     var busy by remember { mutableStateOf(false) }
-    val photos = remember { androidx.compose.runtime.mutableStateListOf<Pair<dev.remotecontrol.ui.components.AttachmentPreview, dev.remotecontrol.model.OutAttachment>>() }
+    val photos = Store.newSessionPhotos // kept in the Store so a rotation doesn't drop picked photos
     LaunchedEffect(Unit) { Store.launch { recent = Store.listProjects() } }
     val tools = installedTools(clis)
     var toolId by remember(clis) { mutableStateOf(defaultTool(clis, lastTool)?.id) }
@@ -84,7 +85,10 @@ fun NewSessionSheet(
             RcButton("Start session", modifier = Modifier.weight(1f).testTag("start-session"), enabled = project != null && ready && !busy) {
                 busy = true
                 Store.launch {
-                    try { onStarted(Store.newSession(project!!, task, ASK[ask].first, cli = tool!!.id, attachments = photos.map { it.second }).id) } finally { busy = false }
+                    try {
+                        onStarted(Store.newSession(project!!, task, ASK[ask].first, cli = tool!!.id, attachments = photos.map { it.second }).id)
+                        photos.clear()
+                    } finally { busy = false }
                 }
             }
         },

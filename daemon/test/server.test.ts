@@ -287,3 +287,11 @@ test('revertHunk: escapes are bad_request; a stale hash is a conflict', async ()
   const stale = await c.req('revertHunk', { sessionId: session.id, path: 'n.txt', hunk: 0, hunkHash: 'nope' });
   assert.equal(stale.error.code, 'conflict');
 });
+
+test('newSession with a bad attachment is a bad_request', async () => {
+  const { config, srv } = await boot();
+  const c = await connect(srv.port);
+  await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
+  const r = await c.req('newSession', { cwd: repo(), cli: 'fake', askBefore: 'risky', prompt: 'x', attachments: [{ kind: 'file', path: '../../etc/passwd' }] });
+  assert.equal(r.error.code, 'bad_request');
+});

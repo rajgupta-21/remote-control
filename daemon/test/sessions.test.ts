@@ -264,3 +264,26 @@ test('an agent without image support gets the saved path in the text instead', a
   assert.ok(events.some((e) => e.event.update?.content?.text === 'text'));
   m.end(s.id);
 });
+
+test('a queued prompt that cannot start reports an error and the rest of the queue still runs', async () => {
+  const { m, events, cwd } = setup();
+  const s = await m.create({ cwd, cli: 'fake', askBefore: 'risky' });
+  m.prompt(s.id, 'run ls').catch(() => {});
+  await until(() => (m.get(s.id)!.pending?.length ?? 0) === 1);
+  const tooBig = Buffer.alloc(5 * 1024 * 1024 + 10).toString('base64');
+  await m.prompt(s.id, 'echo bad', [{ kind: 'image', mime: 'image/png', dataB64: tooBig }]);
+  await m.prompt(s.id, 'echo good');
+  m.answer(s.id, m.get(s.id)!.pending![0].requestId, 'allow');
+  await until(() => events.some((e) => e.event.update?.content?.text === 'good'));
+  assert.ok(events.some((e) => e.event.kind === 'error' && /queued message/i.test(e.event.message)));
+  m.end(s.id);
+});
+
+test('a first prompt that cannot start leaves the session idle with an error, not stuck starting', async () => {
+  const { m, events, cwd } = setup();
+  const tooBig = Buffer.alloc(5 * 1024 * 1024 + 10).toString('base64');
+  const s = await m.create({ cwd, cli: 'fake', askBefore: 'risky', prompt: 'echo x', attachments: [{ kind: 'image', mime: 'image/png', dataB64: tooBig }] });
+  await until(() => events.some((e) => e.event.kind === 'error'));
+  assert.notEqual(m.get(s.id)!.state, 'starting');
+  m.end(s.id);
+});
