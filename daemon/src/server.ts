@@ -162,8 +162,12 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
       const s = sess(m);
       const sha = await repo.commitStaged(s.cwd, String(m.message ?? ''), !!m.amend);
       await sessions.refresh(s.id);
+      if (m.push) await repo.push(s.cwd);
       return { sha };
     },
+    gitPush: async (m) => repo.push(sess(m).cwd),
+    gitPull: async (m) => { const s = sess(m); const r = await repo.pull(s.cwd); await sessions.refresh(s.id); return r; },
+    gitFetch: async (m) => { await repo.fetch(sess(m).cwd); },
     revertHunk: async (m) => {
       const s = sess(m);
       const rel = String(m.path ?? '');

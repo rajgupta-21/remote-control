@@ -1,6 +1,8 @@
 // Whole-repository git operations for the Git tab (status, staging, commit, remotes, stash, branches, history).
-import { BadRequest } from './errors.ts';
-import { git } from './git.ts';
+import { execFile } from 'node:child_process';
+import { BadRequest, ConflictError } from './errors.ts';
+import { git, GIT_ENV } from './git.ts';
+import { GIT_NET_TIMEOUT_MS } from './constants/index.ts';
 
 export type RepoFile = { path: string; status: 'M' | 'A' | 'D' | 'R' | '?'; staged: boolean; added: number; removed: number };
 export type RepoStatus = {
@@ -78,4 +80,48 @@ export async function commitStaged(cwd: string, message: string, amend: boolean)
   if (nothing && !amend) throw new BadRequest('nothing is staged');
   await git(cwd, ['commit', '-q', ...(amend ? ['--amend'] : []), '-m', msg]);
   return (await git(cwd, ['rev-parse', '--short', 'HEAD'])).trim();
+}
+
+/** git against a remote: time-boxed, no prompts, readable failures. */
+export function gitNet(cwd: string, args: string[], timeout = GIT_NET_TIMEOUT_MS): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile('git', args, { cwd, env: GIT_ENV, timeout, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
+      if (!err) return resolve(String(stdout) + String(stderr));
+      if ((err as any).killed) return reject(new Error(`the remote didn't answer within ${Math.round(timeout / 1000)} s`));
+      const lines = String(stderr).split('\n').map((l) => l.replace(/^(fatal|error): /, '').trim()).filter(Boolean);
+      reject(new Error(lines.slice(0, 3).join(' — ') || err.message));
+    });
+  });
+}
+
+async function requireRemote(cwd: string): Promise<string> {
+  const remotes = (await git(cwd, ['remote'])).split('\n').filter(Boolean);
+  if (!remotes.length) throw new BadRequest('this repository has no remote');
+  return remotes.includes('origin') ? 'origin' : remotes[0];
+}
+
+export async function push(cwd: string): Promise<{ branch: string; setUpstream: boolean }> {
+  const remote = await requireRemote(cwd);
+  const st = await repoStatus(cwd);
+  if (st.detached || !st.branch) throw new BadRequest('not on a branch');
+  const setUpstream = !st.upstream;
+  await gitNet(cwd, ['push', ...(setUpstream ? ['-u', remote, st.branch] : [])]);
+  return { branch: st.branch, setUpstream };
+}
+
+export async function pull(cwd: string): Promise<{ updated: boolean }> {
+  await requireRemote(cwd);
+  const before = (await git(cwd, ['rev-parse', 'HEAD'])).trim();
+  try {
+    await gitNet(cwd, ['pull', '--ff-only', '--no-rebase']);
+  } catch (e: any) {
+    if (/fast-forward|diverg/i.test(e.message)) throw new ConflictError('your branch and the remote have both moved — merge on the computer or ask the agent');
+    throw e;
+  }
+  return { updated: (await git(cwd, ['rev-parse', 'HEAD'])).trim() !== before };
+}
+
+export async function fetch(cwd: string): Promise<void> {
+  await requireRemote(cwd);
+  await gitNet(cwd, ['fetch', '--prune']);
 }

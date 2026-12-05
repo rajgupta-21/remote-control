@@ -96,3 +96,5 @@ export const SUPERVISE_PID_FILE = 'supervise.pid';
 export const SUDOERS_FILE = '/etc/sudoers.d/remote-control';
 
 export const CLIENT_INFO = { name: 'remote-control', version: '0.1.0' };
+export const GIT_NET_TIMEOUT_MS = 60_000;
+export const GIT_LOG_PAGE = 50;

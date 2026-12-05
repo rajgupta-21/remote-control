@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { repoStatus, stage, unstage, commitStaged } from '../src/gitrepo.ts';
+import { repoStatus, stage, unstage, commitStaged, push, pull, fetch } from '../src/gitrepo.ts';
 
 export const sh = (cwd: string, ...a: string[]) => String(execFileSync('git', a, { cwd, stdio: ['ignore', 'pipe', 'pipe'] }));
 export function fresh(): string {
@@ -74,4 +74,55 @@ test('commit takes only staged files; amend rewrites; nothing staged is refused'
   assert.equal(sh(d, 'rev-list', '--count', 'HEAD').trim(), '1');
   await assert.rejects(commitStaged(d, 'nothing', false), /nothing is staged/);
   void readFileSync;
+});
+
+function otherClone(bare: string): string {
+  const c = mkdtempSync(join(tmpdir(), 'rc-clone-'));
+  execFileSync('git', ['clone', '-q', bare, c]);
+  sh(c, 'config', 'user.email', 'o@o'); sh(c, 'config', 'user.name', 'o');
+  return c;
+}
+
+test('push sets the upstream the first time', async () => {
+  const { d } = withRemote();
+  sh(d, 'switch', '-q', '-c', 'feat');
+  writeFileSync(join(d, 'f.txt'), 'f\n'); sh(d, 'add', '.'); sh(d, 'commit', '-qm', 'f');
+  assert.deepEqual(await push(d), { branch: 'feat', setUpstream: true });
+  assert.equal((await repoStatus(d)).upstream, 'origin/feat');
+  writeFileSync(join(d, 'f.txt'), 'g\n'); sh(d, 'commit', '-qam', 'g');
+  assert.deepEqual(await push(d), { branch: 'feat', setUpstream: false });
+});
+
+test('pull fast-forwards and fetch updates behind', async () => {
+  const { d, bare } = withRemote();
+  const c = otherClone(bare);
+  writeFileSync(join(c, 'b.txt'), 'b\n'); sh(c, 'add', '.'); sh(c, 'commit', '-qm', 'b'); sh(c, 'push', '-q');
+  await fetch(d);
+  assert.equal((await repoStatus(d)).behind, 1);
+  assert.deepEqual(await pull(d), { updated: true });
+  assert.equal(readFileSync(join(d, 'b.txt'), 'utf8'), 'b\n');
+  assert.deepEqual(await pull(d), { updated: false });
+});
+
+test('pull refuses when both sides moved and leaves the tree alone', async () => {
+  const { d, bare } = withRemote();
+  const c = otherClone(bare);
+  writeFileSync(join(c, 'a.txt'), 'theirs\n'); sh(c, 'commit', '-qam', 'theirs'); sh(c, 'push', '-q');
+  writeFileSync(join(d, 'a.txt'), 'mine\n'); sh(d, 'commit', '-qam', 'mine');
+  await assert.rejects(pull(d), (e: any) => e.name === 'ConflictError' && /both moved/.test(e.message));
+  assert.equal(readFileSync(join(d, 'a.txt'), 'utf8'), 'mine\n');
+});
+
+test('an unreachable ssh remote fails fast with a readable error', async () => {
+  const { d } = withRemote();
+  sh(d, 'remote', 'set-url', 'origin', 'ssh://git@127.0.0.1:1/x.git');
+  const t0 = Date.now();
+  await assert.rejects(fetch(d), (e: any) => e instanceof Error && e.message.length > 0);
+  assert.ok(Date.now() - t0 < 15_000);
+});
+
+test('push without a remote is refused', async () => {
+  const d = fresh();
+  writeFileSync(join(d, 'x'), 'x'); sh(d, 'add', '.'); sh(d, 'commit', '-qm', 'x');
+  await assert.rejects(push(d), /no remote/);
 });
