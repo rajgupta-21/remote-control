@@ -1,43 +1,99 @@
 package dev.remotecontrol.ui.theme
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-/** Midnight Indigo — the approved design tokens. Use these, never raw colors. */
+/** One complete set of colours. The app switches between them at runtime (Settings → Theme). */
+data class RcPalette(
+    val base: Color, val raised: Color, val raised2: Color, val sunken: Color, val hair: Color,
+    val text: Color, val soft: Color, val faint: Color,
+    val accent: Color, val accentHi: Color, val accentWash: Color, val onAccent: Color,
+    val amber: Color, val amberWash: Color, val mint: Color, val mintWash: Color, val coral: Color, val coralWash: Color, val sky: Color,
+    val synKeyword: Color, val synString: Color, val synFunction: Color, val synNumber: Color, val synType: Color,
+    val scrim: Color, val dark: Boolean,
+)
+
+/** Graphite · azure — the approved default. */
+val Graphite = RcPalette(
+    base = Color(0xFF0E0F12), raised = Color(0xFF17191E), raised2 = Color(0xFF1F2228), sunken = Color(0xFF0A0B0D), hair = Color(0xFF25282F),
+    text = Color(0xFFECEDF0), soft = Color(0xFF9A9DA8), faint = Color(0xFF5E626D),
+    accent = Color(0xFF5B8CFF), accentHi = Color(0xFF8FB0FF), accentWash = Color(0x245B8CFF), onAccent = Color.White,
+    amber = Color(0xFFF2B45A), amberWash = Color(0x21F2B45A), mint = Color(0xFF4FD08F), mintWash = Color(0x1F4FD08F),
+    coral = Color(0xFFF07272), coralWash = Color(0x1FF07272), sky = Color(0xFF6FC3E8),
+    synKeyword = Color(0xFFC792EA), synString = Color(0xFFA5D6A7), synFunction = Color(0xFF82AAFF), synNumber = Color(0xFFF78C6C), synType = Color(0xFFFFCB6B),
+    scrim = Color(0x99050608), dark = true,
+)
+
+/** Paper — the light theme. */
+val Paper = RcPalette(
+    base = Color(0xFFF7F6F3), raised = Color(0xFFFFFFFF), raised2 = Color(0xFFF0EFEB), sunken = Color(0xFFEFEEEA), hair = Color(0xFFE6E4DE),
+    text = Color(0xFF1A1B1E), soft = Color(0xFF5F6168), faint = Color(0xFF9A9CA3),
+    accent = Color(0xFF2F62F5), accentHi = Color(0xFF2F62F5), accentWash = Color(0x1A2F62F5), onAccent = Color.White,
+    amber = Color(0xFFC27C12), amberWash = Color(0x1FC27C12), mint = Color(0xFF1E9E62), mintWash = Color(0x1A1E9E62),
+    coral = Color(0xFFD64545), coralWash = Color(0x1AD64545), sky = Color(0xFF2B8FC2),
+    synKeyword = Color(0xFF8A3FD1), synString = Color(0xFF2E7D32), synFunction = Color(0xFF1F5FD1), synNumber = Color(0xFFC2410C), synType = Color(0xFFA16207),
+    scrim = Color(0x66101114), dark = false,
+)
+
+enum class ThemePref { graphite, paper, system }
+enum class TextSize(val scale: Float) { small(0.92f), default(1f), large(1.12f) }
+
+/**
+ * Design tokens. Colours read the current [palette] (Compose state), so switching theme re-colours everything.
+ * Use these, never raw colours.
+ */
 object Rc {
+    var palette: RcPalette by mutableStateOf(Graphite)
+    var textScale: Float by mutableFloatStateOf(1f)
+    var codeSp: Int by mutableIntStateOf(11)
+
     // surfaces
-    val base = Color(0xFF15171F)
-    val raised = Color(0xFF1C1F29)
-    val sunken = Color(0xFF101219)
-    val hair = Color(0xFF252935)
+    val base get() = palette.base
+    val raised get() = palette.raised
+    val raised2 get() = palette.raised2
+    val sunken get() = palette.sunken
+    val hair get() = palette.hair
+    val scrim get() = palette.scrim
 
     // text
-    val text = Color(0xFFE4E5EC)
-    val soft = Color(0xFF9095A8)
-    val faint = Color(0xFF5D6275)
+    val text get() = palette.text
+    val soft get() = palette.soft
+    val faint get() = palette.faint
 
     // accent — only for live things and things you tap
-    val accent = Color(0xFF7B6BFF)
-    val accentHi = Color(0xFFA79DFF)
-    val accentWash = Color(0x217B6BFF) // 13 %
-    val keyword = Color(0xFFB4A9FF) // syntax highlight
+    val accent get() = palette.accent
+    val accentHi get() = palette.accentHi
+    val accentWash get() = palette.accentWash
+    val onAccent get() = palette.onAccent
 
     // status
-    val amber = Color(0xFFF0B35E) // needs you
-    val amberWash = Color(0x1FF0B35E)
-    val mint = Color(0xFF56D0A3) // done / added
-    val mintWash = Color(0x1456D0A3)
-    val coral = Color(0xFFEF7A88) // failed / removed
-    val coralWash = Color(0x14EF7A88)
-    val sky = Color(0xFF6FB6F2) // info
+    val amber get() = palette.amber // needs you
+    val amberWash get() = palette.amberWash
+    val mint get() = palette.mint // done / added
+    val mintWash get() = palette.mintWash
+    val coral get() = palette.coral // failed / removed
+    val coralWash get() = palette.coralWash
+    val sky get() = palette.sky // info
+
+    // syntax
+    val keyword get() = palette.synKeyword
+    val synString get() = palette.synString
+    val synFunction get() = palette.synFunction
+    val synNumber get() = palette.synNumber
+    val synType get() = palette.synType
 
     // layout
     val gutter = 18.dp
     val groupRadius = 16.dp
     val controlRadius = 12.dp
-    val sheetRadius = 26.dp
+    val sheetRadius = 22.dp
     val icon = 16.dp
     val iconStroke = 1.6.dp
-    val itemPadV = 12.dp
+    val itemPadV = 11.dp
     val itemPadH = 14.dp
 }

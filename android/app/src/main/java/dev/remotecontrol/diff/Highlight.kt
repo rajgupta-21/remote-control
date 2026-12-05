@@ -57,7 +57,7 @@ fun tokens(line: String, ext: String): List<Tok> {
 fun highlight(line: String, ext: String): AnnotatedString = buildAnnotatedString {
     append(line)
     tokens(line, ext).forEach { t ->
-        val color = when (t.kind) { TokKind.Keyword -> Rc.keyword; TokKind.Number -> Rc.amber; TokKind.Str -> Rc.mint; TokKind.Comment -> Rc.faint }
+        val color = when (t.kind) { TokKind.Keyword -> Rc.keyword; TokKind.Number -> Rc.synNumber; TokKind.Str -> Rc.synString; TokKind.Comment -> Rc.faint }
         addStyle(SpanStyle(color = color), t.start, t.end)
     }
 }

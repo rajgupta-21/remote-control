@@ -28,7 +28,7 @@ fun RcSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) 
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = Rc.raised,
-        scrimColor = Color(0x99050608),
+        scrimColor = Rc.scrim,
         shape = RoundedCornerShape(topStart = Rc.sheetRadius, topEnd = Rc.sheetRadius),
         dragHandle = { Box(Modifier.padding(top = 10.dp).size(34.dp, 4.dp).clip(RoundedCornerShape(4.dp)).background(Rc.hair)) },
     ) {
