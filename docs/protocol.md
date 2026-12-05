@@ -39,7 +39,7 @@ SessionState   "starting" | "working" | "needs_you" | "idle" | "done" | "error" 
 AskBefore      "everything" | "risky" | "nothing"
 SessionSummary { id, title, cwd, project, branch?: string, cli, model?: string, agent?: string,
                  askBefore, state, createdAt, updatedAt, lastSeq, added: int, removed: int, filesChanged: int,
-                 pendingPermission?: PermissionRequest }
+                 pending: PermissionRequest[] /* oldest first */, pendingPermission?: PermissionRequest /* = pending[0] */ }
 PermissionRequest { requestId, toolCallId, title, kind: string, detail?: string,  // command or path
                     options: { optionId, name, kind: "allow_once"|"allow_always"|"reject_once"|"reject_always" }[] }
 ChangeFile     { path, status: "M"|"A"|"D"|"R"|"?", added: int, removed: int, fromSession: bool, hadPriorChanges: bool }

@@ -282,8 +282,8 @@ export class SessionManager extends EventEmitter {
   }
 
   private view(s: Sess): SessionSummary {
-    const pending = [...s.pending.values()][0]?.req;
-    return { ...s.summary, lastSeq: s.log.lastSeq, pendingPermission: pending };
+    const pending = [...s.pending.values()].map((p) => p.req); // Map keeps insertion order: oldest first
+    return { ...s.summary, lastSeq: s.log.lastSeq, pending, pendingPermission: pending[0] };
   }
 
   private append(s: Sess, event: object): number {

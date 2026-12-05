@@ -180,3 +180,20 @@ test('relInside accepts real paths when the project was opened through a symlink
   assert.equal(relInside(link, join(realpathSync(real), 'notes.txt'), realpathSync(link)), 'notes.txt');
   assert.equal(relInside(link, join(link, 'a.txt'), realpathSync(link)), 'a.txt');
 });
+
+test('two approvals at once are both listed, oldest first; answering one keeps the other', async () => {
+  const { m, events, cwd } = setup();
+  const s = await m.create({ cwd, cli: 'fake', askBefore: 'risky' });
+  m.prompt(s.id, 'two').catch(() => {});
+  await until(() => (m.get(s.id)!.pending?.length ?? 0) === 2);
+  const [first, second] = m.get(s.id)!.pending!;
+  assert.equal(first.title, 'first cmd');
+  assert.equal(second.title, 'second cmd');
+  m.answer(s.id, first.requestId, 'allow');
+  assert.deepEqual(m.get(s.id)!.pending!.map((p) => p.requestId), [second.requestId]);
+  assert.equal(m.get(s.id)!.pendingPermission!.requestId, second.requestId);
+  m.answer(s.id, second.requestId, 'deny');
+  await until(() => events.some((e) => e.event.kind === 'turn_end'));
+  assert.ok(events.some((e) => e.event.update?.content?.text === 'a:allow b:deny'));
+  m.end(s.id);
+});

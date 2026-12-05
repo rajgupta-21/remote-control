@@ -4,6 +4,7 @@
 //   "run C"    -> asks permission (execute) and replies with the chosen optionId
 //   "crash"    -> exits with code 1 mid-turn
 //   "slow"     -> waits until session/cancel, then stopReason cancelled
+//   "two"      -> asks two permissions at once (like two sub-agents), replies with both choices
 import { agent, ndJsonStream, methods } from '@agentclientprotocol/sdk/unstable';
 import { Readable, Writable } from 'node:stream';
 import { writeFileSync } from 'node:fs';
@@ -69,6 +70,20 @@ const app = agent({ name: 'fake' })
       });
       const o = res.outcome as any;
       await say(o.outcome === 'selected' ? `chose:${o.optionId}` : 'chose:cancelled');
+      return { stopReason: 'end_turn' };
+    }
+    if (text === 'two') {
+      const ask = (id: string, title: string) =>
+        client.request(methods.client.session.requestPermission, {
+          sessionId: params.sessionId,
+          toolCall: { toolCallId: id, title, kind: 'execute', status: 'pending' },
+          options: [
+            { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+            { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
+          ],
+        });
+      const [a, b] = await Promise.all([ask('t-a', 'first cmd'), ask('t-b', 'second cmd')]);
+      await say(`a:${(a.outcome as any).optionId} b:${(b.outcome as any).optionId}`);
       return { stopReason: 'end_turn' };
     }
     if (text === 'noisy') {

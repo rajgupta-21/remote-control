@@ -33,6 +33,9 @@ export type SessionSummary = {
   added: number;
   removed: number;
   filesChanged: number;
+  /** Every approval waiting for an answer, oldest first. */
+  pending?: PermissionRequest[];
+  /** = pending[0]; kept for older clients. */
   pendingPermission?: PermissionRequest;
 };
 
