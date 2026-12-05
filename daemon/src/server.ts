@@ -16,6 +16,7 @@ import { grep, searchFiles } from './search.ts';
 import * as repo from './gitrepo.ts';
 import { TerminalManager } from './terminals.ts';
 import { createWorktree, finishWorktree } from './worktrees.ts';
+import { searchSessions } from './searchsessions.ts';
 import { listScripts } from './scripts.ts';
 import { DevServerPoller, listListeners, cwdOf, parentOf } from './ports.ts';
 import { PORTS_POLL_MS } from './constants/index.ts';
@@ -249,6 +250,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     previewClose: async (m) => previews.close(String(m.previewId)),
     previewNetDetail: async (m) => ({ entry: previews.netDetail(String(m.previewId), String(m.requestId)) }),
     previewReplay: async (m) => ({ entry: await previews.replay(String(m.previewId), String(m.requestId)) }),
+    searchSessions: async (m) => ({ hits: searchSessions(sessions.dir, String(m.query ?? '')) }),
     listScripts: async (m) => listScripts(projectCwd(m)),
     termOpen: async (m) => ({ terminal: terms.open({ cwd: projectCwd(m), cmd: m.cmd ? String(m.cmd) : undefined, cols: Number(m.cols) || 80, rows: Number(m.rows) || 24, sessionId: m.sessionId ? String(m.sessionId) : undefined }) }),
     termInput: async (m) => terms.input(String(m.termId), String(m.data ?? '')),
