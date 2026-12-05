@@ -81,3 +81,46 @@ test('diff of an untracked file is all additions; huge diffs are truncated', asy
   assert.equal(big.truncated, true);
   assert.ok(big.diff.length <= DIFF_CAP);
 });
+
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { revertHunk, splitHunks } from '../src/git.ts';
+import { ConflictError } from '../src/errors.ts';
+
+function twoHunkRepo(): string {
+  const d = repo();
+  const lines = Array.from({ length: 40 }, (_, i) => `line ${i + 1}`);
+  writeFileSync(join(d, 'a.txt'), lines.join('\n') + '\n');
+  execFileSync('git', ['commit', '-qam', 'forty lines'], { cwd: d });
+  lines[2] = 'line 3 CHANGED';
+  lines[35] = 'line 36 CHANGED';
+  writeFileSync(join(d, 'a.txt'), lines.join('\n') + '\n');
+  return d;
+}
+
+test('splitHunks hashes each hunk from its @@ line', async () => {
+  const d = twoHunkRepo();
+  const hs = splitHunks((await diff(d, 'a.txt')).diff);
+  assert.equal(hs.length, 2);
+  const body = hs[0].text.slice(hs[0].text.indexOf('@@')).replace(/\n$/, '');
+  assert.equal(hs[0].hash, createHash('sha1').update(body).digest('hex'));
+  assert.match(hs[0].text, /^diff --git/);
+});
+
+test('revertHunk undoes only that hunk', async () => {
+  const d = twoHunkRepo();
+  const hs = splitHunks((await diff(d, 'a.txt')).diff);
+  await revertHunk(d, 'a.txt', 1, hs[1].hash);
+  const now = readFileSync(join(d, 'a.txt'), 'utf8');
+  assert.match(now, /line 3 CHANGED/);
+  assert.match(now, /line 36\n/);
+  assert.equal(splitHunks((await diff(d, 'a.txt')).diff).length, 1);
+});
+
+test('revertHunk refuses when the file changed since the phone looked', async () => {
+  const d = twoHunkRepo();
+  const hs = splitHunks((await diff(d, 'a.txt')).diff);
+  writeFileSync(join(d, 'a.txt'), readFileSync(join(d, 'a.txt'), 'utf8').replace('line 36 CHANGED', 'line 36 AGAIN'));
+  await assert.rejects(revertHunk(d, 'a.txt', 1, hs[1].hash), ConflictError);
+  assert.match(readFileSync(join(d, 'a.txt'), 'utf8'), /line 36 AGAIN/);
+});

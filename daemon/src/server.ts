@@ -138,6 +138,13 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
       const message = String(m.message ?? '').trim() || s.title;
       return { commit: await git.commit(s.cwd, paths, message) };
     },
+    revertHunk: async (m) => {
+      const s = sess(m);
+      const rel = String(m.path ?? '');
+      safeResolve(s.cwd, rel);
+      await git.revertHunk(s.cwd, rel, Number(m.hunk), String(m.hunkHash ?? ''));
+      await sessions.refresh(s.id);
+    },
     getDiff: async (m) => {
       const s = sess(m);
       const rel = String(m.path ?? '');

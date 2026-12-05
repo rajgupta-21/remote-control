@@ -274,3 +274,16 @@ test('prompt: a full queue and a bad attachment come back as errors', async () =
   assert.equal(bad.error.code, 'bad_request');
   sessions.end(session.id);
 });
+
+test('revertHunk: escapes are bad_request; a stale hash is a conflict', async () => {
+  const { config, srv } = await boot();
+  const c = await connect(srv.port);
+  await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
+  const cwd = repo();
+  writeFileSync(join(cwd, 'n.txt'), 'hello\n');
+  const { session } = await c.req('newSession', { cwd, cli: 'fake', askBefore: 'risky' });
+  const esc = await c.req('revertHunk', { sessionId: session.id, path: '../x', hunk: 0, hunkHash: 'x' });
+  assert.equal(esc.error.code, 'bad_request');
+  const stale = await c.req('revertHunk', { sessionId: session.id, path: 'n.txt', hunk: 0, hunkHash: 'nope' });
+  assert.equal(stale.error.code, 'conflict');
+});

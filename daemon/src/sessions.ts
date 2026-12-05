@@ -426,6 +426,13 @@ export class SessionManager extends EventEmitter {
     }
   }
 
+  /** Re-reads git status and emits a `changes` event (after the phone reverted something). */
+  async refresh(id: string): Promise<void> {
+    const s = this.must(id);
+    s.refreshing = s.refreshing.then(() => this.refreshChanges(s));
+    await s.refreshing;
+  }
+
   private async refreshChanges(s: Sess): Promise<void> {
     const files = await git.changes(s.summary.cwd, s.touched, s.prior).catch(() => []);
     const mine = files.filter((f) => f.fromSession);

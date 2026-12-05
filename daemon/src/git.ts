@@ -1,4 +1,6 @@
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { ConflictError } from './errors.ts';
 import { unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -7,13 +9,14 @@ import { DIFF_CAP } from './constants/index.ts';
 
 export type { ChangeFile };
 
-function git(cwd: string, args: string[], okCodes = [0]): Promise<string> {
+function git(cwd: string, args: string[], okCodes = [0], input?: string): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile('git', args, { cwd, maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
+    const child = execFile('git', args, { cwd, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (err, stdout, stderr) => {
       const code = err ? (typeof (err as any).code === 'number' ? (err as any).code : -1) : 0;
       if (!okCodes.includes(code)) return reject(new Error(String(stderr || err?.message).trim()));
       resolve(String(stdout));
     });
+    if (input !== undefined) child.stdin?.end(input);
   });
 }
 
@@ -116,4 +119,37 @@ export async function restore(cwd: string, paths: string[]): Promise<void> {
   const u = paths.filter((p) => !tracked.has(p));
   if (t.length) await git(cwd, ['restore', '--source=HEAD', '--staged', '--worktree', '--', ...t]);
   await Promise.all(u.map((p) => unlink(join(cwd, p)).catch(() => {})));
+}
+
+/**
+ * One patch per hunk: the file header plus that hunk. `hash` is sha1 of the hunk from its `@@` line to its last
+ * line (joined with \n, no trailing newline) — the phone computes the same to say which hunk it means.
+ */
+export function splitHunks(unified: string): { header: string; text: string; hash: string }[] {
+  const lines = unified.split('\n');
+  if (lines.at(-1) === '') lines.pop();
+  const first = lines.findIndex((l) => l.startsWith('@@'));
+  if (first < 0) return [];
+  const fileHeader = lines.slice(0, first);
+  const out: { header: string; text: string; hash: string }[] = [];
+  let cur: string[] = [];
+  const flush = () => {
+    if (!cur.length) return;
+    out.push({ header: cur[0], text: [...fileHeader, ...cur].join('\n') + '\n', hash: createHash('sha1').update(cur.join('\n')).digest('hex') });
+    cur = [];
+  };
+  for (const l of lines.slice(first)) {
+    if (l.startsWith('@@')) flush();
+    cur.push(l);
+  }
+  flush();
+  return out;
+}
+
+/** Reverts one hunk of the file's change (vs HEAD), only if it is still exactly the hunk the phone saw. */
+export async function revertHunk(cwd: string, path: string, index: number, hash: string): Promise<void> {
+  const hunks = splitHunks((await diff(cwd, path)).diff);
+  const h = hunks[index];
+  if (!h || h.hash !== hash) throw new ConflictError('the file changed — reload the diff');
+  await git(cwd, ['apply', '-R', '--whitespace=nowarn', '-'], [0], h.text);
 }
