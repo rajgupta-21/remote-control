@@ -80,6 +80,12 @@ Open the app and scan the QR from `rc install` (or run `rc pair` any time). Keep
 
 **The tunnel address changes when the computer restarts** (and if the tunnel ever crashes). Daemon restarts and updates keep it. When it changes, the app shows "Its address changed" — run `rc pair` on the computer and scan again.
 
+## Optional features
+
+- **Voice input** uses the phone's speech recognizer. Allow the microphone when asked. "On-device only" in Settings keeps audio off the network (needs the offline language pack).
+- **Separate worktree** (new-session sheet) runs the session on its own branch in `../.rc-worktrees/`. When you end it, choose Keep, Merge into the base branch, or Delete.
+- **Preview errors** (Settings → Notifications) notifies you when a previewed app gets a 5xx or a failed request, at most once per 30 s per preview.
+
 ## Commands
 
 | Command | What it does |

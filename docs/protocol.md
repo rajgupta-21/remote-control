@@ -62,11 +62,12 @@ Images go to the agent as ACP image blocks when it supports them; otherwise they
 | `listDirs` | path (absolute; empty = home) | `dirs: {name, path}[]` (folder browser for New session) |
 | `listSessions` | — | `sessions: SessionSummary[]` |
 | `listSaved` | — | `saved: SavedSession[]` (kiro history) |
-| `newSession` | cwd, cli, model?, agent?, askBefore, prompt?, attachments? | `session: SessionSummary` |
+| `newSession` | cwd, cli, model?, agent?, askBefore, prompt?, attachments?, worktree? | `session: SessionSummary`. `worktree: true` runs the session in `<repo-parent>/.rc-worktrees/<repo>-<slug>` on branch `rc/<slug>` (base = current branch); not a git repo → `bad_request`. `SessionSummary.worktree?: {path, cwd, branch, base, repo}` |
 | `resume` | savedSessionId | `session` or error `unsupported` |
 | `prompt` | sessionId, text, attachments? | — (progress arrives as events). If a turn is running the prompt is **queued** (max 5, else `conflict`) and runs when the turn ends; `cancel`, errors and `endSession` clear the queue. |
 | `cancel` | sessionId | — |
-| `endSession` | sessionId | — |
+| `endSession` | sessionId, worktree?: `keep`\|`merge`\|`delete` | — . `merge` = `git merge --no-ff` into the base in the main checkout; refused with `conflict` if either checkout is dirty, the main checkout is off the base, or the merge conflicts (aborted). `delete` removes the worktree and branch. |
+| `searchSessions` | query | `hits: {sessionId?, savedId?, title, snippet, cwd}[]` — case-insensitive over titles and user prompts, max 30 |
 | `permission` | sessionId, requestId, optionId | — ; error `conflict` if already answered |
 | `setModel` / `setAgent` | sessionId, value | — or `unsupported` |
 | `agentInfo` | sessionId | `info: {modes?, configOptions?, models?} \| null` (what the CLI offers for the model/agent pickers) |
