@@ -48,6 +48,10 @@ Works the same way as WSL (start-up entry + `rc supervise`), with `cloudflared.e
 
 The Terminal tab uses a prebuilt PTY module (`@lydell/node-pty`, installed by `npm install`) — no compiler needed on macOS, Linux, WSL or Windows. If it can't load, terminals still work in a simpler "basic" mode (no line editing; the app labels it).
 
+### Preview
+
+The Preview tab opens a dev server running on the computer through its own temporary Cloudflare link (a second `cloudflared`, started only when you open Preview). Only the app can load it: every request needs a secret cookie that changes each time you open the preview. Third-party sign-in (Google/GitHub OAuth) won't work in previews, because those providers only return to registered addresses.
+
 ### Optional: GitHub CLI for "Create PR"
 
 The Git tab's **Create PR** uses the GitHub CLI on the computer: install `gh` and run `gh auth login` once. Without it the app opens GitHub's compare page in your browser instead. Push, pull and fetch use your existing git credentials (ssh keys or a credential helper); the daemon never prompts, so a missing login shows up as an error in the app.

@@ -103,6 +103,10 @@ Images go to the agent as ACP image blocks when it supports them; otherwise they
 | `termKill` | termId | — (an exited terminal is removed) |
 | `termList` | — | `{terminals: TermInfo[]}` |
 | `termReplay` | termId, fromOffset | `{offset, data, dropped}` — `dropped` when output before the ring's 256 KB was discarded |
+| `previewOpen` | port | `{previewId, port, url, cookie}` — starts (or reuses) the proxy + tunnel for that dev port; the cookie rotates on every open; nothing listening → `bad_request`; tunnel failure → `internal` with a readable message (≤ 30 s) |
+| `previewClose` | previewId | — (detaches; the tunnel stays up while the dev server runs) |
+| `previewNetDetail` | previewId, requestId | `{entry: NetRecord}` |
+| `previewReplay` | previewId, requestId | `{entry: NetRecord}` — re-sent to the dev server, recorded as a new entry |
 | `getUsage` | days (default 7) | `days: UsageDay[]` |
 
 All `path` fields in file/diff requests are relative to the session cwd; anything resolving outside it (`..`, absolute, symlink escape) → `bad_request`.
@@ -128,3 +132,7 @@ All `path` fields in file/diff requests are relative to the session cwd; anythin
 `TermInfo = {termId, cwd, cmd?, title, sessionId?, basic, running, exitCode?, offset, pid}`. Offsets count UTF-16 code units of output since the terminal started. `hello_ok` carries `terminals: TermInfo[]`; the phone replays each from its last offset. Events (sessionId `null`): `term {termId, offset, data}` — `offset` is the end offset of `data`; `term_exit {termId, code}`. `basic: true` means no PTY was available (pipes with `FORCE_COLOR=1`).
 
 `machine.devServers: {port, pid?, process, cwd?, project?, framework?, fromTerminal}[]` — refreshed every 10 s while a phone is connected; a `machine` event is sent when it changes.
+
+## Preview
+
+The preview proxy accepts only requests (and WebSocket upgrades) carrying cookie `rc_preview=<cookie>`; the app sets it in the WebView for the preview URL. Upstream sees `Host`/`Origin` as `localhost:<port>`; `Location` headers pointing at `localhost:<port>` become relative and `Set-Cookie` loses `Domain=localhost`. Event `preview_net {previewId, entry: {id, method, url, status, type, size, ms, error?}}` for every completed request (ring of 500). `NetRecord` adds headers, bodies (text types, ≤ 64 KB), sizes and timings (`start`, `ttfb`, `end` in ms since epoch). `DevServer` gains `termId` when the server descends from one of our terminals (the Server tab shows that terminal's output).
