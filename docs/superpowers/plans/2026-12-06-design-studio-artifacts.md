@@ -25,7 +25,7 @@ Phone: "Design a checkout screen, minimal, dark"
 - **Prompt composer:** text + voice + reference images (photos, screenshots, a URL to "match this style").
 - **Starting points:** Screen · Flow (several screens) · Component · Landing page · Icon/Logo (SVG) · Mock data table.
 - **Options:** device frame (phone / tablet / desktop), theme (light/dark), and the design system (see 4).
-- Several variations at once ("give me 3 options"), shown side by side; pick one to continue.
+- One design per request; variations only on request ("give me 3 options" or a Variations toggle), shown side by side; pick one to continue.
 
 ### 2. Iterate visually
 - **Point and comment:** tap an element in the prototype → pin a note ("bigger", "use accent here"). Pins plus the element's selector go into the next prompt (reuses inspect from Preview).
@@ -82,10 +82,19 @@ Phone: "Design a checkout screen, minimal, dark"
 6. Phone: Viewer with annotate pins, draw layer and tweak panel; feedback → prompt + tests.
 7. "Build this" and "Compare with live app" + docs, build, device check.
 
-## Open questions
+## Decisions (2026-12-06)
 
-1. **Where should designs be made:** always inside a project (so they can turn into code), or also free-standing designs not tied to a repo?
-2. **Which agent:** Claude Code by default, or let you choose per design?
-3. **Storage:** phone only, or also keep a copy on the computer (`.rc/artifacts`) committed to git?
-4. **Sharing:** export files only, or also a share link (that would need hosting, so it's outward-facing)?
-5. **Variations:** how many by default (1 or 3)? Each one costs agent time and tokens.
+1. **Designs belong to a project.** The Design tab always starts from a project; there are no free-standing designs.
+2. **Agent is chosen per design** (Claude Code / kiro-cli chips in the composer), defaulting to the last one used.
+3. **Stored in both places:**
+   - On the computer: `<project>/.rc/artifacts/` is the source of truth. It's committable to git, and the agent offers to add it.
+   - On the phone: an offline copy plus history. The phone syncs missing versions on connect; deleting asks "this phone only / everywhere".
+4. **Export files and share links:**
+   - Files: HTML / zip / PNG via the share sheet.
+   - Links: served by the daemon through a per-artifact tunnel (same mechanism as Preview), so they work only while the laptop is on. Links are read-only, have a random token, expire after 24 h by default, and can be revoked from the phone.
+   - Creating a link is an outward-facing action, so the phone confirms first.
+5. **One design by default.** Variations only when asked ("give me 3 options" or the Variations toggle).
+
+## Still open
+
+- **Permanent share links** (they'd survive the laptop being off) would need a hosting service (e.g. Cloudflare Pages / a gist). Decide later whether that's wanted.
