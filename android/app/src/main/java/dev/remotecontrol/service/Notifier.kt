@@ -78,6 +78,14 @@ class Notifier(private val ctx: Context) {
         @Suppress("MissingPermission") nm.notify(idFor(n.sessionId), b.build())
     }
 
+    fun previewError(previewId: String, text: String) {
+        if (!allowed()) return
+        val b = NotificationCompat.Builder(ctx, Constants.CHANNEL_EVENTS)
+            .setSmallIcon(R.drawable.ic_stat_rc).setColor(0xFF5B8CFF.toInt())
+            .setContentTitle("Preview error").setContentText(text).setAutoCancel(true)
+        @Suppress("MissingPermission") nm.notify(("preview:" + previewId).hashCode(), b.build())
+    }
+
     /** Replaces an approval notification whose answer couldn't be delivered. */
     fun failedAnswer(sessionId: String) {
         if (!allowed()) return

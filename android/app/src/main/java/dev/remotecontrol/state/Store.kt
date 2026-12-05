@@ -76,7 +76,7 @@ object Store {
                 when (val e = f.frame.event) {
                     // the buffers are read by the UI: mutate them on the main thread
                     is dev.remotecontrol.model.Event.Term -> kotlinx.coroutines.withContext(Dispatchers.Main) { terminals.onData(e.termId, e.offset, e.data) }
-                    is dev.remotecontrol.model.Event.PreviewNet -> kotlinx.coroutines.withContext(Dispatchers.Main) { previews.addNet(e.previewId, e.entry) }
+                    is dev.remotecontrol.model.Event.PreviewNet -> { previewNet.tryEmit(e.previewId to e.entry); kotlinx.coroutines.withContext(Dispatchers.Main) { previews.addNet(e.previewId, e.entry) } }
                     is dev.remotecontrol.model.Event.TermExit -> kotlinx.coroutines.withContext(Dispatchers.Main) { terminals.onExit(e.termId, e.code) }
                     else -> _state.update { reduce(it, f.frame) }
                 }
@@ -97,7 +97,12 @@ object Store {
     // ---- preview ----
     val previews = dev.remotecontrol.preview.PreviewState()
     /** Starting a quick tunnel can take up to the daemon's 30 s limit; wait a little longer than that. */
+    /** previewId → dev port, for notifications. */
+    val previewPorts = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    /** Every preview request the daemon reports: (previewId, entry). */
+    val previewNet = kotlinx.coroutines.flow.MutableSharedFlow<Pair<String, dev.remotecontrol.model.NetSummary>>(extraBufferCapacity = 64)
     suspend fun previewOpen(port: Int) = RcJson.decodeFromJsonElement(dev.remotecontrol.model.PreviewInfo.serializer(), client.request("previewOpen", obj("port" to port), timeoutMs = 45_000))
+        .also { previewPorts[it.previewId] = it.port }
     suspend fun previewNetDetail(previewId: String, requestId: String) = call("previewNetDetail", dev.remotecontrol.model.NetEntryReply.serializer(), obj("previewId" to previewId, "requestId" to requestId)).entry
     suspend fun previewReplay(previewId: String, requestId: String) = call("previewReplay", dev.remotecontrol.model.NetEntryReply.serializer(), obj("previewId" to previewId, "requestId" to requestId)).entry
 

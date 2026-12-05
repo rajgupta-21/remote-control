@@ -40,3 +40,16 @@ fun notificationFor(prev: AppState, next: AppState, prefs: NotifyPrefs): List<No
     }
     return out
 }
+
+const val PREVIEW_NOTICE_GAP_MS = 30_000L
+
+/** Pure: notification text for a failed preview request (5xx or network error), at most once per [PREVIEW_NOTICE_GAP_MS] per preview. */
+fun previewErrorNotice(entry: dev.remotecontrol.model.NetSummary, port: Int, lastAt: Long?, now: Long): String? {
+    val what = when {
+        entry.error != null -> "failed: ${entry.error}"
+        entry.status >= 500 -> "returned ${entry.status}"
+        else -> return null
+    }
+    if (lastAt != null && now - lastAt < PREVIEW_NOTICE_GAP_MS) return null
+    return "Preview :$port — ${entry.method} ${entry.url} $what"
+}
