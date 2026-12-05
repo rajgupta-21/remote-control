@@ -4,7 +4,6 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, openSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
 import { arch, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
-import { createInterface } from 'node:readline/promises';
 import qrcode from 'qrcode-terminal';
 import { loadConfig, rcHome } from '../src/config.ts';
 import { SessionManager } from '../src/sessions.ts';
@@ -14,6 +13,7 @@ import { pairPayload } from '../src/pair.ts';
 import { platform } from '../src/platform/index.ts';
 import { sudoersLine } from '../src/platform/service-mac.ts';
 import { supervise } from '../src/supervise.ts';
+import { makeAsker, type Asker } from '../src/prompt.ts';
 import { TunnelWatch, downloadCloudflared, findCloudflared, runTunnel, whichBin } from '../src/tunnel.ts';
 import { kiroAdapter } from '../src/adapters/kiro.ts';
 import { claudeAdapter } from '../src/adapters/claude.ts';
@@ -31,12 +31,9 @@ const INSTALL_HINT = {
   windows: 'winget install --id Cloudflare.cloudflared',
 }[plat.os];
 
-async function ask(q: string): Promise<string> {
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
-  const a = (await rl.question(q)).trim().toLowerCase();
-  rl.close();
-  return a;
-}
+let asker: Asker | null = null;
+const ask = (q: string) => (asker ??= makeAsker(process.stdin, process.stdout))(q);
+const doneAsking = () => { asker?.close(); asker = null; };
 
 async function start() {
   const config = loadConfig();
@@ -159,6 +156,7 @@ async function install() {
   console.log(`rc now runs in the background and starts at login (${svc.kind}). Logs: ${join(rcHome(), LOG_FILE)}`);
   if (svc.kind === 'systemd') console.log('Tip: `loginctl enable-linger $USER` keeps it running when you are logged out.');
   await macLidRule();
+  doneAsking();
   process.stdout.write('\nWaiting for the tunnel');
   for (let i = 0; i < 15; i++) {
     if ((await watch().refresh()).url) break;

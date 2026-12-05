@@ -42,3 +42,14 @@ test('install writes and bootstraps both agents; uninstall removes them', async 
   assert.ok(runs.includes('launchctl bootout gui/501/dev.remote-control.tunnel'));
   assert.equal(existsSync(join(dir, 'dev.remote-control.daemon.plist')), false);
 });
+
+test('reinstall retries bootstrap while launchd is still unloading the old agent', async () => {
+  const home = tempHome();
+  let bootstraps = 0;
+  const s = macService(async (c, a) => {
+    if (a[0] === 'bootstrap') return { code: ++bootstraps === 1 ? 5 : 0, stdout: '' };
+    return { code: 0, stdout: '' };
+  }, home, 501, 1);
+  await s.install(spec);
+  assert.equal(bootstraps, 3); // daemon: fail then ok; tunnel: ok
+});

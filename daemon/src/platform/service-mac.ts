@@ -43,7 +43,8 @@ export function sudoersLine(user: string): string {
   return `${user} ALL=(root) NOPASSWD: ${PMSET_PATH} -a disablesleep 0, ${PMSET_PATH} -a disablesleep 1`;
 }
 
-export function macService(runOut: RunOut, home: string, uid: number): ServiceBackend {
+/** `retryMs`: launchctl bootout returns before the old agent is gone, so bootstrap can fail briefly (error 5). */
+export function macService(runOut: RunOut, home: string, uid: number, retryMs = 500): ServiceBackend {
   const dir = join(home, 'Library', 'LaunchAgents');
   const file = (cmd: 'start' | 'tunnel') => join(dir, `${labelFor(cmd)}.plist`);
   const both = ['start', 'tunnel'] as const;
@@ -54,7 +55,11 @@ export function macService(runOut: RunOut, home: string, uid: number): ServiceBa
       for (const cmd of both) {
         writeFileSync(file(cmd), plist(s, cmd));
         await runOut('launchctl', ['bootout', `gui/${uid}/${labelFor(cmd)}`]);
-        const r = await runOut('launchctl', ['bootstrap', `gui/${uid}`, file(cmd)]);
+        let r = await runOut('launchctl', ['bootstrap', `gui/${uid}`, file(cmd)]);
+        for (let i = 0; i < 10 && r.code !== 0; i++) {
+          await new Promise((ok) => setTimeout(ok, retryMs));
+          r = await runOut('launchctl', ['bootstrap', `gui/${uid}`, file(cmd)]);
+        }
         if (r.code !== 0) throw new Error(`launchctl could not load ${labelFor(cmd)}`);
       }
     },
