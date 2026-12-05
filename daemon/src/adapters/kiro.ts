@@ -1,10 +1,12 @@
 import { spawn as nodeSpawn, execFile } from 'node:child_process';
 import type { CliAdapter, CliInfo, RunFn, SavedSession } from '../types/index.ts';
 import { CLI_EXEC_TIMEOUT_MS, KIRO_BIN as BIN } from '../constants/index.ts';
+import { cliCommand } from '../platform/spawn.ts';
 
 export const run: RunFn = (cmd, args) =>
   new Promise((resolve, reject) => {
-    execFile(cmd, args, { timeout: CLI_EXEC_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => {
+    const c = cliCommand(cmd, args);
+    execFile(c.cmd, c.args, { shell: c.shell, timeout: CLI_EXEC_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => {
       if (err && (err as NodeJS.ErrnoException).code === 'ENOENT') return reject(err);
       resolve({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, stdout: String(stdout) });
     });
@@ -31,7 +33,8 @@ export function makeKiroAdapter(deps: { spawn?: typeof nodeSpawn; run?: RunFn } 
       const args = ['acp'];
       if (model) args.push('--model', model);
       if (agent) args.push('--agent', agent);
-      return sp(BIN, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+      const c = cliCommand(BIN, args);
+      return sp(c.cmd, c.args, { cwd, shell: c.shell, stdio: ['pipe', 'pipe', 'pipe'] });
     },
     async listSaved(): Promise<SavedSession[]> {
       const r = await rn(BIN, ['chat', '--list-sessions', '--format', 'json', '--all-cwds']);

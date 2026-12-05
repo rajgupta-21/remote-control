@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
@@ -45,6 +46,10 @@ export function saveConfig(c: Config): void {
   const file = configPath();
   writeFileSync(file, JSON.stringify(c, null, 2), { mode: 0o600 });
   chmodSync(file, 0o600);
+  // chmod is a no-op on Windows; restrict the file to the current user instead (best effort).
+  if (process.platform === 'win32' && process.env.USERNAME) {
+    execFile('icacls', [file, '/inheritance:r', '/grant:r', `${process.env.USERNAME}:F`], () => {});
+  }
 }
 
 function defaultName(): string {
