@@ -235,3 +235,11 @@ test('hello reply carries os, tunnel and awake method', async () => {
   assert.deepEqual(r.machine.tunnel, { url: 'https://a-b.trycloudflare.com', healthy: true });
   assert.deepEqual(r.machine.awake, { holding: false, lidProtected: false, method: null });
 });
+
+test('broadcastMachine pushes a machine event (used when the tunnel changes)', async () => {
+  const { config, srv } = await boot();
+  const c = await connect(srv.port);
+  await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
+  await srv.broadcastMachine();
+  await until(() => c.frames.some((f) => f.type === 'event' && f.sessionId === null && f.event.kind === 'machine'));
+});
