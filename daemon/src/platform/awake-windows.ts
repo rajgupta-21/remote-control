@@ -1,0 +1,75 @@
+import type { ChildProcess, spawn as nodeSpawn } from 'node:child_process';
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import type { AwakeBackend } from '../awake.ts';
+
+export type RunOut = (cmd: string, args: string[]) => Promise<{ code: number; stdout: string }>;
+type Lid = { ac: number; dc: number };
+
+const LID = ['SCHEME_CURRENT', 'SUB_BUTTONS', 'LIDACTION'];
+/** Holds ES_CONTINUOUS|ES_SYSTEM_REQUIRED until stdin closes, i.e. until the daemon goes away. */
+const HOLD_SCRIPT = [
+  "Add-Type -Name P -Namespace RC -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern uint SetThreadExecutionState(uint f);'",
+  '[RC.P]::SetThreadExecutionState([uint32]2147483649) | Out-Null',
+  '[Console]::In.ReadToEnd() | Out-Null',
+].join('; ');
+
+/** Reads the lid action indexes from `powercfg /q`. Falls back to the last two hex values for non-English Windows. */
+export function parseLidAction(out: string): Lid | null {
+  const ac = out.match(/AC Power Setting Index:\s*0x([0-9a-f]+)/i);
+  const dc = out.match(/DC Power Setting Index:\s*0x([0-9a-f]+)/i);
+  if (ac && dc) return { ac: parseInt(ac[1], 16), dc: parseInt(dc[1], 16) };
+  const all = [...out.matchAll(/0x([0-9a-f]{8})\b/gi)].map((m) => parseInt(m[1], 16));
+  return all.length >= 2 ? { ac: all.at(-2)!, dc: all.at(-1)! } : null;
+}
+
+/**
+ * Windows and WSL (via interop): a PowerShell helper keeps the system awake; lid-close is protected by
+ * setting the current scheme's lid action to "do nothing" (unelevated, best effort), restored afterwards.
+ */
+export function windowsAwake(runOut: RunOut, spawn: typeof nodeSpawn, stateFile: string): AwakeBackend {
+  let holder: ChildProcess | null = null;
+  const powercfg = (...args: string[]) => runOut('powercfg.exe', args).catch(() => ({ code: 1, stdout: '' }));
+
+  const apply = async (v: Lid): Promise<boolean> => {
+    const a = await powercfg('/setacvalueindex', ...LID, String(v.ac));
+    const d = a.code === 0 ? await powercfg('/setdcvalueindex', ...LID, String(v.dc)) : a;
+    const s = d.code === 0 ? await powercfg('/setactive', 'SCHEME_CURRENT') : d;
+    return s.code === 0;
+  };
+
+  const restore = async () => {
+    if (!existsSync(stateFile)) return;
+    let saved: Lid | null = null;
+    try { saved = JSON.parse(readFileSync(stateFile, 'utf8')); } catch {}
+    if (saved) await apply(saved);
+    try { unlinkSync(stateFile); } catch {}
+  };
+
+  return {
+    method: 'powercfg',
+    recover: restore,
+    async engage() {
+      try {
+        holder = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', HOLD_SCRIPT], { stdio: ['pipe', 'ignore', 'ignore'] });
+        holder.on?.('error', () => { holder = null; });
+      } catch {
+        holder = null;
+      }
+      const q = await powercfg('/q', ...LID);
+      const old = q.code === 0 ? parseLidAction(q.stdout) : null;
+      let lid = false;
+      if (old) {
+        writeFileSync(stateFile, JSON.stringify(old));
+        lid = await apply({ ac: 0, dc: 0 });
+        if (!lid) await restore();
+      }
+      return { holding: !!holder, lidProtected: lid };
+    },
+    async release() {
+      holder?.stdin?.end();
+      holder?.kill();
+      holder = null;
+      await restore();
+    },
+  };
+}
