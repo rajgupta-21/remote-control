@@ -64,11 +64,11 @@ class ReducerTest {
         var st = start()
         val req = PermissionRequest("r1", "t2", "npm test", "execute", options = listOf(PermOption("a", "Allow", "allow_once")))
         st = reduce(st, f(Event.Permission(req)))
-        assertNotNull(st.s1().pending)
+        assertEquals(1, st.s1().pending.size)
         st = reduce(st, f(Event.PermissionResolved("other", "a", "phone")))
-        assertNotNull(st.s1().pending)
+        assertEquals(1, st.s1().pending.size)
         st = reduce(st, f(Event.PermissionResolved("r1", "a", "phone")))
-        assertNull(st.s1().pending)
+        assertTrue(st.s1().pending.isEmpty())
     }
 
     @Test fun commandsAndChangesAreReplaced() {
@@ -96,5 +96,51 @@ class ReducerTest {
         val ms = (System.nanoTime() - t0) / 1_000_000
         assertEquals(50_000, (st.s1().timeline.single() as Item.AgentText).text.length)
         assertTrue("took $ms ms", ms < 400)
+    }
+
+    private fun perm(id: String) = PermissionRequest(id, "t-$id", "cmd $id", "execute", "cmd $id", listOf(PermOption("a", "Allow", "allow_once")))
+
+    @Test fun twoApprovalsAreBothPendingAndResolveIndependently() {
+        var st = start()
+        st = reduce(st, f(Event.Permission(perm("r1"))))
+        st = reduce(st, f(Event.Permission(perm("r2"))))
+        assertEquals(listOf("r1", "r2"), st.s1().pending.map { it.requestId })
+        st = reduce(st, f(Event.PermissionResolved("r1", "a", "phone")))
+        assertEquals(listOf("r2"), st.s1().pending.map { it.requestId })
+    }
+
+    @Test fun queuedPromptShowsOnceWhenItStarts() {
+        var st = start()
+        st = reduce(st, f(Event.Queued("echo next", 1)))
+        assertEquals(1, st.s1().queued)
+        assertTrue(st.s1().timeline.last() is Item.Queued)
+        st = reduce(st, f(Event.User("echo next")))
+        val tl = st.s1().timeline
+        assertEquals(1, tl.count { it is Item.UserMsg && it.text == "echo next" })
+        assertEquals(0, tl.count { it is Item.Queued })
+    }
+
+    @Test fun clearedQueueRemovesQueuedItems() {
+        var st = start()
+        st = reduce(st, f(Event.Queued("a", 1)))
+        st = reduce(st, f(Event.Queued("b", 2)))
+        st = reduce(st, f(Event.QueueCleared(2)))
+        assertEquals(0, st.s1().queued)
+        assertEquals(0, st.s1().timeline.count { it is Item.Queued })
+    }
+
+    @Test fun userMessageKeepsAttachmentChips() {
+        var st = start()
+        st = reduce(st, f(Event.User("look", listOf(dev.remotecontrol.model.AttachmentChip("image", name = "shot.png")))))
+        assertEquals("shot.png", (st.s1().timeline.last() as Item.UserMsg).attachments.single().name)
+    }
+
+    @Test fun usageUpdateTracksContextAndCost() {
+        var st = start()
+        st = reduce(st, f(acp("""{"sessionUpdate":"usage_update","used":29314,"size":1000000}""")))
+        assertEquals(29314L, st.s1().context!!.used)
+        assertEquals(1000000L, st.s1().context!!.size)
+        st = reduce(st, f(acp("""{"sessionUpdate":"usage_update","used":30000,"size":1000000,"cost":{"amount":0.25,"currency":"USD"}}""")))
+        assertEquals(0.25, st.s1().costUsd!!, 1e-9)
     }
 }

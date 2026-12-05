@@ -21,7 +21,14 @@ data class SessionUi(
     val summary: SessionSummary,
     val lastSeq: Long = 0,
     val timeline: List<Item> = emptyList(),
-    val pending: PermissionRequest? = null,
+    /** Approvals waiting for an answer, oldest first. */
+    val pending: List<PermissionRequest> = emptyList(),
+    /** Follow-ups waiting for the current turn. */
+    val queued: Int = 0,
+    /** Context window use from the agent's usage updates. */
+    val context: ContextUse? = null,
+    /** Session cost so far (agent-reported, USD). */
+    val costUsd: Double? = null,
     val changes: List<ChangeFile> = emptyList(),
     val agents: List<AgentNode> = emptyList(),
     val commands: List<SlashCommand> = emptyList(),
@@ -36,7 +43,10 @@ data class SessionUi(
 sealed interface Item {
     val id: String
 
-    data class UserMsg(override val id: String, val text: String) : Item
+    data class UserMsg(override val id: String, val text: String, val attachments: List<AttachmentChip> = emptyList()) : Item
+
+    /** A follow-up waiting on the daemon; replaced by the [UserMsg] when it starts. */
+    data class Queued(override val id: String, val text: String) : Item
 
     /**
      * Streaming agent text. Chunks are appended to a shared, append-only buffer and each state keeps
@@ -76,6 +86,10 @@ sealed interface Item {
 }
 
 data class PlanEntry(val content: String, val status: String)
+
+data class ContextUse(val used: Long, val size: Long) {
+    val fraction: Float get() = if (size <= 0) 0f else (used.toFloat() / size).coerceIn(0f, 1f)
+}
 
 data class AgentNode(
     val id: String,

@@ -50,7 +50,7 @@ fun AgentsTab(s: SessionUi) {
     LaunchedEffect(s.agents.any { it.endedAt == null }) { while (s.agents.any { it.endedAt == null }) { delay(1000); now = System.currentTimeMillis() } }
 
     val main = s.summary
-    val mainActivity = s.pending?.let { "Waiting for you to approve ${it.detail ?: it.title}" }
+    val mainActivity = s.pending.firstOrNull()?.let { "Waiting for you to approve ${it.detail ?: it.title}" }
         ?: (s.timeline.lastOrNull { it is Item.Tool } as? Item.Tool)?.title
         ?: when (main.state) { SessionState.done -> "Finished"; SessionState.idle -> "Idle"; else -> "Thinking" }
 

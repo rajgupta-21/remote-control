@@ -88,7 +88,7 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit) {
                 SessionTab.Files -> FilesTab(id)
             }
         }
-        val pending = s.pending
+        val pending = s.pending.firstOrNull()
         if (pending != null) {
             ApprovalDock(pending, onAnswer = { optionId -> Store.launch { Store.answer(id, pending.requestId, optionId) } })
         } else if (tab == SessionTab.Chat || tab == SessionTab.Changes) {

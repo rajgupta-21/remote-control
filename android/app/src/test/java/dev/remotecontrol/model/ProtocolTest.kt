@@ -60,4 +60,17 @@ class ToolChoiceTest {
         assertEquals("claude", defaultTool(clis, last = "kiro")?.id)
         assertEquals("kiro", defaultTool(clis.map { it.copy(loggedIn = true) }, last = "kiro")?.id)
     }
+
+    @Test fun summaryWithPendingListAndQueueParses() {
+        val json = """{"id":"s1","title":"t","cwd":"/p","project":"p","cli":"claude","state":"needs_you","createdAt":"x","updatedAt":"x","queued":2,
+            "pending":[{"requestId":"r1","toolCallId":"a","title":"one","kind":"execute"},{"requestId":"r2","toolCallId":"b","title":"two","kind":"execute"}]}"""
+        val s = RcJson.decodeFromString(SessionSummary.serializer(), json)
+        assertEquals(listOf("r1", "r2"), s.allPending.map { it.requestId })
+        assertEquals(2, s.queued)
+    }
+
+    @Test fun outgoingAttachmentsSerializeWithoutNulls() {
+        val arr = attachmentsJson(listOf(OutAttachment("image", mime = "image/png", dataB64 = "AAA", name = "s.png"), OutAttachment("file", path = "src/a.ts")))
+        assertEquals("""[{"kind":"image","mime":"image/png","dataB64":"AAA","name":"s.png"},{"kind":"file","path":"src/a.ts"}]""", arr.toString())
+    }
 }

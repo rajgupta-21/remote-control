@@ -22,10 +22,11 @@ fun notificationFor(prev: AppState, next: AppState, prefs: NotifyPrefs): List<No
         val p = prev.sessions[id]
         if (!n.caughtUp || (p != null && !p.caughtUp)) continue // replaying history: don't re-announce old events
         val title = n.summary.title
-        val newReq = n.pending
-        if (newReq != null && newReq.requestId != p?.pending?.requestId) {
+        val seen = p?.pending?.map { it.requestId }?.toSet() ?: emptySet()
+        val newReq = n.pending.firstOrNull { it.requestId !in seen }
+        if (newReq != null) {
             if (prefs.approval) out += Note.Approval(id, title, newReq)
-        } else if (newReq == null && p?.pending != null) {
+        } else if (n.pending.isEmpty() && p?.pending?.isNotEmpty() == true) {
             out += Note.Cancel(id)
         }
         val was = p?.summary?.state

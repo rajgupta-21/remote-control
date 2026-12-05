@@ -128,7 +128,7 @@ fun SessionGroup(list: List<SessionSummary>, onOpen: (String) -> Unit, needsYou:
 }
 
 fun sessionSubtitle(s: SessionSummary): String = when (s.state) {
-    SessionState.needs_you -> s.pendingPermission?.let { "Wants to ${verb(it.kind)} ${it.detail ?: it.title}" } ?: "Waiting for you"
+    SessionState.needs_you -> s.allPending.firstOrNull()?.let { "Wants to ${verb(it.kind)} ${it.detail ?: it.title}" } ?: "Waiting for you"
     SessionState.working, SessionState.starting -> "${s.project} · working"
     SessionState.done -> "${s.project} · finished"
     SessionState.error -> "${s.project} · stopped with an error"

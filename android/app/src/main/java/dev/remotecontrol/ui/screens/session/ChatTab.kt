@@ -53,6 +53,7 @@ fun ChatTab(s: SessionUi, modifier: Modifier = Modifier) {
                     }
                 }
                 is Item.Notice -> Text(item.text, style = RcType.small11_5.copy(color = if (item.error) Rc.coral else Rc.soft))
+                is Item.Queued -> Text("Queued · ${item.text}", style = RcType.small11_5.copy(color = Rc.faint))
             }
         }
     }

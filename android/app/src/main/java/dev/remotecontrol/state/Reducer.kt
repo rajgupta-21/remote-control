@@ -2,6 +2,7 @@ package dev.remotecontrol.state
 
 import dev.remotecontrol.model.AgentNode
 import dev.remotecontrol.model.AppState
+import dev.remotecontrol.model.ContextUse
 import dev.remotecontrol.model.Event
 import dev.remotecontrol.model.EventFrame
 import dev.remotecontrol.model.Item
@@ -31,13 +32,21 @@ fun reduce(s: AppState, f: EventFrame, now: Long = System.currentTimeMillis()): 
 private fun applyEvent(u: SessionUi, ev: Event, seq: Long, now: Long): SessionUi = when (ev) {
     is Event.State -> u.copy(
         summary = ev.summary,
-        pending = ev.summary.pendingPermission ?: u.pending.takeIf { ev.state == SessionState.needs_you },
+        pending = ev.summary.allPending.ifEmpty { u.pending.takeIf { ev.state == SessionState.needs_you } ?: emptyList() },
+        queued = ev.summary.queued,
         activeToolId = u.activeToolId.takeIf { ev.state == SessionState.working || ev.state == SessionState.needs_you },
     )
-    is Event.User -> u.copy(timeline = u.timeline + Item.UserMsg("u$seq", ev.text), lastError = null)
+    is Event.User -> {
+        // A queued follow-up that just started: replace its placeholder so it shows once.
+        val q = u.timeline.indexOfFirst { it is Item.Queued && it.text == ev.text }
+        val base = if (q >= 0) u.timeline.filterIndexed { i, _ -> i != q } else u.timeline
+        u.copy(timeline = base + Item.UserMsg("u$seq", ev.text, ev.attachments), lastError = null)
+    }
+    is Event.Queued -> u.copy(timeline = u.timeline + Item.Queued("q$seq", ev.text), queued = ev.position)
+    is Event.QueueCleared -> u.copy(timeline = u.timeline.filterNot { it is Item.Queued }, queued = 0)
     is Event.Acp -> applyAcp(u, ev.update, seq, now)
-    is Event.Permission -> u.copy(pending = ev.request)
-    is Event.PermissionResolved -> if (u.pending?.requestId == ev.requestId) u.copy(pending = null) else u
+    is Event.Permission -> if (u.pending.any { it.requestId == ev.request.requestId }) u else u.copy(pending = u.pending + ev.request)
+    is Event.PermissionResolved -> u.copy(pending = u.pending.filterNot { it.requestId == ev.requestId })
     is Event.TurnEnd -> u.copy(activeToolId = null)
     is Event.Changes -> u.copy(changes = ev.files)
     is Event.Error -> u.copy(timeline = u.timeline + Item.Notice("e$seq", ev.message, error = true), lastError = ev.message, activeToolId = null)
@@ -92,6 +101,15 @@ private fun applyAcp(u: SessionUi, up: JsonObject, seq: Long, now: Long): Sessio
             val idx = u.timeline.indexOfLast { it is Item.PlanItem }
             if (idx >= 0) u.copy(timeline = u.timeline.toMutableList().also { it[idx] = Item.PlanItem(it[idx].id, entries) })
             else u.copy(timeline = u.timeline + Item.PlanItem("p$seq", entries))
+        }
+        "usage_update" -> {
+            val used = (up["used"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull()
+            val size = (up["size"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull()
+            val cost = up["cost"].obj()?.let { c -> if ((c.str("currency") ?: "USD") == "USD") c.str("amount")?.toDoubleOrNull() else null }
+            u.copy(
+                context = if (used != null && size != null) ContextUse(used, size) else u.context,
+                costUsd = cost ?: u.costUsd,
+            )
         }
         "available_commands_update" -> u.copy(
             commands = up["availableCommands"].arr()?.mapNotNull { c ->

@@ -81,8 +81,17 @@ data class SessionSummary(
     val added: Int = 0,
     val removed: Int = 0,
     val filesChanged: Int = 0,
+    val queued: Int = 0,
+    val pending: List<PermissionRequest>? = null,
     val pendingPermission: PermissionRequest? = null,
-)
+) {
+    /** Every approval waiting, oldest first (falls back to the single field older daemons send). */
+    val allPending: List<PermissionRequest> get() = pending ?: listOfNotNull(pendingPermission)
+}
+
+/** What a user bubble shows for an attachment (never the image data). */
+@Serializable
+data class AttachmentChip(val kind: String, val name: String? = null, val path: String? = null)
 
 @Serializable
 data class ChangeFile(
@@ -137,7 +146,9 @@ data class RcError(val code: String, val message: String = "", val paths: List<S
 @Serializable(with = EventSerializer::class)
 sealed interface Event {
     @Serializable data class State(val state: SessionState, val summary: SessionSummary) : Event
-    @Serializable data class User(val text: String) : Event
+    @Serializable data class User(val text: String, val attachments: List<AttachmentChip> = emptyList()) : Event
+    @Serializable data class Queued(val text: String, val position: Int = 1) : Event
+    @Serializable data class QueueCleared(val count: Int = 0) : Event
     @Serializable data class Acp(val update: JsonObject) : Event
     @Serializable data class Permission(val request: PermissionRequest) : Event
     @Serializable data class PermissionResolved(val requestId: String, val optionId: String? = null, val by: String) : Event
@@ -153,6 +164,8 @@ object EventSerializer : JsonContentPolymorphicSerializer<Event>(Event::class) {
         when (element.jsonObject["kind"]?.jsonPrimitive?.contentOrNull) {
             "state" -> Event.State.serializer()
             "user" -> Event.User.serializer()
+            "queued" -> Event.Queued.serializer()
+            "queue_cleared" -> Event.QueueCleared.serializer()
             "acp" -> Event.Acp.serializer()
             "permission" -> Event.Permission.serializer()
             "permission_resolved" -> Event.PermissionResolved.serializer()
@@ -192,3 +205,18 @@ fun parseFrame(text: String): Inbound {
 
 /** Decode a reply body into a typed result. */
 fun <T> Inbound.Reply.decode(s: KSerializer<T>): T = RcJson.decodeFromJsonElement(s, body)
+
+/** An attachment the phone sends with a prompt (daemon: Attachment). */
+data class OutAttachment(val kind: String, val mime: String? = null, val dataB64: String? = null, val path: String? = null, val name: String? = null)
+
+fun attachmentsJson(list: List<OutAttachment>): kotlinx.serialization.json.JsonArray = kotlinx.serialization.json.buildJsonArray {
+    list.forEach { a ->
+        add(kotlinx.serialization.json.buildJsonObject {
+            put("kind", kotlinx.serialization.json.JsonPrimitive(a.kind))
+            a.mime?.let { put("mime", kotlinx.serialization.json.JsonPrimitive(it)) }
+            a.dataB64?.let { put("dataB64", kotlinx.serialization.json.JsonPrimitive(it)) }
+            a.path?.let { put("path", kotlinx.serialization.json.JsonPrimitive(it)) }
+            a.name?.let { put("name", kotlinx.serialization.json.JsonPrimitive(it)) }
+        })
+    }
+}

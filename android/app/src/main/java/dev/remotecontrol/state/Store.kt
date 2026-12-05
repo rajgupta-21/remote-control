@@ -13,6 +13,8 @@ import dev.remotecontrol.model.DirsReply
 import dev.remotecontrol.model.FilesReply
 import dev.remotecontrol.model.HelloOk
 import dev.remotecontrol.model.Inbound
+import dev.remotecontrol.model.OutAttachment
+import dev.remotecontrol.model.attachmentsJson
 import dev.remotecontrol.model.Pairing
 import dev.remotecontrol.model.ProjectsReply
 import dev.remotecontrol.model.RcJson
@@ -99,14 +101,18 @@ object Store {
         }
     }
 
-    suspend fun newSession(cwd: String, prompt: String?, askBefore: AskBefore = AskBefore.risky, model: String? = null, agent: String? = null, cli: String = "kiro"): SessionSummary {
-        val r = call("newSession", SessionReply.serializer(), obj("cwd" to cwd, "cli" to cli, "askBefore" to askBefore.name, "prompt" to prompt?.takeIf { it.isNotBlank() }, "model" to model, "agent" to agent))
+    suspend fun newSession(cwd: String, prompt: String?, askBefore: AskBefore = AskBefore.risky, model: String? = null, agent: String? = null, cli: String = "kiro", attachments: List<OutAttachment> = emptyList()): SessionSummary {
+        val body = obj("cwd" to cwd, "cli" to cli, "askBefore" to askBefore.name, "prompt" to prompt?.takeIf { it.isNotBlank() }, "model" to model, "agent" to agent)
+        val r = call("newSession", SessionReply.serializer(), if (attachments.isEmpty()) body else JsonObject(body + ("attachments" to attachmentsJson(attachments))))
         prefs.setLastProject(cwd)
         prefs.setLastTool(cli)
         _state.update { s -> if (r.session.id in s.sessions) s else s.copy(sessions = s.sessions + (r.session.id to SessionUi(r.session))) }
         return r.session
     }
-    suspend fun prompt(id: String, text: String) = fire("prompt", obj("sessionId" to id, "text" to text))
+    suspend fun prompt(id: String, text: String, attachments: List<OutAttachment> = emptyList()) {
+        val body = obj("sessionId" to id, "text" to text)
+        fire("prompt", if (attachments.isEmpty()) body else JsonObject(body + ("attachments" to attachmentsJson(attachments))))
+    }
     suspend fun cancel(id: String) = fire("cancel", obj("sessionId" to id))
     suspend fun endSession(id: String) = fire("endSession", obj("sessionId" to id))
     suspend fun answer(id: String, requestId: String, optionId: String) {
@@ -115,7 +121,7 @@ object Store {
         } catch (e: RcException) {
             if (e.code != "conflict") throw e // already answered elsewhere: fine
         }
-        _state.update { s -> s.sessions[id]?.takeIf { it.pending?.requestId == requestId }?.let { s.copy(sessions = s.sessions + (id to it.copy(pending = null))) } ?: s }
+        _state.update { s -> s.sessions[id]?.let { u -> s.copy(sessions = s.sessions + (id to u.copy(pending = u.pending.filterNot { it.requestId == requestId }))) } ?: s }
     }
     suspend fun setModel(id: String, v: String) = fire("setModel", obj("sessionId" to id, "value" to v))
     suspend fun setAgent(id: String, v: String) = fire("setAgent", obj("sessionId" to id, "value" to v))
