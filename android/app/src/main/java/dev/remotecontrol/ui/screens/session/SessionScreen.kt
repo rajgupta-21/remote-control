@@ -146,7 +146,10 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit) {
         Box(Modifier.fillMaxSize()) {
             when (tab) {
                 "chat" -> ChatTab(s)
-                "changes" -> ChangesTab(s, onAsk = { text -> draft = text; tab = "chat" }, onOpen = { diffAt = it })
+                "changes" -> ChangesTab(
+                    s, onAsk = { text -> draft = text; tab = "chat" }, onOpen = { diffAt = it },
+                    onSendReview = { text -> tab = "chat"; Store.launch { Store.prompt(id, text); Store.clearComments(id) } },
+                )
                 "files" -> FilesTab(id)
                 "agents" -> AgentsTab(s)
             }
