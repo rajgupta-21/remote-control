@@ -65,8 +65,13 @@ fun AppNav(startSession: String? = null) {
     val nav = rememberNavController()
     val state by Store.state.collectAsState()
     val lastProject by Store.prefs.lastProject.collectAsState(initial = null)
+    val lastTool by Store.prefs.lastTool.collectAsState(initial = null)
+    val askDefault by remember { Store.prefs.askBefore.map { v -> runCatching { dev.remotecontrol.model.AskBefore.valueOf(v) }.getOrDefault(dev.remotecontrol.model.AskBefore.risky) } }
+        .collectAsState(initial = dev.remotecontrol.model.AskBefore.risky)
     val error by Store.errors.collectAsState()
     var sheet by remember { mutableStateOf(false) }
+    /** Command palette: null = closed, "" = from Home, else the session it was opened from. */
+    var palette by remember { mutableStateOf<String?>(null) }
     var pickedProject by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val back by nav.currentBackStackEntryAsState()
@@ -80,14 +85,31 @@ fun AppNav(startSession: String? = null) {
     val saved = loaded ?: run { Box(Modifier.fillMaxSize().background(Rc.base)); return }
     val start = if (saved.isPresent) Routes.HOME else Routes.PAIR
     val open: (String) -> Unit = { id -> scope.launch { nav.navigate(Routes.session(id)) } }
+    val go: (Tab) -> Unit = { t ->
+        val r = when (t) { Tab.Home -> Routes.HOME; Tab.Sessions -> Routes.SESSIONS; Tab.Settings -> Routes.SETTINGS }
+        nav.navigate(r) { popUpTo(Routes.HOME) { saveState = true }; launchSingleTop = true; restoreState = true }
+    }
 
     Box(Modifier.fillMaxSize().background(Rc.base)) {
         Column(Modifier.fillMaxSize()) {
             NavHost(nav, startDestination = start, modifier = Modifier.weight(1f)) {
-                composable(Routes.HOME) { HomeScreen(state, pickedProject ?: lastProject, onOpen = open, onNewSession = { sheet = true }) }
-                composable(Routes.SESSIONS) { SessionsScreen(state, onOpen = open) }
-                composable(Routes.SETTINGS) { SettingsScreen(state, onPair = { nav.navigate(Routes.PAIR) }) }
-                composable(Routes.SESSION) { e -> SessionScreen(state, e.arguments?.getString("id") ?: "", onBack = { nav.popBackStack() }) }
+                composable(Routes.HOME) { HomeScreen(state, pickedProject ?: lastProject, lastTool, onOpen = open, onNewSession = { sheet = true }, onNavigate = go, onSearch = { palette = "" }) }
+                composable(Routes.SESSIONS) { SessionsScreen(state, onOpen = open, onNew = { sheet = true }, onNavigate = go) }
+                composable(Routes.SETTINGS) {
+                    val notify by Store.prefs.notify.collectAsState(initial = dev.remotecontrol.model.NotifyPrefs())
+                    val voiceSettings by Store.prefs.voice.collectAsState(initial = dev.remotecontrol.voice.VoiceSettings())
+                    val look by Store.prefs.appearance.collectAsState(initial = dev.remotecontrol.data.Appearance())
+                    SettingsScreen(
+                        state, notify, look, askDefault,
+                        onPair = { nav.navigate(Routes.PAIR) }, onNavigate = go,
+                        onNotify = { n -> Store.launch { Store.prefs.setNotify(n) } },
+                        onAppearance = { a -> Store.launch { Store.prefs.setTheme(a.theme); Store.prefs.setTextSize(a.textSize); Store.prefs.setCodeSize(a.codeSp); Store.prefs.setHaptics(a.haptics) } },
+                        onAskDefault = { v -> Store.launch { Store.prefs.setAskBefore(v.name) } },
+                        voice = voiceSettings,
+                        onVoice = { v -> Store.launch { Store.prefs.setVoice(v) } },
+                    )
+                }
+                composable(Routes.SESSION) { e -> SessionScreen(state, e.arguments?.getString("id") ?: "", onBack = { nav.popBackStack() }, onSearch = { palette = it }) }
                 composable(Routes.PAIR) {
                     ScanScreen(
                         onPaired = { p -> scope.launch { Store.pair(p); nav.goHome() } },
@@ -98,15 +120,36 @@ fun AppNav(startSession: String? = null) {
                 composable(Routes.PAIR_MANUAL) { ManualPairScreen(onPaired = { p -> scope.launch { Store.pair(p); nav.goHome() } }, onBack = { nav.popBackStack() }) }
                 composable(Routes.FOLDERS) { FolderPicker(onPick = { p -> pickedProject = p; nav.popBackStack(); sheet = true }, onBack = { nav.popBackStack() }) }
             }
-            val tab = when (route) { Routes.HOME -> Tab.Home; Routes.SESSIONS -> Tab.Sessions; Routes.SETTINGS -> Tab.Settings; else -> null }
-            if (tab != null) BottomNav(tab) { t ->
-                val r = when (t) { Tab.Home -> Routes.HOME; Tab.Sessions -> Routes.SESSIONS; Tab.Settings -> Routes.SETTINGS }
-                nav.navigate(r) { popUpTo(Routes.HOME) { saveState = true }; launchSingleTop = true; restoreState = true }
-            }
+        }
+        val conn = state.conn
+        val blocked = (conn is Conn.Rejected || (conn is Conn.Unreachable && conn.addressGone)) && route != Routes.PAIR && route != Routes.PAIR_MANUAL
+        if (blocked) dev.remotecontrol.ui.screens.ReconnectScreen(
+            name = state.machine?.name ?: "your computer",
+            lastSeenMs = (conn as? Conn.Unreachable)?.let { System.currentTimeMillis() - it.since },
+            reason = if (conn is Conn.Rejected) dev.remotecontrol.ui.screens.ReconnectReason.Rejected else dev.remotecontrol.ui.screens.ReconnectReason.AddressGone,
+            onScan = { nav.navigate(Routes.PAIR) },
+            onRetry = { Store.reconnect() },
+        )
+        palette?.let { from ->
+            dev.remotecontrol.ui.palette.CommandPalette(state, from.ifEmpty { null }, onDismiss = { palette = null }, onAction = { a ->
+                when (a) {
+                    dev.remotecontrol.ui.palette.PaletteAction.NewSession -> sheet = true
+                    dev.remotecontrol.ui.palette.PaletteAction.Sessions -> go(Tab.Sessions)
+                    dev.remotecontrol.ui.palette.PaletteAction.Settings -> go(Tab.Settings)
+                    is dev.remotecontrol.ui.palette.PaletteAction.OpenSession -> when {
+                        a.id == from -> Unit
+                        a.id in state.sessions || a.savedId == null -> open(a.id)
+                        else -> Store.launch { open(Store.resume(a.savedId).id) } // gone from the computer: resume it
+                    }
+                    else -> Store.paletteRequest.value = a
+                }
+            })
         }
         if (sheet) NewSessionSheet(
             initialProject = pickedProject ?: lastProject,
             clis = state.machine?.clis.orEmpty(),
+            lastTool = lastTool,
+            defaultAsk = askDefault,
             onDismiss = { sheet = false },
             onBrowse = { sheet = false; nav.navigate(Routes.FOLDERS) },
             onStarted = { id -> sheet = false; open(id) },

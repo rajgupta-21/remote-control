@@ -9,7 +9,7 @@ export type Config = {
   recentProjects: string[];
 };
 
-export type CreateSessionOpts = { cwd: string; cli: string; model?: string; agent?: string; askBefore: AskBefore; prompt?: string };
+export type CreateSessionOpts = { cwd: string; cli: string; model?: string; agent?: string; askBefore: AskBefore; prompt?: string; attachments?: import('../attachments.ts').Attachment[]; worktree?: import('../worktrees.ts').WorktreeInfo };
 
 export type LoggedEvent = { seq: number; ts: number; event: any };
 

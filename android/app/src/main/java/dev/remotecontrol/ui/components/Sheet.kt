@@ -1,37 +1,88 @@
 package dev.remotecontrol.ui.components
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import dev.remotecontrol.R
 import dev.remotecontrol.ui.theme.Rc
+import dev.remotecontrol.ui.theme.RcType
 
-/** Slide-up sheet with the design's grab handle and 26 dp top radius. */
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * Bottom sheet: scrim, grab handle, optional title, a scrolling body and [actions] pinned underneath it.
+ * Drawn in its own edge-to-edge window and padded for the keyboard, so the actions are always above it.
+ */
 @Composable
-fun RcSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Rc.raised,
-        scrimColor = Color(0x99050608),
-        shape = RoundedCornerShape(topStart = Rc.sheetRadius, topEnd = Rc.sheetRadius),
-        dragHandle = { Box(Modifier.padding(top = 10.dp).size(34.dp, 4.dp).clip(RoundedCornerShape(4.dp)).background(Rc.hair)) },
-    ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = Rc.gutter).padding(top = 14.dp, bottom = 20.dp).navigationBarsPadding().imePadding(), content = content)
+fun RcSheet(
+    onDismiss: () -> Unit,
+    title: String? = null,
+    maxHeightFraction: Float = 0.92f,
+    actions: (@Composable RowScope.() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        val off = animationsOff()
+        val slide = remember { Animatable(if (off) 0f else 1f) }
+        LaunchedEffect(Unit) { if (!off) slide.animateTo(0f, tween(220)) }
+        BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
+            Box(Modifier.fillMaxSize().background(Rc.scrim).clickable(remember { MutableInteractionSource() }, null, onClick = onDismiss))
+            Column(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = maxHeight * maxHeightFraction)
+                    .graphicsLayer { translationY = slide.value * size.height }
+                    // Uniform corners: a top-only rounded clip hit-tests as a path, and taps fell through to the scrim.
+                    .clip(RoundedCornerShape(Rc.sheetRadius)).background(Rc.raised)
+                    .clickable(remember { MutableInteractionSource() }, null) {}
+                    .navigationBarsPadding(),
+            ) {
+                Box(Modifier.fillMaxWidth().padding(top = 9.dp, bottom = 4.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(36.dp, 4.dp).clip(RoundedCornerShape(4.dp)).background(Rc.hair))
+                }
+                if (title != null) Row(Modifier.fillMaxWidth().padding(start = Rc.gutter, end = 8.dp, top = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(title, style = RcType.sheet16, modifier = Modifier.weight(1f))
+                    IconBtn(R.drawable.ic_close, "Close", onDismiss)
+                }
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = Rc.gutter).padding(bottom = 14.dp)) { content() }
+                if (actions != null) ActionBar(content = actions)
+            }
+        }
+    }
+}
+
+/** Fixed bottom row of buttons, separated from content by a hairline. */
+@Composable
+fun ActionBar(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+    Column(modifier.fillMaxWidth()) {
+        Box(Modifier.fillMaxWidth().size(width = 0.dp, height = 1.dp).background(Rc.hair))
+        Row(Modifier.fillMaxWidth().padding(horizontal = Rc.gutter, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), content = content)
     }
 }

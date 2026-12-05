@@ -40,3 +40,22 @@ test('usageDays skips log files not modified within the window', () => {
   const days = usageDays(dir, 7, new Date('2026-12-04T12:00:00'));
   assert.equal(days[6].prompts, 0);
 });
+
+test('usageDays sums cost and tokens reported by the CLI (ACP usage_update)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rc-usage-'));
+  writeFileSync(join(dir, 's.jsonl'),
+    line(1, day('2026-12-04', 9), { kind: 'acp', update: { sessionUpdate: 'usage_update', used: 29000, size: 1000000 } }) +
+    line(2, day('2026-12-04', 9, 1), { kind: 'acp', update: { sessionUpdate: 'usage_update', used: 32631, size: 1000000, cost: { amount: 0.17, currency: 'USD' } } }) +
+    line(3, day('2026-12-04', 9, 5), { kind: 'acp', update: { sessionUpdate: 'usage_update', used: 40000, size: 1000000, cost: { amount: 0.08, currency: 'USD' } } }));
+  const d = usageDays(dir, 7, new Date('2026-12-04T12:00:00'))[6];
+  assert.equal(Math.round(d.costUsd! * 100) / 100, 0.25);
+  assert.equal(d.tokens, 40000);
+});
+
+test('files changed counts paths that arrive in tool_call_update (Claude style)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rc-usage-'));
+  writeFileSync(join(dir, 's.jsonl'),
+    line(1, day('2026-12-04', 9), { kind: 'acp', update: { sessionUpdate: 'tool_call', toolCallId: 't', kind: 'edit', locations: [] } }) +
+    line(2, day('2026-12-04', 9), { kind: 'acp', update: { sessionUpdate: 'tool_call_update', toolCallId: 't', locations: [{ path: '/p/notes.txt' }] } }));
+  assert.equal(usageDays(dir, 7, new Date('2026-12-04T12:00:00'))[6].filesChanged, 1);
+});

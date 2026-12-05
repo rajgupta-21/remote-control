@@ -1,61 +1,113 @@
 # Setup
 
-## 1. On the Mac (once)
+Remote Control has two parts: the **daemon** (`rc`) on your computer and the **Android app**. They talk through a free Cloudflare quick tunnel — no VPN app, no Cloudflare account. Nothing here needs admin rights; the one optional admin step (macOS lid-close) is clearly marked.
 
-1. **Log in to kiro:** `kiro-cli login`
-2. **Install Tailscale:** download from https://tailscale.com/download/mac, open it, sign in.
-3. **Install the daemon:**
-   ```bash
-   cd daemon
-   npm install
-   npm link          # gives you the `rc` command
-   rc install        # runs rc in the background at login; offers the lid-closed option
-   rc status         # check everything is green
-   ```
-4. **Pair:** `rc pair` shows a QR code. Keep it private: it lets a phone control this Mac.
+You need **Node 22.18 or newer** on the computer, plus `kiro-cli` and/or Claude Code, logged in.
 
-## 2. On the Android phone (once)
+## 1. Install the daemon
 
-1. Install **Tailscale** from the Play Store and sign in with the **same account** as the Mac.
-2. Install the Remote Control app (see "Install the app" below).
-3. Open the app → scan the QR from `rc pair`.
+### macOS
 
-## 3. Install the app
+```bash
+kiro-cli login            # and/or: claude auth login
+cd daemon
+npm install
+npm link                  # gives you the `rc` command
+rc install
+```
+
+`rc install`:
+1. Downloads `cloudflared` into `~/.remote-control/bin` if it isn't installed (or install it yourself: `brew install cloudflared`).
+2. Registers two LaunchAgents — the daemon and the tunnel — so both start at login and restart if they stop.
+3. Optionally (admin password) adds one sudo rule so tasks keep running with the lid closed. Say no if you don't have admin; tasks still run while the lid is open.
+4. Waits for the tunnel and shows the pairing QR.
+
+### Windows laptop with WSL (Ubuntu)
+
+Run everything **inside Ubuntu**, where your projects, `kiro-cli` and `claude` live:
+
+```bash
+# in the Ubuntu terminal
+curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt-get install -y nodejs   # if Node < 22.18
+kiro-cli login            # and/or: claude auth login
+cd daemon && npm install && npm link
+rc install
+```
+
+`rc install` adds a per-user Windows start-up entry (no admin) that launches a hidden `wsl.exe … rc supervise` at login. That keeps Ubuntu running and restarts the daemon and the tunnel if they stop. While a task runs, a small PowerShell helper keeps Windows awake, and the daemon tries to set the lid action to "do nothing" (restored afterwards). If your company locks power settings, the app shows "keep the lid open".
+
+### Linux (desktop)
+
+Same as WSL without the Windows parts. With systemd, `rc install` creates two user units (`remote-control.service`, `remote-control-tunnel.service`); `loginctl enable-linger $USER` keeps them running when you log out. Without systemd it adds an autostart entry running `rc supervise`. Keep-awake and lid-close use `systemd-inhibit`; if your system refuses the lid part, the app says so.
+
+### Windows (no WSL)
+
+Works the same way as WSL (start-up entry + `rc supervise`), with `cloudflared.exe` downloaded or installed via `winget install --id Cloudflare.cloudflared`. Less tested than macOS and WSL.
+
+### Terminals
+
+The Terminal tab uses a prebuilt PTY module (`@lydell/node-pty`, installed by `npm install`) — no compiler needed on macOS, Linux, WSL or Windows. If it can't load, terminals still work in a simpler "basic" mode (no line editing; the app labels it).
+
+### Preview
+
+The Preview tab opens a dev server running on the computer through its own temporary Cloudflare link (a second `cloudflared`, started only when you open Preview). Only the app can load it: every request needs a secret cookie that changes each time you open the preview. Third-party sign-in (Google/GitHub OAuth) won't work in previews, because those providers only return to registered addresses.
+
+### Optional: GitHub CLI for "Create PR"
+
+The Git tab's **Create PR** uses the GitHub CLI on the computer: install `gh` and run `gh auth login` once. Without it the app opens GitHub's compare page in your browser instead. Push, pull and fetch use your existing git credentials (ssh keys or a credential helper); the daemon never prompts, so a missing login shows up as an error in the app.
+
+## 2. Install the app
 
 Build it on the Mac (Java 21 and the Android SDK are already set up by the build):
 
 ```bash
 cd android
 ./gradlew :app:assembleRelease
-# → android/app/build/outputs/apk/release/app-release.apk  (~3 MB)
+# → android/app/build/outputs/apk/release/app-release.apk
 ```
 
 Then pick one:
 
-- **USB:** on the phone enable *Settings → About phone → tap Build number 7×*, then *Developer options → USB debugging*. Plug in and run
+- **USB:** enable *Developer options → USB debugging* on the phone, plug in, and run
   `~/Library/Android/sdk/platform-tools/adb install -r android/app/build/outputs/apk/release/app-release.apk`
-- **File:** copy `app-release.apk` to the phone (Google Drive, email, USB file transfer), open it from the Files app and allow *Install unknown apps* for that app once.
+- **File:** copy `app-release.apk` to the phone, open it from the Files app and allow *Install unknown apps* once.
 
-**Updating:** build again and install over the top the same way — your pairing is kept.
+Updating: build again and install over the top — your pairing is kept.
 
-**Notifications while the phone is idle:** in the app, *Settings → Keep notifications working when your phone is idle*.
+## 3. Pair
 
-> Release builds are signed with the debug key unless you add your own key: create one with
-> `keytool -genkey -v -keystore ~/.remote-control/android-release.jks -alias rc -keyalg RSA -keysize 2048 -validity 10000`
-> and put `RC_STORE_FILE`, `RC_STORE_PASSWORD`, `RC_KEY_ALIAS`, `RC_KEY_PASSWORD` in `~/.gradle/gradle.properties`.
-> Switching keys later means uninstalling the app once.
+Open the app and scan the QR from `rc install` (or run `rc pair` any time). Keep the code private: it lets a phone control the computer.
+
+**The tunnel address changes when the computer restarts** (and if the tunnel ever crashes). Daemon restarts and updates keep it. When it changes, the app shows "Its address changed" — run `rc pair` on the computer and scan again.
+
+## Optional features
+
+- **Voice input** uses the phone's speech recognizer. Allow the microphone when asked. "On-device only" in Settings keeps audio off the network (needs the offline language pack).
+- **Separate worktree** (new-session sheet) runs the session on its own branch in `../.rc-worktrees/`. When you end it, choose Keep, Merge into the base branch, or Delete.
+- **Preview errors** (Settings → Notifications) notifies you when a previewed app gets a 5xx or a failed request, at most once per 30 s per preview.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `rc install` | Set up cloudflared and the start-at-login services, then show the QR |
+| `rc pair` | Show the pairing QR for the current tunnel address |
+| `rc status` | Tunnel address and health, services, keep-awake method, CLI logins, warnings |
+| `rc uninstall` | Remove the services and restore any lid setting we changed |
+| `rc start` / `rc tunnel` / `rc supervise` | What the services run; you rarely need these by hand |
 
 ## Troubleshooting
 
 | Symptom | Fix |
 |---|---|
-| `rc pair` says Tailscale is not running | Open Tailscale on the Mac and sign in, then `rc install` again (restarts rc). |
-| App says "Not logged in — run kiro-cli login" | Run `kiro-cli login` on the Mac. |
-| App says "Laptop asleep" | The Mac is asleep or offline. Open the lid / wake it. |
-| Tasks stop when the lid closes | You skipped the lid-closed rule. Run `rc install` again and answer `y`, or keep the lid open. |
-| Pairing a new phone | `rc pair` again. To revoke all phones, delete `~/.remote-control/config.json` and `rc install` again (new token). |
-| Remove everything | `rc uninstall`, then `sudo rm /etc/sudoers.d/remote-control` if you added the lid rule. |
+| App says "Its address changed" | The computer restarted. Run `rc pair` and scan again. |
+| `rc pair` says the tunnel isn't up | `rc status`; check `~/.remote-control/daemon.log`. On macOS/Linux the services restart it within seconds. |
+| App says "Not logged in — run kiro-cli login" | Run `kiro-cli login` (or `claude auth login`) on the computer. |
+| App says "Computer asleep" | It's asleep or offline. Open the lid / wake it. |
+| "Keep the lid open" in the app | Lid-close protection isn't allowed on this machine (no admin on macOS, or locked power settings). Keep the lid open while tasks run. |
+| `rc status` warns about many wrong codes | Someone is guessing. Delete `~/.remote-control/config.json`, run `rc install`, and pair again (new token). |
+| Remove everything | `rc uninstall`; on macOS also `sudo rm /etc/sudoers.d/remote-control` if you added the lid rule. |
 
 ## Check it works (developer)
 
-With `rc start` running (or installed): `node daemon/scripts/smoke.ts` → prints `SMOKE OK`.
+With the services running: `node daemon/scripts/smoke.ts` → `SMOKE OK` (local), and `node daemon/scripts/smoke.ts --tunnel` → `SMOKE OK` through the public URL.

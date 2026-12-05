@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import { basename, isAbsolute, normalize, relative, sep } from 'node:path';
 import { AcpAgent } from './acp.ts';
 import { EventLog } from './eventlog.ts';
@@ -14,19 +15,32 @@ import type {
   SessionState,
   SessionSummary,
 } from './types/index.ts';
-import { ACTIVE_STATES, EDIT_TOOL_KINDS as EDIT_KINDS, ENDED_SESSION_TTL_MS, IDLE_TIMEOUT_MS, TITLE_MAX_CHARS } from './constants/index.ts';
+import { attachmentChips, toContentBlocks, type Attachment } from './attachments.ts';
+import { PROMPT_QUEUE_MAX, ACTIVE_STATES, EDIT_TOOL_KINDS as EDIT_KINDS, ENDED_SESSION_TTL_MS, IDLE_TIMEOUT_MS, TITLE_MAX_CHARS } from './constants/index.ts';
 
 export { ConflictError, NotFound };
 export type { SessionState, PermissionRequest, SessionSummary };
 
 const ACTIVE: readonly SessionState[] = ACTIVE_STATES;
 
+function realCwd(cwd: string): string {
+  try { return realpathSync(cwd); } catch { return cwd; }
+}
+
 /** A path the agent reported, made relative to `cwd`, or undefined if it points outside the project. */
-export function relInside(cwd: string, p: string | undefined): string | undefined {
+export function relInside(cwd: string, p: string | undefined, realCwd?: string): string | undefined {
   if (!p) return undefined;
-  const r = normalize(isAbsolute(p) ? relative(cwd, p) : p);
-  if (r === '..' || r.startsWith('..' + sep) || isAbsolute(r) || r === '.') return undefined;
-  return r;
+  const inside = (r: string) => !(r === '..' || r.startsWith('..' + sep) || isAbsolute(r) || r === '.');
+  if (!isAbsolute(p)) {
+    const r = normalize(p);
+    return inside(r) ? r : undefined;
+  }
+  // CLIs often report real paths (/private/var/…) while the project was opened via a symlink (/var/…)
+  for (const base of realCwd && realCwd !== cwd ? [cwd, realCwd] : [cwd]) {
+    const r = normalize(relative(base, p));
+    if (inside(r)) return r;
+  }
+  return undefined;
 }
 
 type Sess = {
@@ -42,8 +56,13 @@ type Sess = {
   tools: Map<string, { kind: string; paths: string[] }>;
   idleTimer?: NodeJS.Timeout;
   turn: boolean;
+  /** Follow-ups sent while a turn was running; started one by one when it ends. */
+  queue: QueuedPrompt[];
   refreshing: Promise<void>;
+  realCwd: string;
 };
+
+type QueuedPrompt = { text: string; attachments?: Attachment[] };
 
 export class SessionManager extends EventEmitter {
   private readonly adapters: CliAdapter[];
@@ -70,6 +89,9 @@ export class SessionManager extends EventEmitter {
   }
   log(id: string): EventLog {
     return this.must(id).log;
+  }
+  adapterOf(id: string): CliAdapter {
+    return this.must(id).adapter;
   }
   touched(id: string): Set<string> {
     return this.must(id).touched;
@@ -109,6 +131,8 @@ export class SessionManager extends EventEmitter {
         added: 0,
         removed: 0,
         filesChanged: 0,
+        ...(o.worktree ? { worktree: o.worktree } : {}),
+        savedId: acpId,
       },
       adapter,
       agent: null,
@@ -120,12 +144,14 @@ export class SessionManager extends EventEmitter {
       pending: new Map(),
       tools: new Map(),
       turn: false,
+      queue: [],
       refreshing: Promise.resolve(),
+      realCwd: realCwd(o.cwd),
     };
     this.sessions.set(id, s);
     this.attach(s, agent);
     this.setState(s, 'starting');
-    if (o.prompt) this.prompt(id, o.prompt).catch(() => {});
+    if (o.prompt) this.prompt(id, o.prompt, o.attachments ?? []).catch(() => {});
     else this.setState(s, 'idle');
     return this.view(s);
   }
@@ -147,10 +173,10 @@ export class SessionManager extends EventEmitter {
       const s: Sess = {
         summary: {
           id, title: hit.title, cwd: hit.cwd, project: basename(hit.cwd), branch: await git.branch(hit.cwd), cli: adapter.id,
-          askBefore: 'risky', state: 'starting', createdAt: now, updatedAt: now, lastSeq: 0, added: 0, removed: 0, filesChanged: 0,
+          askBefore: 'risky', state: 'starting', createdAt: now, updatedAt: now, lastSeq: 0, added: 0, removed: 0, filesChanged: 0, savedId,
         },
         adapter, agent: null, acpId: savedId, log: new EventLog(id, this.dir), touched: new Set(),
-        prior: await git.snapshot(hit.cwd), rules: [], pending: new Map(), tools: new Map(), turn: false, refreshing: Promise.resolve(),
+        prior: await git.snapshot(hit.cwd), rules: [], pending: new Map(), tools: new Map(), turn: false, queue: [], refreshing: Promise.resolve(), realCwd: realCwd(hit.cwd),
       };
       this.sessions.set(id, s);
       this.attach(s, agent);
@@ -160,10 +186,10 @@ export class SessionManager extends EventEmitter {
     throw new NotFound('saved session not found');
   }
 
-  async prompt(id: string, text: string): Promise<void> {
+  async prompt(id: string, text: string, attachments: Attachment[] = [], fromQueue = false): Promise<void> {
     const s = this.must(id);
     if (s.summary.state === 'ended') throw new Error('session ended');
-    if (s.turn) throw new ConflictError('a turn is already running');
+    if (s.turn) return this.enqueue(s, { text, attachments });
     s.turn = true; // claim the turn before any await so a second prompt can't race a revive
     if (!s.agent) {
       try {
@@ -174,16 +200,29 @@ export class SessionManager extends EventEmitter {
       }
     }
     const agent = s.agent!;
-    this.append(s, { kind: 'user', text });
+    let blocks;
+    try {
+      blocks = toContentBlocks(text, attachments, { cwd: s.summary.cwd, imageOk: agent.imageOk });
+    } catch (e) {
+      // The message never reached the agent: say so, and don't leave the session stuck or the queue stalled.
+      s.turn = false;
+      this.append(s, { kind: 'error', message: `Couldn't send ${fromQueue ? 'a queued message' : 'your message'}: ${(e as Error).message}` });
+      if (s.summary.state === 'starting') this.setState(s, 'idle');
+      if (fromQueue) this.drain(s);
+      throw e;
+    }
+    this.append(s, attachments.length ? { kind: 'user', text, attachments: attachmentChips(attachments) } : { kind: 'user', text });
     this.setState(s, 'working');
     try {
-      const r = await agent.prompt(s.acpId, text);
+      const r = await agent.prompt(s.acpId, blocks);
       await s.refreshing; // report this turn's file changes before saying it ended
       s.turn = false;
       this.append(s, { kind: 'turn_end', stopReason: r.stopReason });
       this.setState(s, r.stopReason === 'end_turn' ? 'done' : 'idle');
+      this.drain(s);
     } catch (e) {
       s.turn = false;
+      this.clearQueue(s);
       const now = s.summary.state as SessionState; // may have changed while awaiting (exit handler)
       if (now !== 'error' && now !== 'ended') {
         const msg = (e as Error).message;
@@ -194,10 +233,40 @@ export class SessionManager extends EventEmitter {
     }
   }
 
+  /** True while a turn is running (a new prompt would be queued). */
+  busy(id: string): boolean {
+    return this.must(id).turn;
+  }
+
   cancel(id: string): void {
     const s = this.must(id);
+    this.clearQueue(s);
     this.cancelPending(s);
     s.agent?.cancel(s.acpId);
+  }
+
+  private enqueue(s: Sess, q: QueuedPrompt): void {
+    if (s.queue.length >= PROMPT_QUEUE_MAX) throw new ConflictError(`at most ${PROMPT_QUEUE_MAX} follow-ups can wait`);
+    s.queue.push(q);
+    s.summary.queued = s.queue.length;
+    this.append(s, { kind: 'queued', text: q.text, position: s.queue.length });
+    this.setState(s, s.summary.state as SessionState); // broadcast the new count
+  }
+
+  /** Starts the next queued follow-up, if any. */
+  private drain(s: Sess): void {
+    const next = s.queue.shift();
+    s.summary.queued = s.queue.length;
+    if (!next) return;
+    this.prompt(s.summary.id, next.text, next.attachments, true).catch(() => {});
+  }
+
+  private clearQueue(s: Sess): void {
+    if (!s.queue.length) return;
+    const count = s.queue.length;
+    s.queue = [];
+    s.summary.queued = 0;
+    this.append(s, { kind: 'queue_cleared', count });
   }
 
   private cancelPending(s: Sess): void {
@@ -211,6 +280,7 @@ export class SessionManager extends EventEmitter {
   end(id: string): void {
     const s = this.must(id);
     clearTimeout(s.idleTimer);
+    this.clearQueue(s);
     this.cancelPending(s);
     const a = s.agent;
     s.agent = null;
@@ -267,8 +337,8 @@ export class SessionManager extends EventEmitter {
   }
 
   private view(s: Sess): SessionSummary {
-    const pending = [...s.pending.values()][0]?.req;
-    return { ...s.summary, lastSeq: s.log.lastSeq, pendingPermission: pending };
+    const pending = [...s.pending.values()].map((p) => p.req); // Map keeps insertion order: oldest first
+    return { ...s.summary, lastSeq: s.log.lastSeq, pending, pendingPermission: pending[0] };
   }
 
   private append(s: Sess, event: object): number {
@@ -365,6 +435,13 @@ export class SessionManager extends EventEmitter {
     }
   }
 
+  /** Re-reads git status and emits a `changes` event (after the phone reverted something). */
+  async refresh(id: string): Promise<void> {
+    const s = this.must(id);
+    s.refreshing = s.refreshing.then(() => this.refreshChanges(s));
+    await s.refreshing;
+  }
+
   private async refreshChanges(s: Sess): Promise<void> {
     const files = await git.changes(s.summary.cwd, s.touched, s.prior).catch(() => []);
     const mine = files.filter((f) => f.fromSession);
@@ -375,7 +452,7 @@ export class SessionManager extends EventEmitter {
   }
 
   private rel(s: Sess, p: string | undefined): string | undefined {
-    return relInside(s.summary.cwd, p);
+    return relInside(s.summary.cwd, p, s.realCwd);
   }
 
   private onPermission(s: Sess, req: PermissionReq, respond: (o: string | null) => void): void {

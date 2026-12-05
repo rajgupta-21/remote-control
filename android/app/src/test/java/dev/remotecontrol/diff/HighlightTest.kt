@@ -21,4 +21,13 @@ class HighlightTest {
     @Test fun unknownExtensionIsPlain() {
         assertEquals(emptyList<Tok>(), tokens("const x = 1", "xyz"))
     }
+
+    @Test fun functionsAndTypesAreRecognised() {
+        val toks = tokens("export function calcTotal(items: CartItem[]) {", "ts")
+        val line = "export function calcTotal(items: CartItem[]) {"
+        val byText = toks.associate { line.substring(it.start, it.end) to it.kind }
+        org.junit.Assert.assertEquals(dev.remotecontrol.model.TokKind.Function, byText["calcTotal"])
+        org.junit.Assert.assertEquals(dev.remotecontrol.model.TokKind.Type, byText["CartItem"])
+        org.junit.Assert.assertEquals(dev.remotecontrol.model.TokKind.Keyword, byText["function"])
+    }
 }

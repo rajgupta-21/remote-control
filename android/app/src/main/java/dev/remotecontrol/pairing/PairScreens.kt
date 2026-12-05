@@ -67,7 +67,7 @@ fun ScanScreen(onPaired: (Pairing) -> Unit, onManual: () -> Unit, onBack: (() ->
             Spacer(Modifier.height(12.dp))
             AppMark(56.dp)
             Spacer(Modifier.height(14.dp))
-            Text("Run rc pair on your laptop and point the camera at the code.", style = RcType.body13.copy(color = Rc.soft), textAlign = TextAlign.Center)
+            Text("Run rc pair on your computer and point the camera at the code.", style = RcType.body13.copy(color = Rc.soft), textAlign = TextAlign.Center)
             Spacer(Modifier.height(28.dp))
             Box(Modifier.size(240.dp).clip(RoundedCornerShape(22.dp)).border(2.dp, Rc.accent, RoundedCornerShape(22.dp)).background(Rc.sunken)) {
                 if (granted) CameraPreview { text ->
@@ -120,7 +120,7 @@ fun ManualPairScreen(onPaired: (Pairing) -> Unit, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().background(Rc.base).statusBarsPadding()) {
         TopBar(title = "Enter code", onBack = onBack)
         Column(Modifier.padding(horizontal = Rc.gutter), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Paste the line that starts with {\"v\":1 from rc pair.", style = RcType.body13.copy(color = Rc.soft))
+            Text("Paste the line that starts with {\"v\":2 from rc pair.", style = RcType.body13.copy(color = Rc.soft))
             BasicTextField(
                 value = text,
                 onValueChange = { text = it; error = null },

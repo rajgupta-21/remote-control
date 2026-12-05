@@ -4,6 +4,7 @@ import { Readable, Writable } from 'node:stream';
 import { client, ndJsonStream, methods, type ClientConnection } from '@agentclientprotocol/sdk/unstable';
 
 import { Unsupported } from './errors.ts';
+import type { ContentBlock } from './attachments.ts';
 import type { AcpPermissionReq as PermissionReq, AgentSessionInfo as SessionInfo } from './types/index.ts';
 import { CLIENT_INFO, STDERR_TAIL_BYTES } from './constants/index.ts';
 
@@ -16,6 +17,8 @@ export type { PermissionReq };
  */
 export class AcpAgent extends EventEmitter {
   caps: { loadSession: boolean; raw: any } = { loadSession: false, raw: {} };
+  /** The agent accepts image content blocks in prompts. */
+  imageOk = false;
   readonly sessions = new Map<string, SessionInfo>();
   private conn!: ClientConnection;
   private child: ChildProcess;
@@ -75,6 +78,7 @@ export class AcpAgent extends EventEmitter {
       } as any),
     );
     a.caps = { loadSession: !!init?.agentCapabilities?.loadSession, raw: init };
+    a.imageOk = !!init?.agentCapabilities?.promptCapabilities?.image;
     return a;
   }
 
@@ -99,9 +103,10 @@ export class AcpAgent extends EventEmitter {
     this.sessions.set(sessionId, { modes: r?.modes, configOptions: r?.configOptions, models: r?.models });
   }
 
-  async prompt(sessionId: string, text: string): Promise<{ stopReason: string }> {
+  async prompt(sessionId: string, prompt: string | ContentBlock[]): Promise<{ stopReason: string }> {
+    const blocks = typeof prompt === 'string' ? [{ type: 'text', text: prompt }] : prompt;
     const r: any = await this.guard(
-      this.conn.agent.request(methods.agent.session.prompt, { sessionId, prompt: [{ type: 'text', text }] }),
+      this.conn.agent.request(methods.agent.session.prompt, { sessionId, prompt: blocks } as any),
     );
     return { stopReason: r.stopReason };
   }

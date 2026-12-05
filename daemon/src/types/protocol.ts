@@ -33,6 +33,15 @@ export type SessionSummary = {
   added: number;
   removed: number;
   filesChanged: number;
+  /** Set when the session runs in its own git worktree. */
+  worktree?: { path: string; cwd: string; branch: string; base: string; repo: string };
+  /** The agent's own session id: pass to `resume` once this daemon session is gone. */
+  savedId?: string;
+  /** Follow-up prompts waiting for the current turn to end. */
+  queued?: number;
+  /** Every approval waiting for an answer, oldest first. */
+  pending?: PermissionRequest[];
+  /** = pending[0]; kept for older clients. */
   pendingPermission?: PermissionRequest;
 };
 
@@ -50,10 +59,14 @@ export type DirEntry = { name: string; path: string };
 export type ReadResult = { text: string; truncated: boolean; binary?: boolean };
 export type DiffResult = { diff: string; truncated: boolean };
 
-export type UsageDay = { date: string; credits?: number; prompts: number; toolCalls: number; filesChanged: number; activeMinutes: number };
+export type UsageDay = { date: string; credits?: number; costUsd?: number; tokens?: number; prompts: number; toolCalls: number; filesChanged: number; activeMinutes: number };
 
-export type Machine = { id: string; name: string; clis: CliInfo[]; awake: AwakeStatus };
-export type AwakeStatus = { holding: boolean; lidSleepDisabled: boolean };
+export type OsKind = 'mac' | 'linux' | 'wsl' | 'windows';
+export type AwakeMethod = 'pmset' | 'systemd-inhibit' | 'powercfg';
+export type AwakeStatus = { holding: boolean; lidProtected: boolean; method: AwakeMethod | null };
+export type TunnelStatus = { url: string | null; healthy: boolean };
+export type DevServer = { port: number; pid?: number; process: string; cwd?: string; project?: string; framework?: string; fromTerminal: boolean; termId?: string };
+export type Machine = { id: string; name: string; os: OsKind; clis: CliInfo[]; awake: AwakeStatus; tunnel: TunnelStatus; alarm?: boolean; devServers?: DevServer[] };
 
-/** Contents of the QR code shown by `rc pair`. */
-export type PairPayload = { v: 1; host: string; port: number; token: string; name: string; id: string };
+/** Contents of the QR code shown by `rc pair`. `url` is the WebSocket address, e.g. wss://x.trycloudflare.com/v1. */
+export type PairPayload = { v: 2; url: string; token: string; name: string; id: string };

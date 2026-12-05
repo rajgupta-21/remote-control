@@ -1,6 +1,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, realpathSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SessionManager, ConflictError, relInside } from '../src/sessions.ts';
@@ -137,7 +137,7 @@ test('end() cancels pending permissions so they cannot be answered or re-notifie
   assert.throws(() => m.answer(s.id, rid, 'allow'), ConflictError);
 });
 
-test('two prompts racing on an idled-out session revive one agent; the second is rejected', async () => {
+test('two prompts racing on an idled-out session revive one agent; the second is queued and runs next', async () => {
   process.env.FAKE_LOAD = '1';
   try {
     let spawns = 0;
@@ -148,8 +148,8 @@ test('two prompts racing on an idled-out session revive one agent; the second is
     const s = await m.create({ cwd, cli: 'fake', askBefore: 'risky', prompt: 'echo a' });
     await until(() => spawns === 1 && m.get(s.id)!.state === 'idle' && !(m as any).sessions.get(s.id).agent);
     const results = await Promise.allSettled([m.prompt(s.id, 'echo b'), m.prompt(s.id, 'echo c')]);
-    assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1);
-    assert.equal(results.filter((r) => r.status === 'rejected' && (r as any).reason.name === 'ConflictError').length, 1);
+    assert.equal(results.filter((r) => r.status === 'fulfilled').length, 2);
+    await until(() => m.log(s.id).since(0).filter((e) => e.event.kind === 'turn_end').length === 3);
     assert.equal(spawns, 2);
     m.end(s.id);
   } finally {
@@ -171,4 +171,119 @@ test('ended sessions are forgotten after the TTL (logs stay on disk)', async () 
   m.end(s.id);
   await until(() => m.get(s.id) === undefined);
   assert.deepEqual(m.list(), []);
+});
+
+test('relInside accepts real paths when the project was opened through a symlink', () => {
+  const real = mkdtempSync(join(tmpdir(), 'rc-real-'));
+  const link = real + '-link';
+  symlinkSync(real, link);
+  assert.equal(relInside(link, join(realpathSync(real), 'notes.txt'), realpathSync(link)), 'notes.txt');
+  assert.equal(relInside(link, join(link, 'a.txt'), realpathSync(link)), 'a.txt');
+});
+
+test('two approvals at once are both listed, oldest first; answering one keeps the other', async () => {
+  const { m, events, cwd } = setup();
+  const s = await m.create({ cwd, cli: 'fake', askBefore: 'risky' });
+  m.prompt(s.id, 'two').catch(() => {});
+  await until(() => (m.get(s.id)!.pending?.length ?? 0) === 2);
+  const [first, second] = m.get(s.id)!.pending!;
+  assert.equal(first.title, 'first cmd');
+  assert.equal(second.title, 'second cmd');
+  m.answer(s.id, first.requestId, 'allow');
+  assert.deepEqual(m.get(s.id)!.pending!.map((p) => p.requestId), [second.requestId]);
+  assert.equal(m.get(s.id)!.pendingPermission!.requestId, second.requestId);
+  m.answer(s.id, second.requestId, 'deny');
+  await until(() => events.some((e) => e.event.kind === 'turn_end'));
+  assert.ok(events.some((e) => e.event.update?.content?.text === 'a:allow b:deny'));
+  m.end(s.id);
+});
+
+test('a prompt sent while a turn runs is queued and runs right after it', async () => {
+  const { m, events, cwd } = setup();
+  const s = await m.create({ cwd, cli: 'fake', askBefore: 'risky' });
+  m.prompt(s.id, 'slow').catch(() => {});
+  await until(() => m.get(s.id)!.state === 'working');
+  await m.prompt(s.id, 'echo next');
+  const q = events.find((e) => e.event.kind === 'queued')!;
+  assert.deepEqual({ text: q.event.text, position: q.event.position }, { text: 'echo next', position: 1 });
+  assert.equal(m.get(s.id)!.queued, 1);
+  m.cancel(s.id); // ends "slow"… and clears the queue
+  await until(() => events.some((e) => e.event.kind === 'queue_cleared'));
+  assert.equal(events.find((e) => e.event.kind === 'queue_cleared')!.event.count, 1);
+  assert.equal(m.get(s.id)!.queued, 0);
+  m.end(s.id);
+});
+
+test('queued prompts run in order after the current turn ends', async () => {
+  const { m, events, cwd } = setup();
+  const s = await m.create({ cwd, cli: 'fake', askBefore: 'risky' });
+  m.prompt(s.id, 'run ls').catch(() => {});
+  await until(() => (m.get(s.id)!.pending?.length ?? 0) === 1);
+  await m.prompt(s.id, 'echo one');
+  await m.prompt(s.id, 'echo two');
+  m.answer(s.id, m.get(s.id)!.pending![0].requestId, 'allow');
+  await until(() => events.filter((e) => e.event.kind === 'turn_end').length === 3);
+  const users = events.filter((e) => e.event.kind === 'user').map((e) => e.event.text);
+  assert.deepEqual(users, ['run ls', 'echo one', 'echo two']);
+  assert.equal(m.get(s.id)!.queued, 0);
+  m.end(s.id);
+});
+
+test('the queue holds at most 5 follow-ups', async () => {
+  const { m, cwd } = setup();
+  const s = await m.create({ cwd, cli: 'fake', askBefore: 'risky' });
+  m.prompt(s.id, 'slow').catch(() => {});
+  await until(() => m.get(s.id)!.state === 'working');
+  for (let i = 0; i < 5; i++) await m.prompt(s.id, `echo ${i}`);
+  await assert.rejects(m.prompt(s.id, 'echo 6'), ConflictError);
+  m.end(s.id);
+});
+
+test('attachments reach the agent as content blocks and show on the user event without image data', async () => {
+  process.env.FAKE_IMAGE = '1';
+  try {
+    const { m, events, cwd } = setup();
+    const s = await m.create({ cwd, cli: 'fake', askBefore: 'risky' });
+    await m.prompt(s.id, 'blocks please', [{ kind: 'image', mime: 'image/png', dataB64: 'iVBORw0KGgo=', name: 'shot.png' }]);
+    await until(() => events.some((e) => e.event.kind === 'turn_end'));
+    assert.ok(events.some((e) => e.event.update?.content?.text === 'text,image'));
+    const user = events.find((e) => e.event.kind === 'user')!.event;
+    assert.deepEqual(user.attachments, [{ kind: 'image', name: 'shot.png' }]);
+    assert.ok(!JSON.stringify(user).includes('iVBOR'));
+    m.end(s.id);
+  } finally {
+    delete process.env.FAKE_IMAGE;
+  }
+});
+
+test('an agent without image support gets the saved path in the text instead', async () => {
+  const { m, events, cwd } = setup();
+  const s = await m.create({ cwd, cli: 'fake', askBefore: 'risky' });
+  await m.prompt(s.id, 'blocks please', [{ kind: 'image', mime: 'image/png', dataB64: 'iVBORw0KGgo=' }]);
+  await until(() => events.some((e) => e.event.kind === 'turn_end'));
+  assert.ok(events.some((e) => e.event.update?.content?.text === 'text'));
+  m.end(s.id);
+});
+
+test('a queued prompt that cannot start reports an error and the rest of the queue still runs', async () => {
+  const { m, events, cwd } = setup();
+  const s = await m.create({ cwd, cli: 'fake', askBefore: 'risky' });
+  m.prompt(s.id, 'run ls').catch(() => {});
+  await until(() => (m.get(s.id)!.pending?.length ?? 0) === 1);
+  const tooBig = Buffer.alloc(5 * 1024 * 1024 + 10).toString('base64');
+  await m.prompt(s.id, 'echo bad', [{ kind: 'image', mime: 'image/png', dataB64: tooBig }]);
+  await m.prompt(s.id, 'echo good');
+  m.answer(s.id, m.get(s.id)!.pending![0].requestId, 'allow');
+  await until(() => events.some((e) => e.event.update?.content?.text === 'good'));
+  assert.ok(events.some((e) => e.event.kind === 'error' && /queued message/i.test(e.event.message)));
+  m.end(s.id);
+});
+
+test('a first prompt that cannot start leaves the session idle with an error, not stuck starting', async () => {
+  const { m, events, cwd } = setup();
+  const tooBig = Buffer.alloc(5 * 1024 * 1024 + 10).toString('base64');
+  const s = await m.create({ cwd, cli: 'fake', askBefore: 'risky', prompt: 'echo x', attachments: [{ kind: 'image', mime: 'image/png', dataB64: tooBig }] });
+  await until(() => events.some((e) => e.event.kind === 'error'));
+  assert.notEqual(m.get(s.id)!.state, 'starting');
+  m.end(s.id);
 });

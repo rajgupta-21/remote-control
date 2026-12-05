@@ -14,7 +14,7 @@ import org.junit.Test
 class NotifierModelTest {
     private val req = PermissionRequest("r1", "t", "npm test", "execute", "npm test", listOf(PermOption("a", "Allow", "allow_once")))
     private fun st(state: SessionState, pending: PermissionRequest? = null, error: String? = null) = AppState(
-        sessions = mapOf("s1" to SessionUi(SessionSummary("s1", "Fix bug", "/p", "p", cli = "kiro", state = state, createdAt = "", updatedAt = "", added = 4, removed = 1), pending = pending, lastError = error)),
+        sessions = mapOf("s1" to SessionUi(SessionSummary("s1", "Fix bug", "/p", "p", cli = "kiro", state = state, createdAt = "", updatedAt = "", added = 4, removed = 1), pending = listOfNotNull(pending), lastError = error)),
     )
     private val all = NotifyPrefs(approval = true, done = true, fail = true)
 

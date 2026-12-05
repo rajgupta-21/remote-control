@@ -14,6 +14,7 @@
     "typecheck": "tsc -p ."
   },
   "dependencies": {
+    "@agentclientprotocol/claude-agent-acp": "0.114.0",
     "@agentclientprotocol/sdk": "^2.12.1",
     "qrcode-terminal": "^0.12.0",
     "ws": "^8.23.1"
@@ -22,5 +23,8 @@
     "@types/node": "^26.6.11",
     "@types/ws": "^8.18.2",
     "typescript": "5.7"
+  },
+  "optionalDependencies": {
+    "@lydell/node-pty": "^1.2.0-beta.18"
   }
 }

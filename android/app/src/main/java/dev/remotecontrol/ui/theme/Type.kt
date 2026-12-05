@@ -24,19 +24,22 @@ val JetBrainsMono = FontFamily(
     variable(R.font.jetbrains_mono, 500),
 )
 
-/** Type scale: 11 / 11.5 / 12.5 / 13 / 16 / 22 sp. Sentence case everywhere. */
+/** Type scale: 11 / 11.5 / 12.5 / 13 / 16 / 22 sp × the text-size setting; code follows the code-size setting. Sentence case everywhere. */
 object RcType {
-    private val sans = TextStyle(fontFamily = InstrumentSans, color = Rc.text)
-    val title22 = sans.copy(fontSize = 22.sp, fontWeight = FontWeight(600), letterSpacing = (-0.02).em, lineHeight = 28.sp)
-    val stat26 = sans.copy(fontSize = 26.sp, fontWeight = FontWeight(600), letterSpacing = (-0.025).em)
-    val sheet16 = sans.copy(fontSize = 16.sp, fontWeight = FontWeight(600), lineHeight = 22.sp)
-    val body13 = sans.copy(fontSize = 13.sp, fontWeight = FontWeight(400), lineHeight = 19.sp)
-    val label13 = body13.copy(fontWeight = FontWeight(500))
-    val body12_5 = sans.copy(fontSize = 12.5.sp, lineHeight = 18.sp)
-    val section13 = sans.copy(fontSize = 13.sp, fontWeight = FontWeight(600), color = Rc.soft)
-    val small11_5 = sans.copy(fontSize = 11.5.sp, color = Rc.soft, lineHeight = 16.sp)
-    val tiny11 = sans.copy(fontSize = 11.sp, color = Rc.soft, fontWeight = FontWeight(500))
-    val nav10_5 = sans.copy(fontSize = 10.5.sp, fontWeight = FontWeight(500))
-    val mono11 = TextStyle(fontFamily = JetBrainsMono, fontSize = 11.sp, color = Rc.text, lineHeight = 16.sp)
-    val mono10 = mono11.copy(fontSize = 10.2.sp, lineHeight = 17.sp)
+    private fun sp(v: Float) = (v * Rc.textScale).sp
+    private val sans get() = TextStyle(fontFamily = InstrumentSans, color = Rc.text)
+    val title22 get() = sans.copy(fontSize = sp(22f), fontWeight = FontWeight(600), letterSpacing = (-0.02).em, lineHeight = sp(28f))
+    val stat26 get() = sans.copy(fontSize = sp(24f), fontWeight = FontWeight(600), letterSpacing = (-0.025).em)
+    val sheet16 get() = sans.copy(fontSize = sp(16f), fontWeight = FontWeight(600), lineHeight = sp(22f))
+    val head14 get() = sans.copy(fontSize = sp(14f), fontWeight = FontWeight(600), lineHeight = sp(19f))
+    val body13 get() = sans.copy(fontSize = sp(13f), fontWeight = FontWeight(400), lineHeight = sp(19f))
+    val label13 get() = body13.copy(fontWeight = FontWeight(500))
+    val body12_5 get() = sans.copy(fontSize = sp(12.5f), lineHeight = sp(18f))
+    val section13 get() = sans.copy(fontSize = sp(12f), fontWeight = FontWeight(600), color = Rc.soft)
+    val small11_5 get() = sans.copy(fontSize = sp(11.5f), color = Rc.soft, lineHeight = sp(16f))
+    val tiny11 get() = sans.copy(fontSize = sp(11f), color = Rc.soft, fontWeight = FontWeight(500))
+    val nav10_5 get() = sans.copy(fontSize = sp(10.5f), fontWeight = FontWeight(500))
+    fun mono(size: Float) = TextStyle(fontFamily = JetBrainsMono, fontSize = size.sp, color = Rc.text, lineHeight = (size * 1.55f).sp)
+    val mono11 get() = mono(Rc.codeSp.toFloat())
+    val mono10 get() = mono(Rc.codeSp - 0.8f)
 }

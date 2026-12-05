@@ -14,6 +14,11 @@ class ProtocolTest {
         assertTrue(r.ok)
         val hello = RcJson.decodeFromJsonElement(HelloOk.serializer(), r.body)
         assertEquals("MacBook Pro", hello.machine.name)
+        assertEquals("wsl", hello.machine.os)
+        assertEquals(true, hello.machine.awake.lidProtected)
+        assertEquals("powercfg", hello.machine.awake.method)
+        assertEquals("https://calm-river-1832.trycloudflare.com", hello.machine.tunnel.url)
+        assertEquals(true, hello.machine.tunnel.healthy)
         val s = hello.sessions.single()
         assertEquals(SessionState.needs_you, s.state)
         assertEquals(AskBefore.risky, s.askBefore)
@@ -40,5 +45,32 @@ class ProtocolTest {
         val r = parseFrame("""{"replyTo":7,"ok":false,"error":{"code":"conflict","message":"x","paths":["a.txt"]}}""") as Inbound.Reply
         assertEquals("conflict", r.error!!.code)
         assertEquals(listOf("a.txt"), r.error!!.paths)
+    }
+}
+
+class ToolChoiceTest {
+    @Test fun onlyInstalledAndLoggedInToolsAreReady() {
+        val clis = listOf(
+            CliInfo("kiro", "kiro-cli", installed = true, version = "3.8.1", loggedIn = false),
+            CliInfo("claude", "Claude Code", installed = true, version = "2.1.335", loggedIn = true),
+            CliInfo("x", "Other", installed = false),
+        )
+        assertEquals(listOf("kiro", "claude"), installedTools(clis).map { it.id })
+        assertEquals("claude", defaultTool(clis, last = null)?.id)
+        assertEquals("claude", defaultTool(clis, last = "kiro")?.id)
+        assertEquals("kiro", defaultTool(clis.map { it.copy(loggedIn = true) }, last = "kiro")?.id)
+    }
+
+    @Test fun summaryWithPendingListAndQueueParses() {
+        val json = """{"id":"s1","title":"t","cwd":"/p","project":"p","cli":"claude","state":"needs_you","createdAt":"x","updatedAt":"x","queued":2,
+            "pending":[{"requestId":"r1","toolCallId":"a","title":"one","kind":"execute"},{"requestId":"r2","toolCallId":"b","title":"two","kind":"execute"}]}"""
+        val s = RcJson.decodeFromString(SessionSummary.serializer(), json)
+        assertEquals(listOf("r1", "r2"), s.allPending.map { it.requestId })
+        assertEquals(2, s.queued)
+    }
+
+    @Test fun outgoingAttachmentsSerializeWithoutNulls() {
+        val arr = attachmentsJson(listOf(OutAttachment("image", mime = "image/png", dataB64 = "AAA", name = "s.png"), OutAttachment("file", path = "src/a.ts")))
+        assertEquals("""[{"kind":"image","mime":"image/png","dataB64":"AAA","name":"s.png"},{"kind":"file","path":"src/a.ts"}]""", arr.toString())
     }
 }

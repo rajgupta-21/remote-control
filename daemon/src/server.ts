@@ -1,23 +1,50 @@
 import { createServer, type Server } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
-import { statSync } from 'node:fs';
-import { basename } from 'node:path';
+import { realpathSync, statSync } from 'node:fs';
+import { basename, resolve as resolvePath, sep as pathSep } from 'node:path';
 import { homedir } from 'node:os';
 import { WebSocketServer, WebSocket } from 'ws';
 import { saveConfig } from './config.ts';
 import type { SessionManager } from './sessions.ts';
 import type { Awake } from './awake.ts';
 import * as git from './git.ts';
-import { BadRequest, RcError } from './errors.ts';
+import { BadRequest, ConflictError, NotFound, RcError } from './errors.ts';
 import { listDirs, listFiles, readText, safeResolve } from './files.ts';
 import { usageDays } from './usage.ts';
-import type { CliAdapter, CliInfo, Config, Machine } from './types/index.ts';
+import { parseAttachments, validateAttachments } from './attachments.ts';
+import { grep, searchFiles } from './search.ts';
+import * as repo from './gitrepo.ts';
+import { TerminalManager } from './terminals.ts';
+import { createWorktree, finishWorktree, forgetWorktree, listWorktrees, rememberWorktree, removeWorktree, type WorktreeInfo } from './worktrees.ts';
+
+/** Remove a finished worktree and its branch, then forget it. After a merge, say the merge itself landed. */
+async function dropWorktree(w: WorktreeInfo, action: 'merge' | 'delete'): Promise<void> {
+  try {
+    await removeWorktree(w, true);
+  } catch (e) {
+    if (action === 'merge') throw new ConflictError(`merged into ${w.base}, but the worktree folder couldn't be removed: ${(e as Error).message}`);
+    throw e;
+  }
+  forgetWorktree(w.path);
+}
+import { searchSessions } from './searchsessions.ts';
+import { listScripts } from './scripts.ts';
+import { DevServerPoller, listListeners, cwdOf, parentOf } from './ports.ts';
+import { PORTS_POLL_MS } from './constants/index.ts';
+import { PreviewManager, cloudflaredTunnel, tcpListening } from './preview.ts';
+import { findCloudflared } from './tunnel.ts';
+import { rcHome } from './config.ts';
+import { whichBin } from './tunnel.ts';
+import type { CliAdapter, CliInfo, Config, Machine, OsKind, TunnelStatus } from './types/index.ts';
+import { AuthGuard, clientIp } from './authguard.ts';
 import {
   CLI_DETECT_CACHE_MS,
   HELLO_TIMEOUT_MS,
   PROTOCOL_VERSION,
   CLOSE_BAD_JSON,
   CLOSE_UNAUTHORIZED,
+  LOCALHOST,
+  WS_PING_MS,
   MAX_RECENT_PROJECTS,
   USAGE_DEFAULT_DAYS,
   USAGE_MAX_DAYS,
@@ -26,7 +53,7 @@ import {
 } from './constants/index.ts';
 
 export { RcError };
-export type ServerDeps = { config: Config; sessions: SessionManager; awake: Awake; adapters: CliAdapter[]; hosts: string[] };
+export type ServerDeps = { config: Config; sessions: SessionManager; awake: Awake; adapters: CliAdapter[]; os: OsKind; tunnel: () => TunnelStatus; terminals?: TerminalManager; ports?: DevServerPoller; previews?: PreviewManager };
 export type Handler = (msg: any, ctx: ServerDeps) => Promise<object | void>;
 
 function codeOf(e: any): string {
@@ -47,16 +74,23 @@ function tokenOk(given: unknown, expected: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-export async function startServer(deps: ServerDeps): Promise<{ port: number; close(): Promise<void> }> {
+export type RunningServer = { port: number; address: string; guard: AuthGuard; broadcastMachine(): Promise<void>; close(): Promise<void> };
+
+let rgCached: string | null | undefined;
+const rgPath = () => (rgCached === undefined ? (rgCached = whichBin('rg')) : rgCached);
+
+export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Promise<RunningServer> {
   const { config, sessions, awake, adapters } = deps;
   const clients = new Set<WebSocket>();
+  let alarmLogged = false;
   let cliCache: { at: number; list: CliInfo[] } | null = null;
 
   async function machine(): Promise<Machine> {
     if (!cliCache || Date.now() - cliCache.at > CLI_DETECT_CACHE_MS) {
       cliCache = { at: Date.now(), list: await Promise.all(adapters.map((a) => a.detect())) };
     }
-    return { id: config.machineId, name: config.name, clis: cliCache.list, awake: awake.status() };
+    const alarm = guard.alarm();
+    return { id: config.machineId, name: config.name, os: deps.os, clis: cliCache.list, awake: awake.status(), tunnel: deps.tunnel(), devServers: ports.current, ...(alarm ? { alarm } : {}) };
   }
 
   const send = (ws: WebSocket, obj: object) => {
@@ -65,13 +99,48 @@ export async function startServer(deps: ServerDeps): Promise<{ port: number; clo
   const broadcast = (obj: object) => clients.forEach((ws) => send(ws, obj));
 
   const onEvent = (sessionId: string, seq: number, event: object) => broadcast({ type: 'event', sessionId, seq, event });
+  const terms = deps.terminals ?? new TerminalManager();
+  const onTermData = (termId: string, offset: number, data: string) => broadcast({ type: 'event', sessionId: null, seq: 0, event: { kind: 'term', termId, offset, data } });
+  const onTermExit = (termId: string, code: number) => broadcast({ type: 'event', sessionId: null, seq: 0, event: { kind: 'term_exit', termId, code } });
+  terms.on('data', onTermData);
+  terms.on('exit', onTermExit);
+  const sweeper = setInterval(() => terms.sweep(), 10 * 60_000);
+  sweeper.unref();
+  /** A folder the phone may open terminals in: a session's folder, or inside a known project. */
+  const projectCwd = (m: any): string => {
+    if (m.sessionId) return sess(m).cwd;
+    let cwd: string;
+    try { cwd = realpathSync(resolvePath(String(m.cwd ?? ''))); } catch { throw new BadRequest('project folder not found'); }
+    const known = [...config.recentProjects, ...sessions.list().map((x) => x.cwd)].flatMap((k) => { try { return [realpathSync(k)]; } catch { return []; } });
+    if (!known.some((k) => cwd === k || cwd.startsWith(k + pathSep))) throw new BadRequest('terminals can only open in a known project folder');
+    return cwd;
+  };
+  const ports = deps.ports ?? new DevServerPoller({
+    list: () => listListeners(deps.os), cwdOf: (pid) => cwdOf(pid, deps.os),
+    projects: () => [...config.recentProjects, ...sessions.list().map((x) => x.cwd)],
+    terminalPids: () => terms.pids(), parentOf: (pid) => parentOf(pid, deps.os),
+    termIdOf: (pid) => terms.list().find((t) => t.pid === pid && t.running)?.termId,
+    log: (m) => console.error(m),
+  });
+  const previews = deps.previews ?? new PreviewManager({ tunnel: cloudflaredTunnel(findCloudflared(rcHome(), whichBin)), isListening: tcpListening });
+  const onPreviewNet = (previewId: string, entry: object) => broadcast({ type: 'event', sessionId: null, seq: 0, event: { kind: 'preview_net', previewId, entry } });
+  previews.on('net', onPreviewNet);
+  const onPorts = () => { void broadcastMachine(); void previews.check(); };
+  ports.on('change', onPorts);
+  ports.start(PORTS_POLL_MS, () => clients.size > 0);
+  const broadcastMachine = async () => broadcast({ type: 'event', sessionId: null, seq: 0, event: { kind: 'machine', machine: await machine() } });
   const onActivity = async (active: boolean) => {
     await awake.set(active).catch(() => {});
-    broadcast({ type: 'event', sessionId: null, seq: 0, event: { kind: 'machine', machine: await machine() } });
+    await broadcastMachine();
   };
   sessions.on('event', onEvent);
   sessions.on('activity', onActivity);
 
+  const pathsOf = (m: any, cwd: string): string[] => {
+    const ps: string[] = Array.isArray(m.paths) ? m.paths.map(String) : [];
+    ps.forEach((p) => safeResolve(cwd, p));
+    return ps;
+  };
   const sess = (msg: any) => {
     const s = sessions.get(String(msg.sessionId));
     if (!s) throw new RcError('not_found', 'no such session');
@@ -93,7 +162,17 @@ export async function startServer(deps: ServerDeps): Promise<{ port: number; clo
         throw new BadRequest('project folder not found');
       }
       const askBefore = ['everything', 'risky', 'nothing'].includes(m.askBefore) ? m.askBefore : 'risky';
-      const session = await sessions.create({ cwd, cli: String(m.cli ?? 'kiro'), model: m.model, agent: m.agent, askBefore, prompt: m.prompt });
+      const atts = parseAttachments(m.attachments);
+      validateAttachments(atts, cwd);
+      const wt = m.worktree ? await createWorktree(cwd, String(m.prompt ?? '') || 'session') : undefined;
+      let session;
+      try {
+        session = await sessions.create({ cwd: wt?.cwd ?? cwd, cli: String(m.cli ?? 'kiro'), model: m.model, agent: m.agent, askBefore, prompt: m.prompt, attachments: atts, worktree: wt });
+      } catch (e) {
+        if (wt) await finishWorktree(wt, 'delete').catch(() => {});
+        throw e;
+      }
+      if (wt) rememberWorktree(wt, session.title);
       config.recentProjects = [cwd, ...config.recentProjects.filter((p) => p !== cwd)].slice(0, MAX_RECENT_PROJECTS);
       saveConfig(config);
       return { session };
@@ -102,11 +181,41 @@ export async function startServer(deps: ServerDeps): Promise<{ port: number; clo
     prompt: async (m) => {
       const s = sess(m);
       if (s.state === 'ended') throw new RcError('conflict', 'session ended');
-      if (s.state === 'working' || s.state === 'needs_you') throw new RcError('conflict', 'kiro is still working on the last message');
-      sessions.prompt(s.id, String(m.text ?? '')).catch(() => {});
+      const atts = parseAttachments(m.attachments);
+      validateAttachments(atts, s.cwd);
+      const queued = sessions.busy(s.id);
+      const p = sessions.prompt(s.id, String(m.text ?? ''), atts);
+      if (queued) await p; // queued: resolves at once, or conflict when the queue is full
+      else p.catch(() => {}); // a new turn: progress arrives as events
     },
     cancel: async (m) => sessions.cancel(sess(m).id),
-    endSession: async (m) => sessions.end(sess(m).id),
+    endSession: async (m) => {
+      const s = sess(m);
+      const action = m.worktree === undefined ? undefined : String(m.worktree);
+      if (action !== undefined && !['keep', 'merge', 'delete'].includes(action)) throw new BadRequest('worktree must be keep, merge or delete');
+      // merge before ending: if it's refused the session keeps running and nothing is lost;
+      // remove the folder only after ending, so the agent isn't working in a folder that disappears
+      const w = s.worktree;
+      if (w && action === 'merge') {
+        if (['working', 'needs_you', 'starting'].includes(s.state)) throw new ConflictError('the agent is busy — wait for it to finish or stop it, then merge');
+        await finishWorktree(w, 'merge');
+      }
+      sessions.end(s.id);
+      if (w && (action === 'merge' || action === 'delete')) await dropWorktree(w, action);
+    },
+    listWorktrees: async () => {
+      const live = sessions.list().filter((x) => x.state !== 'ended' && x.worktree);
+      return { worktrees: listWorktrees().map((w) => ({ ...w, sessionId: live.find((x) => x.worktree!.path === w.path)?.id })) };
+    },
+    finishWorktree: async (m) => {
+      const w = listWorktrees().find((x) => x.path === String(m.path));
+      if (!w) throw new NotFound('worktree not found');
+      const action = String(m.action);
+      if (!['merge', 'delete'].includes(action)) throw new BadRequest('action must be merge or delete');
+      if (sessions.list().some((x) => x.state !== 'ended' && x.worktree?.path === w.path)) throw new ConflictError('a session is still running in this worktree — end it first');
+      if (action === 'merge') await finishWorktree(w, 'merge');
+      await dropWorktree(w, action as 'merge' | 'delete');
+    },
     permission: async (m) => sessions.answer(sess(m).id, String(m.requestId), String(m.optionId)),
     setModel: async (m) => sessions.setModel(sess(m).id, String(m.value)),
     setAgent: async (m) => sessions.setAgent(sess(m).id, String(m.value)),
@@ -124,6 +233,66 @@ export async function startServer(deps: ServerDeps): Promise<{ port: number; clo
       if (!paths.length) throw new BadRequest('this session has no changes to commit');
       const message = String(m.message ?? '').trim() || s.title;
       return { commit: await git.commit(s.cwd, paths, message) };
+    },
+    gitBlame: async (m) => { const s = sess(m); const rel = String(m.path ?? ''); safeResolve(s.cwd, rel); return { lines: await git.blame(s.cwd, rel) }; },
+    gitFileLog: async (m) => { const s = sess(m); const rel = String(m.path ?? ''); safeResolve(s.cwd, rel); return { commits: await git.fileLog(s.cwd, rel) }; },
+    searchFiles: async (m) => ({ files: await searchFiles(sess(m).cwd, String(m.query ?? '')) }),
+    grep: async (m) => grep(sess(m).cwd, String(m.query ?? ''), { regex: !!m.regex, caseSensitive: !!m.caseSensitive }, rgPath()),
+    gitStatus: async (m) => repo.repoStatus(sess(m).cwd),
+    gitStage: async (m) => { const s = sess(m); const ps = pathsOf(m, s.cwd); await repo.stage(s.cwd, ps); await sessions.refresh(s.id); },
+    gitUnstage: async (m) => { const s = sess(m); const ps = pathsOf(m, s.cwd); await repo.unstage(s.cwd, ps); await sessions.refresh(s.id); },
+    gitCommit: async (m) => {
+      const s = sess(m);
+      const sha = await repo.commitStaged(s.cwd, String(m.message ?? ''), !!m.amend);
+      await sessions.refresh(s.id);
+      if (m.push) await repo.push(s.cwd);
+      return { sha };
+    },
+    gitPush: async (m) => repo.push(sess(m).cwd),
+    gitPull: async (m) => { const s = sess(m); const r = await repo.pull(s.cwd); await sessions.refresh(s.id); return r; },
+    gitFetch: async (m) => { await repo.fetch(sess(m).cwd); },
+    gitStash: async (m) => {
+      const s = sess(m);
+      const action = String(m.action ?? 'list');
+      if (action !== 'list') {
+        if (!['push', 'pop', 'drop'].includes(action)) throw new BadRequest('unknown stash action');
+        await repo.stash(s.cwd, action as 'push' | 'pop' | 'drop', m.ref === undefined ? undefined : String(m.ref), m.message === undefined ? undefined : String(m.message));
+        await sessions.refresh(s.id);
+      }
+      return { stashes: await repo.stashes(s.cwd) };
+    },
+    gitBranches: async (m) => repo.branches(sess(m).cwd),
+    gitBranchCreate: async (m) => { const s = sess(m); await repo.createBranch(s.cwd, String(m.name ?? ''), m.from === undefined ? undefined : String(m.from)); await sessions.refresh(s.id); },
+    gitLog: async (m) => repo.log(sess(m).cwd, m.cursor === undefined ? undefined : String(m.cursor)),
+    gitShow: async (m) => repo.show(sess(m).cwd, String(m.sha ?? '')),
+    gitRevertCommit: async (m) => { const s = sess(m); const sha = await repo.revertCommit(s.cwd, String(m.sha ?? '')); await sessions.refresh(s.id); return { sha }; },
+    gitCherryPick: async (m) => { const s = sess(m); const sha = await repo.cherryPick(s.cwd, String(m.sha ?? '')); await sessions.refresh(s.id); return { sha }; },
+    gitCreatePr: async (m) => repo.createPr(sess(m).cwd, { title: m.title ? String(m.title) : undefined, body: m.body ? String(m.body) : undefined }),
+    suggestCommitMessage: async (m) => {
+      const s = sess(m);
+      const a = sessions.adapterOf(s.id);
+      if (!a.oneShot) throw new RcError('unsupported', `${a.name} can't write commit messages`);
+      return { message: await repo.suggestMessage(s.cwd, (p) => a.oneShot!(p, s.cwd)) };
+    },
+    gitSwitch: async (m) => { const s = sess(m); await repo.switchBranch(s.cwd, String(m.name ?? '')); await sessions.refresh(s.id); },
+    previewOpen: async (m) => previews.open(Number(m.port)),
+    previewClose: async (m) => previews.close(String(m.previewId)),
+    previewNetDetail: async (m) => ({ entry: previews.netDetail(String(m.previewId), String(m.requestId)) }),
+    previewReplay: async (m) => ({ entry: await previews.replay(String(m.previewId), String(m.requestId)) }),
+    searchSessions: async (m) => ({ hits: await searchSessions(sessions.dir, String(m.query ?? '')) }),
+    listScripts: async (m) => listScripts(projectCwd(m)),
+    termOpen: async (m) => ({ terminal: terms.open({ cwd: projectCwd(m), cmd: m.cmd ? String(m.cmd) : undefined, cols: Number(m.cols) || 80, rows: Number(m.rows) || 24, sessionId: m.sessionId ? String(m.sessionId) : undefined }) }),
+    termInput: async (m) => terms.input(String(m.termId), String(m.data ?? '')),
+    termResize: async (m) => terms.resize(String(m.termId), Number(m.cols), Number(m.rows)),
+    termKill: async (m) => terms.kill(String(m.termId)),
+    termList: async () => ({ terminals: terms.list() }),
+    termReplay: async (m) => terms.replay(String(m.termId), Number(m.fromOffset) || 0),
+    revertHunk: async (m) => {
+      const s = sess(m);
+      const rel = String(m.path ?? '');
+      safeResolve(s.cwd, rel);
+      await git.revertHunk(s.cwd, rel, Number(m.hunk), String(m.hunkHash ?? ''));
+      await sessions.refresh(s.id);
     },
     getDiff: async (m) => {
       const s = sess(m);
@@ -151,8 +320,16 @@ export async function startServer(deps: ServerDeps): Promise<{ port: number; clo
     },
   };
 
-  function onConnection(ws: WebSocket) {
+  function onConnection(ws: WebSocket, ip: string) {
     let authed = false;
+    let alive = true;
+    ws.on('pong', () => { alive = true; });
+    const pinger = setInterval(() => {
+      if (!alive) return ws.terminate();
+      alive = false;
+      ws.ping();
+    }, WS_PING_MS);
+    pinger.unref();
     const helloTimer = setTimeout(() => { if (!authed) ws.close(CLOSE_UNAUTHORIZED, 'hello timeout'); }, HELLO_TIMEOUT_MS);
     helloTimer.unref();
     ws.on('message', async (data) => {
@@ -170,13 +347,19 @@ export async function startServer(deps: ServerDeps): Promise<{ port: number; clo
           return ws.close(CLOSE_BAD_JSON, 'protocol');
         }
         if (!tokenOk(msg.token, config.token)) {
+          guard.fail(ip);
+          if (guard.alarm() && !alarmLogged) {
+            alarmLogged = true;
+            console.error('[rc] ALARM: many wrong pairing tokens in the last hour — someone may be guessing. Re-pair to rotate the token if this continues.');
+          }
           send(ws, { replyTo: id, ok: false, error: { code: 'unauthorized', message: 'This phone is not paired with this computer.' } });
           return ws.close(CLOSE_UNAUTHORIZED, 'unauthorized');
         }
         authed = true;
         clearTimeout(helloTimer);
         const m = await machine();
-        send(ws, { replyTo: id, ok: true, machine: m, sessions: sessions.list() });
+        send(ws, { replyTo: id, ok: true, machine: m, sessions: sessions.list(), terminals: terms.list() });
+        void ports.poll().catch(() => {});
         const last = (msg.lastSeq ?? {}) as Record<string, number>;
         for (const s of sessions.list()) {
           for (const e of sessions.log(s.id).since(Number(last[s.id] ?? 0))) {
@@ -195,38 +378,47 @@ export async function startServer(deps: ServerDeps): Promise<{ port: number; clo
         send(ws, { replyTo: id, ok: false, error: { code: codeOf(e), message: e?.message ?? String(e), ...(e?.extra ?? {}) } });
       }
     });
-    ws.on('close', () => clients.delete(ws));
-    ws.on('error', () => clients.delete(ws));
+    const gone = () => { clients.delete(ws); clearInterval(pinger); clearTimeout(helloTimer); };
+    ws.on('close', gone);
+    ws.on('error', gone);
   }
 
-  const servers: Server[] = [];
-  const socketServers: WebSocketServer[] = [];
-  let port = config.port;
-  for (const host of deps.hosts) {
-    const http = createServer((_req, res) => {
-      res.writeHead(404).end();
-    });
-    const wss = new WebSocketServer({ server: http, path: WS_PATH, maxPayload: WS_MAX_PAYLOAD });
-    wss.on('connection', onConnection);
-    socketServers.push(wss);
-    await new Promise<void>((resolve, reject) => {
-      http.once('error', reject);
-      http.listen(port, host, () => resolve());
-    });
-    port = (http.address() as any).port;
-    servers.push(http);
-  }
+  const http: Server = createServer((req, res) => {
+    if (req.method === 'GET' && req.url === '/healthz') return void res.writeHead(200, { 'content-type': 'text/plain' }).end('ok');
+    res.writeHead(404).end();
+  });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: WS_MAX_PAYLOAD });
+  http.on('upgrade', (req, socket, head) => {
+    const ip = clientIp(req);
+    if (new URL(req.url ?? '/', 'http://x').pathname !== WS_PATH) return void socket.end('HTTP/1.1 404 Not Found\r\n\r\n');
+    if (guard.blocked(ip)) return void socket.end('HTTP/1.1 429 Too Many Requests\r\n\r\n');
+    wss.handleUpgrade(req, socket, head, (ws) => onConnection(ws, ip));
+  });
+  await new Promise<void>((resolve, reject) => {
+    http.once('error', reject);
+    http.listen(config.port, LOCALHOST, () => resolve());
+  });
+  const port = (http.address() as any).port;
 
   return {
     port,
+    address: LOCALHOST,
+    guard,
+    broadcastMachine,
     async close() {
       sessions.off('event', onEvent);
+      terms.off('data', onTermData);
+      terms.off('exit', onTermExit);
+      clearInterval(sweeper);
+      ports.stop();
+      ports.off('change', onPorts);
+      previews.off('net', onPreviewNet);
+      await previews.stopAll();
+      terms.killAll();
       sessions.off('activity', onActivity);
-      socketServers.forEach((w) => w.clients.forEach((ws) => ws.terminate()));
+      wss.clients.forEach((ws) => ws.terminate());
       clients.clear();
-      await Promise.all(
-        servers.map((s) => new Promise((r) => { s.close(() => r(null)); s.closeAllConnections(); })),
-      );
+      await new Promise((r) => { http.close(() => r(null)); http.closeAllConnections(); });
     },
   };
 }

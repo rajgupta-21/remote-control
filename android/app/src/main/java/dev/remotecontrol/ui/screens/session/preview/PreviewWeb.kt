@@ -1,0 +1,75 @@
+package dev.remotecontrol.ui.screens.session.preview
+
+import android.annotation.SuppressLint
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.net.Uri
+import android.webkit.ConsoleMessage
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import dev.remotecontrol.model.PreviewInfo
+import org.json.JSONObject
+
+/** Commands from the Preview toolbar to the page, and messages back. The WebView fills these in. */
+class WebHooks {
+    var reload: () -> Unit = {}
+    var inspect: (Boolean) -> Unit = {}
+    /** null = the phone's own width; otherwise a CSS layout width (768, 1280). */
+    var width: (Int?) -> Unit = {}
+    var capture: () -> Bitmap? = { null }
+    var onMessage: (String) -> Unit = {}
+}
+
+/** The real page: cookie set for the preview host, hook script at document start, messages through "rcBridge". */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun PreviewWeb(p: PreviewInfo, hooks: WebHooks, modifier: Modifier = Modifier) {
+    val origin = Uri.parse(p.url).let { "${it.scheme}://${it.host}" }
+    AndroidView(modifier = modifier, factory = { ctx ->
+        WebView(ctx).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.loadWithOverviewMode = true
+            settings.useWideViewPort = true
+            val script = ctx.assets.open("preview-hook.js").bufferedReader().use { it.readText() }
+            val hooked = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+            if (hooked) {
+                WebViewCompat.addDocumentStartJavaScript(this, script, setOf(origin))
+                WebViewCompat.addWebMessageListener(this, "rcBridge", setOf(origin)) { _, msg, _, _, _ -> msg.data?.let { d -> post { hooks.onMessage(d) } } }
+            }
+            webChromeClient = object : WebChromeClient() {
+                override fun onConsoleMessage(m: ConsoleMessage): Boolean {
+                    if (!hooked) {
+                        val level = when (m.messageLevel()) { ConsoleMessage.MessageLevel.ERROR -> "error"; ConsoleMessage.MessageLevel.WARNING -> "warn"; else -> "log" }
+                        hooks.onMessage(JSONObject().put("type", "console").put("level", level).put("args", org.json.JSONArray().put(m.message())).put("source", m.sourceId()).put("line", m.lineNumber()).toString())
+                    }
+                    return true
+                }
+            }
+            webViewClient = object : WebViewClient() {
+                override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) { if (!hooked) view.evaluateJavascript(script, null) }
+            }
+            CookieManager.getInstance().setCookie(p.url, "rc_preview=${p.cookie}; Path=/; Secure; HttpOnly; SameSite=Lax")
+            CookieManager.getInstance().flush()
+            hooks.reload = { reload() }
+            hooks.inspect = { on -> evaluateJavascript("window.__rcInspect && window.__rcInspect($on)", null) }
+            hooks.width = { w ->
+                evaluateJavascript(if (w == null) "localStorage.removeItem('__rcWidth')" else "localStorage.setItem('__rcWidth','$w')") { reload() }
+            }
+            hooks.capture = {
+                if (width == 0 || height == 0) null
+                else Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { draw(Canvas(it)) }
+            }
+            loadUrl(p.url)
+        }
+    }, update = { })
+    DisposableEffect(p.previewId) { onDispose { } }
+}

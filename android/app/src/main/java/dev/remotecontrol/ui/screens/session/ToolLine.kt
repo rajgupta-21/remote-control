@@ -30,13 +30,15 @@ import dev.remotecontrol.ui.theme.Rc
 import dev.remotecontrol.ui.theme.RcType
 
 fun toolIcon(t: Item.Tool): Int = when {
-    t.subAgent != null -> R.drawable.ic_branch
+    t.subAgent != null -> R.drawable.ic_agents
     else -> when (t.kind) {
-        "read" -> R.drawable.ic_file
-        "search", "fetch" -> R.drawable.ic_search
+        "read" -> R.drawable.ic_eye
+        "search" -> R.drawable.ic_search
+        "fetch" -> R.drawable.ic_globe
         "edit", "delete", "move" -> R.drawable.ic_edit
         "execute" -> R.drawable.ic_term
-        else -> R.drawable.ic_bolt
+        "think" -> R.drawable.ic_spark
+        else -> R.drawable.ic_zap
     }
 }
 
@@ -52,10 +54,10 @@ fun ToolLine(t: Item.Tool, active: Boolean) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            RcIcon(toolIcon(t), tint = if (failed) Rc.coral else Rc.soft)
+            RcIcon(toolIcon(t), tint = if (failed) Rc.coral else Rc.faint, size = 14.dp)
             Text(
                 t.subAgent?.let { "Started agent $it" } ?: t.title,
-                style = RcType.small11_5.copy(color = if (failed) Rc.coral else Rc.soft),
+                style = RcType.small11_5.copy(color = if (failed) Rc.coral else Rc.soft, fontSize = RcType.small11_5.fontSize * 1.04f),
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false).shimmer(active),
             )
@@ -64,7 +66,7 @@ fun ToolLine(t: Item.Tool, active: Boolean) {
         if (open && t.output != null) {
             val lines = t.output.lines()
             val shown = if (all) lines else lines.take(Constants.TOOL_OUTPUT_PREVIEW_LINES)
-            Column(Modifier.padding(start = 24.dp, top = 4.dp).fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Rc.sunken).padding(10.dp)) {
+            Column(Modifier.padding(start = 22.dp, top = 4.dp).fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Rc.sunken).padding(10.dp)) {
                 Text(shown.joinToString("\n"), style = RcType.mono10.copy(color = Rc.soft))
                 if (!all && lines.size > shown.size) Text("Show all ${lines.size} lines", style = RcType.small11_5.copy(color = Rc.accentHi), modifier = Modifier.padding(top = 6.dp).clickable { all = true })
             }

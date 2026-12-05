@@ -45,6 +45,7 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
+    testOptions { unitTests.isIncludeAndroidResources = true }
     packaging { resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "DebugProbesKt.bin") }
 }
 
@@ -61,6 +62,7 @@ dependencies {
     implementation(libs.lifecycle.service)
     implementation(libs.navigation.compose)
     implementation(libs.okhttp)
+    implementation(libs.androidx.webkit)
     implementation(libs.serialization.json)
     implementation(libs.datastore.preferences)
     implementation(libs.camerax.camera2)
@@ -72,4 +74,9 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.coroutines.test)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.ext)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test.junit4)
+    debugImplementation(libs.compose.ui.test.manifest)
 }

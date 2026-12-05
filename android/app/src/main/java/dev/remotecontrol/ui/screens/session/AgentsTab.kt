@@ -50,7 +50,7 @@ fun AgentsTab(s: SessionUi) {
     LaunchedEffect(s.agents.any { it.endedAt == null }) { while (s.agents.any { it.endedAt == null }) { delay(1000); now = System.currentTimeMillis() } }
 
     val main = s.summary
-    val mainActivity = s.pending?.let { "Waiting for you to approve ${it.detail ?: it.title}" }
+    val mainActivity = s.pending.firstOrNull()?.let { "Waiting for you to approve ${it.detail ?: it.title}" }
         ?: (s.timeline.lastOrNull { it is Item.Tool } as? Item.Tool)?.title
         ?: when (main.state) { SessionState.done -> "Finished"; SessionState.idle -> "Idle"; else -> "Thinking" }
 
@@ -85,6 +85,20 @@ fun AgentsTab(s: SessionUi) {
                 }
             }
             Text("Tap an agent to see what it reported.", style = RcType.small11_5.copy(color = Rc.faint))
+        }
+        if (s.context != null || s.costUsd != null) {
+            Text("Session", style = RcType.section13, modifier = Modifier.padding(top = 4.dp))
+            dev.remotecontrol.ui.components.Group(Modifier.padding(horizontal = 0.dp)) {
+                s.costUsd?.let { c -> dev.remotecontrol.ui.components.GroupItem("Cost", trailing = { Text("$" + "%.2f".format(c), style = RcType.mono11.copy(color = Rc.soft)) }) }
+                s.context?.let { c ->
+                    dev.remotecontrol.ui.components.GroupItem("Context used", divider = s.costUsd != null, trailing = {
+                        Box(Modifier.width(90.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Rc.hair)) {
+                            Box(Modifier.fillMaxHeight().fillMaxWidth(c.fraction).background(if (c.fraction > 0.85f) Rc.amber else Rc.accent))
+                        }
+                        Text("${(c.fraction * 100).toInt()}%", style = RcType.small11_5, modifier = Modifier.padding(start = 8.dp))
+                    })
+                }
+            }
         }
     }
 }

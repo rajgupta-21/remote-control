@@ -12,6 +12,8 @@ export interface CliAdapter {
   /** Returns a child process that speaks ACP on stdio. */
   spawn(o: SpawnOpts): ChildProcess;
   listSaved?(): Promise<SavedSession[]>;
+  /** Answer one prompt non-interactively, with no tools (used for commit-message suggestions). */
+  oneShot?(prompt: string, cwd: string): Promise<string>;
 }
 
 export type RunFn = (cmd: string, args: string[]) => Promise<{ code: number; stdout: string }>;

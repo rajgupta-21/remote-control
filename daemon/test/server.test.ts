@@ -10,7 +10,6 @@ import { loadConfig } from '../src/config.ts';
 import { SessionManager } from '../src/sessions.ts';
 import { Awake } from '../src/awake.ts';
 import { startServer } from '../src/server.ts';
-import { tailscaleIp } from '../src/net.ts';
 
 const cleanups: (() => unknown)[] = [];
 after(async () => { for (const c of cleanups) await c(); });
@@ -19,17 +18,17 @@ async function boot() {
   const home = tempHome();
   const config = { ...loadConfig(), port: 0 };
   const sessions = new SessionManager({ adapters: [fakeAdapter], dir: join(home, 'sessions') });
-  const awake = new Awake(async () => ({ code: 0 }), (() => ({ on() {}, kill() {} })) as any);
-  const srv = await startServer({ config, sessions, awake, adapters: [fakeAdapter], hosts: ['127.0.0.1'] });
+  const awake = new Awake(null);
+  const srv = await startServer({ config, sessions, awake, adapters: [fakeAdapter], os: 'mac', tunnel: () => ({ url: 'https://a-b.trycloudflare.com', healthy: true }) });
   cleanups.push(() => sessions.endAll(), () => srv.close());
   return { config, sessions, srv };
 }
 
 type Client = { ws: WebSocket; frames: any[]; closed: Promise<number>; req: (type: string, body?: object) => Promise<any> };
 
-function connect(port: number): Promise<Client> {
+function connect(port: number, headers: Record<string, string> = {}): Promise<Client> {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/v1`);
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/v1`, { headers });
     const frames: any[] = [];
     let id = 0;
     const waiters = new Map<number, (f: any) => void>();
@@ -62,7 +61,7 @@ function repo(): string {
 test('bad token → unauthorized and close 4401', async () => {
   const { srv } = await boot();
   const c = await connect(srv.port);
-  const r = await c.req('hello', { token: 'nope', protocol: 1, lastSeq: {} });
+  const r = await c.req('hello', { token: 'nope', protocol: 2, lastSeq: {} });
   assert.equal(r.ok, false);
   assert.equal(r.error.code, 'unauthorized');
   assert.equal(await c.closed, 4401);
@@ -80,7 +79,7 @@ test('non-hello first frame → close 4401', async () => {
 test('hello returns machine and sessions', async () => {
   const { srv, config } = await boot();
   const c = await connect(srv.port);
-  const r = await c.req('hello', { token: config.token, protocol: 1, lastSeq: {} });
+  const r = await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
   assert.equal(r.ok, true);
   assert.equal(r.machine.name, config.name);
   assert.deepEqual(r.machine.clis.map((x: any) => x.id), ['fake']);
@@ -92,7 +91,7 @@ test('hello returns machine and sessions', async () => {
 test('newSession streams sequenced events; reconnect replays exactly the missed ones', async () => {
   const { srv, config, sessions } = await boot();
   const c = await connect(srv.port);
-  await c.req('hello', { token: config.token, protocol: 1, lastSeq: {} });
+  await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
   const r = await c.req('newSession', { cwd: repo(), cli: 'fake', askBefore: 'risky', prompt: 'echo hi' });
   assert.equal(r.ok, true);
   const id = r.session.id;
@@ -102,7 +101,7 @@ test('newSession streams sequenced events; reconnect replays exactly the missed 
   c.ws.terminate();
 
   const c2 = await connect(srv.port);
-  await c2.req('hello', { token: config.token, protocol: 1, lastSeq: { [id]: 2 } });
+  await c2.req('hello', { token: config.token, protocol: 2, lastSeq: { [id]: 2 } });
   await until(() => events(c2).length === total - 2);
   await new Promise((r) => setTimeout(r, 50));
   assert.deepEqual(events(c2).map((f) => f.seq), Array.from({ length: total - 2 }, (_, i) => i + 3));
@@ -114,7 +113,7 @@ test('newSession streams sequenced events; reconnect replays exactly the missed 
 test('permission answered twice → second is conflict', async () => {
   const { srv, config, sessions } = await boot();
   const c = await connect(srv.port);
-  await c.req('hello', { token: config.token, protocol: 1, lastSeq: {} });
+  await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
   const { session } = await c.req('newSession', { cwd: repo(), cli: 'fake', askBefore: 'risky', prompt: 'run ls' });
   await until(() => events(c).some((f) => f.event.kind === 'permission'));
   const rq = events(c).find((f) => f.event.kind === 'permission').event.request;
@@ -132,7 +131,7 @@ test('getChanges lists the session file; discard of a file with prior edits need
   const cwd = repo();
   writeFileSync(join(cwd, 'x.txt'), 'mine\n'); // owner's uncommitted file before the session
   const c = await connect(srv.port);
-  await c.req('hello', { token: config.token, protocol: 1, lastSeq: {} });
+  await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
   const { session } = await c.req('newSession', { cwd, cli: 'fake', askBefore: 'nothing', prompt: 'edit x.txt' });
   await until(() => events(c).some((f) => f.event.kind === 'turn_end'));
   const ch = await c.req('getChanges', { sessionId: session.id });
@@ -155,7 +154,7 @@ test('commit commits only session files', async () => {
   const cwd = repo();
   writeFileSync(join(cwd, 'mine.txt'), 'owner\n');
   const c = await connect(srv.port);
-  await c.req('hello', { token: config.token, protocol: 1, lastSeq: {} });
+  await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
   const { session } = await c.req('newSession', { cwd, cli: 'fake', askBefore: 'nothing', prompt: 'edit a.txt' });
   await until(() => events(c).some((f) => f.event.kind === 'turn_end'));
   const r = await c.req('commit', { sessionId: session.id, message: 'agent work' });
@@ -169,21 +168,11 @@ test('commit commits only session files', async () => {
   await srv.close();
 });
 
-test('tailscaleIp picks the 100.64/10 address', () => {
-  const ifs: any = {
-    lo0: [{ family: 'IPv4', address: '127.0.0.1', internal: true }],
-    en0: [{ family: 'IPv4', address: '192.168.1.5', internal: false }],
-    utun4: [{ family: 'IPv6', address: 'fd7a::1', internal: false }, { family: 'IPv4', address: '100.101.7.9', internal: false }],
-  };
-  assert.equal(tailscaleIp(ifs), '100.101.7.9');
-  assert.equal(tailscaleIp({ en0: ifs.en0 }), undefined);
-});
-
 test('file routes: escapes are bad_request; diff, files and usage work', async () => {
   const { srv, config, sessions } = await boot();
   const cwd = repo();
   const c = await connect(srv.port);
-  await c.req('hello', { token: config.token, protocol: 1, lastSeq: {} });
+  await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
   const { session } = await c.req('newSession', { cwd, cli: 'fake', askBefore: 'nothing', prompt: 'edit n.txt' });
   await until(() => events(c).some((f) => f.event.kind === 'turn_end'));
   for (const path of ['../x', '/etc/passwd']) {
@@ -205,4 +194,104 @@ test('file routes: escapes are bad_request; diff, files and usage work', async (
   sessions.endAll();
   c.ws.terminate();
   await srv.close();
+});
+
+test('server listens on 127.0.0.1 only and answers /healthz', async () => {
+  const { srv } = await boot();
+  const ok = await fetch(`http://127.0.0.1:${srv.port}/healthz`);
+  assert.equal(ok.status, 200);
+  assert.equal(await ok.text(), 'ok');
+  assert.equal((await fetch(`http://127.0.0.1:${srv.port}/`)).status, 404);
+  assert.equal(srv.address, '127.0.0.1');
+});
+
+test('a client that never says hello is closed within 5 s', async () => {
+  const { srv } = await boot();
+  const c = await connect(srv.port);
+  const t0 = Date.now();
+  assert.equal(await c.closed, 4401);
+  assert.ok(Date.now() - t0 < 5_500);
+});
+
+test('5 bad hellos from one Cloudflare client IP lock it out, even with the right token', async () => {
+  const { config, srv } = await boot();
+  const bad = { 'CF-Connecting-IP': '203.0.113.9' };
+  for (let i = 0; i < 5; i++) {
+    const c = await connect(srv.port, bad);
+    await c.req('hello', { token: 'f'.repeat(64), protocol: 2, lastSeq: {} });
+    await c.closed;
+  }
+  await assert.rejects(connect(srv.port, bad), /429/);
+  const other = await connect(srv.port, { 'CF-Connecting-IP': '198.51.100.4' });
+  const r = await other.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
+  assert.equal(r.ok, true);
+});
+
+test('hello reply carries os, tunnel and awake method', async () => {
+  const { config, srv } = await boot();
+  const c = await connect(srv.port);
+  const r = await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
+  assert.equal(r.machine.os, 'mac');
+  assert.deepEqual(r.machine.tunnel, { url: 'https://a-b.trycloudflare.com', healthy: true });
+  assert.deepEqual(r.machine.awake, { holding: false, lidProtected: false, method: null });
+});
+
+test('broadcastMachine pushes a machine event (used when the tunnel changes)', async () => {
+  const { config, srv } = await boot();
+  const c = await connect(srv.port);
+  await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
+  await srv.broadcastMachine();
+  await until(() => c.frames.some((f) => f.type === 'event' && f.sessionId === null && f.event.kind === 'machine'));
+});
+
+test('a follow-up queued by a phone that then disconnects still runs, and replays once', async () => {
+  const { config, sessions, srv } = await boot();
+  const c = await connect(srv.port);
+  await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
+  const { session } = await c.req('newSession', { cwd: repo(), cli: 'fake', askBefore: 'risky', prompt: 'run ls' });
+  await until(() => (sessions.get(session.id)!.pending?.length ?? 0) === 1);
+  const r = await c.req('prompt', { sessionId: session.id, text: 'echo later' });
+  assert.equal(r.ok, true);
+  c.ws.close();
+  sessions.answer(session.id, sessions.get(session.id)!.pending![0].requestId, 'allow');
+  await until(() => sessions.log(session.id).since(0).filter((e) => e.event.kind === 'turn_end').length === 2);
+  const c2 = await connect(srv.port);
+  await c2.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
+  await until(() => events(c2).some((f) => f.event.kind === 'turn_end' && f.seq === sessions.get(session.id)!.lastSeq - 1) || events(c2).length >= sessions.get(session.id)!.lastSeq);
+  assert.equal(events(c2).filter((f) => f.event.kind === 'user' && f.event.text === 'echo later').length, 1);
+});
+
+test('prompt: a full queue and a bad attachment come back as errors', async () => {
+  const { config, sessions, srv } = await boot();
+  const c = await connect(srv.port);
+  await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
+  const { session } = await c.req('newSession', { cwd: repo(), cli: 'fake', askBefore: 'risky', prompt: 'slow' });
+  await until(() => sessions.get(session.id)!.state === 'working');
+  for (let i = 0; i < 5; i++) assert.equal((await c.req('prompt', { sessionId: session.id, text: `echo ${i}` })).ok, true);
+  const full = await c.req('prompt', { sessionId: session.id, text: 'echo 6' });
+  assert.equal(full.error.code, 'conflict');
+  const bad = await c.req('prompt', { sessionId: session.id, text: 'x', attachments: [{ kind: 'file', path: '../../etc/passwd' }] });
+  assert.equal(bad.error.code, 'bad_request');
+  sessions.end(session.id);
+});
+
+test('revertHunk: escapes are bad_request; a stale hash is a conflict', async () => {
+  const { config, srv } = await boot();
+  const c = await connect(srv.port);
+  await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
+  const cwd = repo();
+  writeFileSync(join(cwd, 'n.txt'), 'hello\n');
+  const { session } = await c.req('newSession', { cwd, cli: 'fake', askBefore: 'risky' });
+  const esc = await c.req('revertHunk', { sessionId: session.id, path: '../x', hunk: 0, hunkHash: 'x' });
+  assert.equal(esc.error.code, 'bad_request');
+  const stale = await c.req('revertHunk', { sessionId: session.id, path: 'n.txt', hunk: 0, hunkHash: 'nope' });
+  assert.equal(stale.error.code, 'conflict');
+});
+
+test('newSession with a bad attachment is a bad_request', async () => {
+  const { config, srv } = await boot();
+  const c = await connect(srv.port);
+  await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
+  const r = await c.req('newSession', { cwd: repo(), cli: 'fake', askBefore: 'risky', prompt: 'x', attachments: [{ kind: 'file', path: '../../etc/passwd' }] });
+  assert.equal(r.error.code, 'bad_request');
 });

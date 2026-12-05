@@ -1,28 +1,30 @@
-import type { ChildProcess, spawn as nodeSpawn } from 'node:child_process';
+import type { AwakeMethod, AwakeStatus } from './types/index.ts';
 
-import type { AwakeStatus, ExecFn as Run } from './types/index.ts';
-import { CAFFEINATE_ARGS, PMSET_DISABLESLEEP as PMSET } from './constants/index.ts';
+/** One OS's way of keeping the computer awake (and, where allowed, awake with the lid closed). */
+export interface AwakeBackend {
+  method: AwakeMethod;
+  /** Undo anything a crashed previous run left switched on. */
+  recover(): Promise<void>;
+  engage(): Promise<{ holding: boolean; lidProtected: boolean }>;
+  release(): Promise<void>;
+}
 
-/** Keeps the Mac awake (and, with the sudoers rule, awake with the lid closed) while sessions are active. */
+/** Keeps the computer awake while sessions are active. Calls are serialised; each reconciles to the latest wish. */
 export class Awake {
-  private readonly run: Run;
-  private readonly spawn: typeof nodeSpawn;
-  private child: ChildProcess | null = null;
-  private lid = false;
+  private readonly backend: AwakeBackend | null;
   private want = false;
+  private engaged = false;
+  private state = { holding: false, lidProtected: false };
   private queue: Promise<void> = Promise.resolve();
 
-  constructor(run: Run, spawn: typeof nodeSpawn) {
-    this.run = run;
-    this.spawn = spawn;
+  constructor(backend: AwakeBackend | null) {
+    this.backend = backend;
   }
 
   async init(): Promise<void> {
-    await this.run('sudo', [...PMSET, '0']).catch(() => ({ code: 1 }));
-    this.lid = false;
+    await this.backend?.recover().catch(() => {});
   }
 
-  /** Calls are serialised; each one reconciles to the most recent wish, so racing set(true)/set(false) can't strand lid sleep off. */
   set(active: boolean): Promise<void> {
     this.want = active;
     this.queue = this.queue.then(() => this.reconcile()).catch(() => {});
@@ -30,29 +32,19 @@ export class Awake {
   }
 
   private async reconcile(): Promise<void> {
-    if (this.want) {
-      if (!this.child) {
-        const c = this.spawn('caffeinate', [...CAFFEINATE_ARGS, '-w', String(process.pid)], { stdio: 'ignore' });
-        c.on?.('exit', () => { if (this.child === c) this.child = null; });
-        this.child = c;
-      }
-      if (!this.lid) {
-        const r = await this.run('sudo', [...PMSET, '1']).catch(() => ({ code: 1 }));
-        this.lid = r.code === 0;
-      }
-    }
-    if (!this.want) {
-      const c = this.child;
-      this.child = null;
-      c?.kill();
-      if (this.lid) {
-        await this.run('sudo', [...PMSET, '0']).catch(() => ({ code: 1 }));
-        this.lid = false;
-      }
+    const b = this.backend;
+    if (!b) return;
+    if (this.want && !this.engaged) {
+      this.engaged = true;
+      this.state = await b.engage().catch(() => ({ holding: false, lidProtected: false }));
+    } else if (!this.want && this.engaged) {
+      this.engaged = false;
+      await b.release().catch(() => {});
+      this.state = { holding: false, lidProtected: false };
     }
   }
 
   status(): AwakeStatus {
-    return { holding: !!this.child, lidSleepDisabled: this.lid };
+    return { ...this.state, method: this.backend?.method ?? null };
   }
 }

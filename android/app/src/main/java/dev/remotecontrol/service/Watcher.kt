@@ -33,6 +33,15 @@ object Watcher {
             }
         }
         scope.launch {
+            val last = HashMap<String, Long>()
+            Store.previewNet.collect { (pid, entry) ->
+                if (!prefs.previewErrors) return@collect
+                val port = Store.previewPorts[pid] ?: return@collect
+                val now = System.currentTimeMillis()
+                previewErrorNotice(entry, port, last[pid], now)?.let { last[pid] = now; notifier.previewError(pid, it) }
+            }
+        }
+        scope.launch {
             Store.state.map { s -> s.sessions.values.count { it.summary.state in ACTIVE } }.distinctUntilChanged().collect { LiveService.update(app, it) }
         }
     }

@@ -1,146 +1,218 @@
 package dev.remotecontrol.ui.screens.session
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.dp
 import dev.remotecontrol.R
 import dev.remotecontrol.model.AgentOptions
 import dev.remotecontrol.model.AppState
+import dev.remotecontrol.model.CliInfo
+import dev.remotecontrol.model.OutAttachment
 import dev.remotecontrol.model.Picker
 import dev.remotecontrol.model.SessionState
+import dev.remotecontrol.model.SessionSummary
+import dev.remotecontrol.model.SessionUi
 import dev.remotecontrol.model.agentOptions
 import dev.remotecontrol.state.Store
+import dev.remotecontrol.ui.screens.EndSessionSheet
+import dev.remotecontrol.ui.components.AttachmentPreview
+import dev.remotecontrol.ui.components.ChatComposer
 import dev.remotecontrol.ui.components.Chip
-import dev.remotecontrol.ui.components.Composer
+import dev.remotecontrol.ui.components.ContextRing
 import dev.remotecontrol.ui.components.EmptyState
 import dev.remotecontrol.ui.components.GroupItem
-import dev.remotecontrol.ui.components.IconBox
-import dev.remotecontrol.ui.components.RcIcon
+import dev.remotecontrol.ui.components.IconBtn
+import dev.remotecontrol.ui.components.RcScreen
 import dev.remotecontrol.ui.components.RcSheet
+import dev.remotecontrol.ui.components.ScrollTabs
+import dev.remotecontrol.ui.components.TabSpec
 import dev.remotecontrol.ui.components.TopBar
 import dev.remotecontrol.ui.theme.Rc
 import dev.remotecontrol.ui.theme.RcType
 
-enum class SessionTab { Chat, Agents, Changes, Files }
+private val KNOWN_TOOLS = mapOf("claude" to "Claude Code", "kiro" to "kiro-cli")
+
+/** "storefront · feat/checkout · Claude Code" */
+fun sessionSubtitle(s: SessionSummary, clis: List<CliInfo>): String {
+    val tool = clis.firstOrNull { it.id == s.cli }?.name ?: KNOWN_TOOLS[s.cli] ?: s.cli
+    return listOfNotNull(s.project, s.branch, tool).joinToString(" · ")
+}
+
+/** The session's tab strip. Later phases append Git, Preview and Terminal here. */
+fun sessionTabs(u: SessionUi): List<TabSpec> = listOf(
+    TabSpec("chat", "Chat"),
+    TabSpec("changes", "Changes", count = u.changes.count { it.fromSession }),
+    TabSpec("git", "Git"),
+    TabSpec("preview", "Preview"),
+    TabSpec("terminal", "Terminal"),
+    TabSpec("files", "Files"),
+    TabSpec("agents", "Agents", count = u.agents.size),
+)
+
+/** Short name of the agent for copy like "Tell Claude what to do instead". */
+fun agentName(cli: String): String = when (cli) { "claude" -> "Claude"; "kiro" -> "kiro"; else -> "the agent" }
 
 @Composable
-fun SessionScreen(state: AppState, id: String, onBack: () -> Unit) {
+fun SessionScreen(state: AppState, id: String, onBack: () -> Unit, onSearch: (String) -> Unit = {}) {
     val s = state.sessions[id]
     if (s == null) {
-        Column(Modifier.fillMaxSize().background(Rc.base).statusBarsPadding()) { TopBar("Session", onBack = onBack); EmptyState("This session is no longer on your computer.") }
+        RcScreen(header = { TopBar("Session", onBack = onBack) }) { EmptyState("This session is no longer on your computer.") }
         return
     }
     val sum = s.summary
-    var tab by remember { mutableStateOf(SessionTab.Chat) }
-    var draft by remember { mutableStateOf("") }
+    var tab by rememberSaveable { mutableStateOf("chat") }
+    var draft by rememberSaveable { mutableStateOf("") }
+    var diffAt by rememberSaveable { mutableStateOf<String?>(null) }
+    var fileAt by rememberSaveable { mutableStateOf<String?>(null) }
+    var fileLine by rememberSaveable { mutableStateOf<Int?>(null) }
+    var commitAt by rememberSaveable { mutableStateOf<String?>(null) }
+    val outgoing = remember(id) { Store.outgoing(id) }
+    var attaching by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
+    var endChoice by remember { mutableStateOf(false) }
+    sum.worktree?.let { w -> if (endChoice) EndSessionSheet(w, onPick = { pick -> endChoice = false; Store.launch { Store.endSession(id, pick) } }, onDismiss = { endChoice = false }) }
     var options by remember { mutableStateOf(AgentOptions(null, null)) }
     var picking by remember { mutableStateOf<Pair<String, Picker>?>(null) }
-    var composerPrefill by remember { mutableIntStateOf(0) }
     val notifyAsk = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) {}
     LaunchedEffect(Unit) { if (android.os.Build.VERSION.SDK_INT >= 33) notifyAsk.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
     LaunchedEffect(id, sum.state == SessionState.ended) { Store.launch { options = agentOptions(Store.agentInfo(id)) } }
 
     val working = sum.state == SessionState.working || sum.state == SessionState.needs_you || sum.state == SessionState.starting
-    val canSend = !working && sum.state != SessionState.ended
+    val ended = sum.state == SessionState.ended
+    val canSend = !ended && (draft.isNotBlank() || outgoing.isNotEmpty())
+    val send: () -> Unit = {
+        val t = draft
+        val atts = outgoing.map { it.second }
+        draft = ""
+        outgoing.clear()
+        Store.launch { Store.prompt(id, t, atts) }
+        Unit
+    }
+    LaunchedEffect(id) {
+        Store.paletteRequest.collect { a ->
+            when (a) {
+                is dev.remotecontrol.ui.palette.PaletteAction.OpenTab -> if (a.sessionId == id) { diffAt = null; fileAt = null; commitAt = null; tab = a.tab; Store.paletteRequest.value = null }
+                is dev.remotecontrol.ui.palette.PaletteAction.OpenFile -> if (a.sessionId == id) { fileAt = a.path; fileLine = null; Store.paletteRequest.value = null }
+                else -> Unit
+            }
+        }
+    }
+    val toChat: (String) -> Unit = { text -> draft = text; diffAt = null; fileAt = null; tab = "chat" }
+    val mention: (String) -> Unit = { ref -> draft = (draft.trimEnd() + " @" + ref + " ").trimStart(); fileAt = null; tab = "chat" }
+    val dock: (@Composable () -> Unit)? = if (s.pending.isEmpty()) null else ({
+        ApprovalDock(s.pending, sum.project, agentName(sum.cli),
+            onAnswer = { rid, opt -> Store.launch { Store.answer(id, rid, opt) } },
+            onReplyInstead = { rid, reject, text -> Store.launch { Store.answer(id, rid, reject); if (text.isNotBlank()) Store.prompt(id, text) } })
+    })
+    diffAt?.let { path ->
+        androidx.activity.compose.BackHandler { diffAt = null }
+        DiffScreen(id, if (s.changes.any { it.path == path }) s.changes else listOf(dev.remotecontrol.model.ChangeFile(path, "M")), path, onClose = { diffAt = null }, onAsk = toChat, dock = dock)
+        return
+    }
+    commitAt?.let { sha ->
+        androidx.activity.compose.BackHandler { commitAt = null }
+        dev.remotecontrol.ui.screens.session.git.CommitScreen(id, sha, onClose = { commitAt = null }, onAsk = { commitAt = null; toChat(it) }, dock = dock)
+        return
+    }
+    fileAt?.let { path ->
+        androidx.activity.compose.BackHandler { fileAt = null }
+        FileViewScreen(id, path, fileLine, onClose = { fileAt = null }, onAsk = toChat, onAttach = mention, dock = dock)
+        return
+    }
 
-    Column(Modifier.fillMaxSize().background(Rc.base).statusBarsPadding().imePadding()) {
-        TopBar(sum.title, subtitle = sum.project + (sum.branch?.let { " on $it" } ?: ""), onBack = onBack) {
-            Box {
-                IconBox(R.drawable.ic_more, { menu = true })
-                DropdownMenu(menu, { menu = false }, containerColor = Rc.raised) {
-                    if (working) DropdownMenuItem({ Text("Stop", style = RcType.body13) }, { menu = false; Store.launch { Store.cancel(id) } })
-                    if (sum.state != SessionState.ended) DropdownMenuItem({ Text("End session", style = RcType.body13.copy(color = Rc.coral)) }, { menu = false; Store.launch { Store.endSession(id) } })
-                }
-            }
-        }
-        Tabs(tab, s.agents.size, s.changes.count { it.fromSession }) { tab = it }
-        Box(Modifier.weight(1f)) {
-            when (tab) {
-                SessionTab.Chat -> ChatTab(s)
-                SessionTab.Agents -> AgentsTab(s)
-                SessionTab.Changes -> ChangesTab(s, onAsk = { text -> draft = text; tab = SessionTab.Chat; composerPrefill++ })
-                SessionTab.Files -> FilesTab(id)
-            }
-        }
-        val pending = s.pending
-        if (pending != null) {
-            ApprovalDock(pending, onAnswer = { optionId -> Store.launch { Store.answer(id, pending.requestId, optionId) } })
-        } else if (tab == SessionTab.Chat || tab == SessionTab.Changes) {
-            Column(Modifier.padding(horizontal = 14.dp).padding(top = 6.dp, bottom = 10.dp).navigationBarsPadding()) {
-                if (draft.startsWith("/")) SlashMenu(s.commands, draft) { c -> draft = "/${c.name} " }
-                Row(Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    options.models?.let { p -> Chip(p.choices.firstOrNull { it.id == (sum.model ?: p.current) }?.name ?: "Model", dropdown = true) { picking = "model" to p } }
-                    options.agents?.let { p -> Chip(p.choices.firstOrNull { it.id == (sum.agent ?: p.current) }?.name ?: "Agent", dropdown = true) { picking = "agent" to p } }
-                    Spacer(Modifier.weight(1f))
-                    if (working) Row(Modifier.clickable { Store.launch { Store.cancel(id) } }.padding(4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        RcIcon(R.drawable.ic_stop, size = 13.dp); Text("Stop", style = RcType.tiny11)
+    RcScreen(
+        maxBottomFraction = if (s.pending.isNotEmpty()) APPROVAL_BOTTOM_FRACTION else 0.45f,
+        header = {
+            Column {
+                TopBar(sum.title, subtitle = sessionSubtitle(sum, state.machine?.clis.orEmpty()), onBack = onBack) {
+                    IconBtn(R.drawable.ic_search, "Search", { onSearch(id) })
+                    Box {
+                        IconBtn(R.drawable.ic_more, "More", { menu = true })
+                        DropdownMenu(menu, { menu = false }, containerColor = Rc.raised2) {
+                            if (working) DropdownMenuItem({ Text("Stop", style = RcType.body13) }, { menu = false; Store.launch { Store.cancel(id) } })
+                            if (!ended) DropdownMenuItem({ Text("End session", style = RcType.body13.copy(color = Rc.coral)) }, { menu = false; if (sum.worktree == null) Store.launch { Store.endSession(id) } else endChoice = true })
+                        }
                     }
                 }
-                Composer(
+                ScrollTabs(sessionTabs(s), tab, onSelect = { tab = it })
+            }
+        },
+        bottom = {
+          when {
+            dock != null -> dock()
+            tab == "chat" || tab == "changes" ->
+                ChatComposer(
                     value = draft, onValueChange = { draft = it },
-                    placeholder = when { sum.state == SessionState.ended -> "This session has ended"; working -> "kiro is working…"; else -> "Reply, or type / for commands" },
-                    sendEnabled = canSend && draft.isNotBlank(),
-                    onSend = { val t = draft; draft = ""; Store.launch { Store.prompt(id, t) } },
+                    placeholder = when { ended -> "This session has ended"; working -> "Queue a follow-up…"; else -> "Reply, @ a file, / for commands" },
+                    sendEnabled = canSend, onSend = send,
+                    attachments = outgoing.map { it.first }, onRemoveAttachment = { outgoing.removeAt(it) }, onAttach = { attaching = true },
+                    above = { if (draft.startsWith("/")) SlashMenu(s.commands, draft) { c -> draft = "/${c.name} " } },
+                    chips = {
+                        options.models?.let { p -> Chip(p.choices.firstOrNull { it.id == (sum.model ?: p.current) }?.name ?: "Model", icon = R.drawable.ic_spark, dropdown = true) { picking = "model" to p } }
+                        options.agents?.let { p -> Chip(p.choices.firstOrNull { it.id == (sum.agent ?: p.current) }?.name ?: "Mode", icon = R.drawable.ic_lock, dropdown = true) { picking = "agent" to p } }
+                        s.context?.let { c ->
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                ContextRing(c.fraction)
+                                Text("${(c.fraction * 100).toInt()}% context", style = RcType.tiny11.copy(color = Rc.faint))
+                            }
+                        }
+                        if (s.queued > 0) Text("${s.queued} queued", style = RcType.tiny11.copy(color = Rc.faint))
+                        if (working) Chip("Stop", icon = R.drawable.ic_stop) { Store.launch { Store.cancel(id) } }
+                    },
                 )
+          }
+        },
+    ) {
+        Box(Modifier.fillMaxSize()) {
+            when (tab) {
+                "chat" -> ChatTab(s)
+                "changes" -> ChangesTab(
+                    s, onAsk = { text -> draft = text; tab = "chat" }, onOpen = { diffAt = it },
+                    onSendReview = { text -> tab = "chat"; Store.launch { Store.prompt(id, text); Store.clearComments(id) } },
+                )
+                "git" -> {
+                    val uri = androidx.compose.ui.platform.LocalUriHandler.current
+                    dev.remotecontrol.ui.screens.session.git.GitTab(id, agentName(sum.cli), onOpenDiff = { diffAt = it }, onAsk = toChat, onOpenCommit = { commitAt = it }, onOpenUrl = { runCatching { uri.openUri(it) } })
+                }
+                "preview" -> dev.remotecontrol.ui.screens.session.preview.PreviewTab(id, agentName(sum.cli), state.machine?.devServers.orEmpty(), onAsk = toChat, onScreenshot = { pv, att -> outgoing += pv to att; tab = "chat" })
+                "terminal" -> dev.remotecontrol.ui.screens.session.term.TerminalTab(id, onAsk = toChat, onOpenFile = { p, n -> fileAt = p; fileLine = n })
+                "files" -> FilesTab(id, s.changes, onOpenFile = { p, l -> fileAt = p; fileLine = l }, onAsk = toChat, onAttach = mention)
+                "agents" -> AgentsTab(s)
             }
         }
     }
+
+    if (attaching) AttachSheet(sessionId = id, onDismiss = { attaching = false }, onPicked = { preview, att -> outgoing += preview to att; attaching = false })
+
     picking?.let { (what, p) ->
-        RcSheet({ picking = null }) {
-            Text(if (what == "model") "Model" else "Agent", style = RcType.sheet16, modifier = Modifier.padding(bottom = 10.dp))
-            p.choices.forEachIndexed { i, c ->
-                GroupItem(c.name, divider = i > 0, titleColor = if (c.id == p.current) Rc.accentHi else Rc.text, onClick = {
-                    picking = null
-                    Store.launch { if (what == "model") Store.setModel(id, c.id) else Store.setAgent(id, c.id) }
-                })
+        RcSheet(onDismiss = { picking = null }, title = if (what == "model") "Model" else "Mode") {
+            Column(Modifier.fillMaxWidth()) {
+                p.choices.forEachIndexed { i, c ->
+                    GroupItem(c.name, divider = i > 0, titleColor = if (c.id == p.current) Rc.accentHi else Rc.text, onClick = {
+                        picking = null
+                        Store.launch { if (what == "model") Store.setModel(id, c.id) else Store.setAgent(id, c.id) }
+                    })
+                }
             }
         }
     }
 }
 
-@Composable
-private fun Tabs(selected: SessionTab, agents: Int, changes: Int, onSelect: (SessionTab) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().drawBehind { drawLine(Rc.hair, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx()) }.padding(horizontal = Rc.gutter),
-        horizontalArrangement = Arrangement.spacedBy(18.dp),
-    ) {
-        SessionTab.entries.forEach { t ->
-            val on = t == selected
-            val count = when (t) { SessionTab.Agents -> agents; SessionTab.Changes -> changes; else -> 0 }
-            Row(
-                Modifier.clickable { onSelect(t) }
-                    .drawBehind { if (on) drawLine(Rc.accent, Offset(0f, size.height - 1.dp.toPx()), Offset(size.width, size.height - 1.dp.toPx()), 2.dp.toPx()) }
-                    .padding(top = 10.dp, bottom = 9.dp),
-            ) {
-                Text(t.name, style = RcType.body12_5.copy(color = if (on) Rc.text else Rc.faint))
-                if (count > 0) Text(" $count", style = RcType.tiny11.copy(color = Rc.soft))
-            }
-        }
-    }
-}

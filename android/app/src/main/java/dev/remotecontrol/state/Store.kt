@@ -13,6 +13,8 @@ import dev.remotecontrol.model.DirsReply
 import dev.remotecontrol.model.FilesReply
 import dev.remotecontrol.model.HelloOk
 import dev.remotecontrol.model.Inbound
+import dev.remotecontrol.model.OutAttachment
+import dev.remotecontrol.model.attachmentsJson
 import dev.remotecontrol.model.Pairing
 import dev.remotecontrol.model.ProjectsReply
 import dev.remotecontrol.model.RcJson
@@ -56,7 +58,10 @@ object Store {
         if (started) return
         started = true
         prefs = Prefs(ctx.applicationContext)
-        client = RcClient(scope, OkHttpClient())
+        val cm = ctx.applicationContext.getSystemService(android.net.ConnectivityManager::class.java)
+        client = RcClient(scope, OkHttpClient(), networkUp = {
+            cm?.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        })
         scope.launch {
             prefs.pairing.distinctUntilChanged().collect { p ->
                 if (p == null) { client.close(); _state.update { AppState(conn = Conn.Unpaired) } }
@@ -66,11 +71,63 @@ object Store {
         scope.launch { client.status.collect { c -> _state.update { it.copy(conn = c) } } }
         scope.launch { client.hellos.collect { h -> onHello(h); refreshUsage() } }
         scope.launch {
-            client.inbound.collect { f -> if (f is Inbound.EventIn) _state.update { reduce(it, f.frame) } }
+            client.inbound.collect { f ->
+                if (f !is Inbound.EventIn) return@collect
+                when (val e = f.frame.event) {
+                    // the buffers are read by the UI: mutate them on the main thread
+                    is dev.remotecontrol.model.Event.Term -> kotlinx.coroutines.withContext(Dispatchers.Main) { terminals.onData(e.termId, e.offset, e.data) }
+                    is dev.remotecontrol.model.Event.PreviewNet -> { previewNet.tryEmit(e.previewId to e.entry); kotlinx.coroutines.withContext(Dispatchers.Main) { previews.addNet(e.previewId, e.entry) } }
+                    is dev.remotecontrol.model.Event.TermExit -> kotlinx.coroutines.withContext(Dispatchers.Main) { terminals.onExit(e.termId, e.code) }
+                    else -> _state.update { reduce(it, f.frame) }
+                }
+            }
         }
     }
 
-    private fun onHello(h: HelloOk) = _state.update { mergeHello(it, h) }
+    private fun onHello(h: HelloOk) {
+        _state.update { mergeHello(it, h) }
+        scope.launch(Dispatchers.Main) { terminals.onHello(h.terminals); h.terminals.forEach { t -> terminals.requestReplay(t.termId) } }
+    }
+
+    suspend fun searchSessions(q: String) = call("searchSessions", dev.remotecontrol.ui.palette.SessionHitsReply.serializer(), obj("query" to q)).hits
+
+    /** A palette pick for the open session screen (switch tab, open a file). */
+    val paletteRequest = MutableStateFlow<dev.remotecontrol.ui.palette.PaletteAction?>(null)
+
+    // ---- preview ----
+    val previews = dev.remotecontrol.preview.PreviewState()
+    /** Starting a quick tunnel can take up to the daemon's 30 s limit; wait a little longer than that. */
+    /** previewId → dev port, for notifications. */
+    val previewPorts = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    /** Every preview request the daemon reports: (previewId, entry). */
+    val previewNet = kotlinx.coroutines.flow.MutableSharedFlow<Pair<String, dev.remotecontrol.model.NetSummary>>(extraBufferCapacity = 64)
+    suspend fun previewOpen(port: Int) = RcJson.decodeFromJsonElement(dev.remotecontrol.model.PreviewInfo.serializer(), client.request("previewOpen", obj("port" to port), timeoutMs = 45_000))
+        .also { previewPorts[it.previewId] = it.port }
+    suspend fun previewNetDetail(previewId: String, requestId: String) = call("previewNetDetail", dev.remotecontrol.model.NetEntryReply.serializer(), obj("previewId" to previewId, "requestId" to requestId)).entry
+    suspend fun previewReplay(previewId: String, requestId: String) = call("previewReplay", dev.remotecontrol.model.NetEntryReply.serializer(), obj("previewId" to previewId, "requestId" to requestId)).entry
+
+    // ---- terminals ----
+    val terminals: dev.remotecontrol.term.Terminals = dev.remotecontrol.term.Terminals(onGap = { id, from -> replayTerm(id, from) })
+    private fun replayTerm(id: String, from: Long): kotlinx.coroutines.Job = scope.launch {
+        runCatching { call("termReplay", dev.remotecontrol.model.TermReplayReply.serializer(), obj("termId" to id, "fromOffset" to from)) }
+            .onSuccess { r -> kotlinx.coroutines.withContext(Dispatchers.Main) { terminals.applyReplay(id, r) } }
+            .onFailure { kotlinx.coroutines.withContext(Dispatchers.Main) { terminals.replayFailed(id) } }
+    }
+    suspend fun termOpen(cwd: String?, sessionId: String?, cmd: String?, cols: Int, rows: Int) =
+        call("termOpen", dev.remotecontrol.model.TermOpenReply.serializer(), obj("cwd" to cwd, "sessionId" to sessionId, "cmd" to cmd, "cols" to cols, "rows" to rows)).terminal
+            .also { kotlinx.coroutines.withContext(Dispatchers.Main) { terminals.opened(it) } }
+    suspend fun termInput(id: String, data: String) = fire("termInput", obj("termId" to id, "data" to data))
+    suspend fun termResize(id: String, cols: Int, rows: Int) = fire("termResize", obj("termId" to id, "cols" to cols, "rows" to rows))
+    suspend fun termKill(id: String) { fire("termKill", obj("termId" to id)); terminals.get(id)?.let { if (!it.running) terminals.remove(id) } }
+    suspend fun listScripts(sessionId: String) = call("listScripts", dev.remotecontrol.model.ScriptsReply.serializer(), obj("sessionId" to sessionId))
+
+    /** Attachments picked but not sent yet, per session, and for the new-session sheet. Kept here so rotation can't drop them. */
+    private val outgoingBySession = mutableMapOf<String, androidx.compose.runtime.snapshots.SnapshotStateList<Pair<dev.remotecontrol.ui.components.AttachmentPreview, OutAttachment>>>()
+    fun outgoing(sessionId: String) = outgoingBySession.getOrPut(sessionId) { androidx.compose.runtime.mutableStateListOf() }
+    val newSessionPhotos = androidx.compose.runtime.mutableStateListOf<Pair<dev.remotecontrol.ui.components.AttachmentPreview, OutAttachment>>()
+
+    /** Drop the current attempt and dial again now (Reconnect → Try again). */
+    fun reconnect() = scope.launch { prefs.pairing.first()?.let { p -> client.connect(p) { _state.value.sessions.mapValues { it.value.lastSeq } } } }
 
     // ---- pairing ----
     suspend fun pair(p: Pairing) = prefs.savePairing(p)
@@ -96,22 +153,29 @@ object Store {
         }
     }
 
-    suspend fun newSession(cwd: String, prompt: String?, askBefore: AskBefore = AskBefore.risky, model: String? = null, agent: String? = null, cli: String = "kiro"): SessionSummary {
-        val r = call("newSession", SessionReply.serializer(), obj("cwd" to cwd, "cli" to cli, "askBefore" to askBefore.name, "prompt" to prompt?.takeIf { it.isNotBlank() }, "model" to model, "agent" to agent))
+    suspend fun newSession(cwd: String, prompt: String?, askBefore: AskBefore = AskBefore.risky, model: String? = null, agent: String? = null, cli: String = "kiro", attachments: List<OutAttachment> = emptyList(), worktree: Boolean = false): SessionSummary {
+        val body = obj("cwd" to cwd, "cli" to cli, "askBefore" to askBefore.name, "prompt" to prompt?.takeIf { it.isNotBlank() }, "model" to model, "agent" to agent, "worktree" to (if (worktree) true else null))
+        val r = call("newSession", SessionReply.serializer(), if (attachments.isEmpty()) body else JsonObject(body + ("attachments" to attachmentsJson(attachments))))
         prefs.setLastProject(cwd)
+        prefs.setLastTool(cli)
         _state.update { s -> if (r.session.id in s.sessions) s else s.copy(sessions = s.sessions + (r.session.id to SessionUi(r.session))) }
         return r.session
     }
-    suspend fun prompt(id: String, text: String) = fire("prompt", obj("sessionId" to id, "text" to text))
+    suspend fun prompt(id: String, text: String, attachments: List<OutAttachment> = emptyList()) {
+        val body = obj("sessionId" to id, "text" to text)
+        fire("prompt", if (attachments.isEmpty()) body else JsonObject(body + ("attachments" to attachmentsJson(attachments))))
+    }
     suspend fun cancel(id: String) = fire("cancel", obj("sessionId" to id))
-    suspend fun endSession(id: String) = fire("endSession", obj("sessionId" to id))
+    suspend fun listWorktrees() = call("listWorktrees", dev.remotecontrol.model.WorktreesReply.serializer(), obj()).worktrees
+    suspend fun finishWorktree(path: String, action: String) = fire("finishWorktree", obj("path" to path, "action" to action))
+    suspend fun endSession(id: String, worktree: String? = null) = fire("endSession", obj("sessionId" to id, "worktree" to worktree))
     suspend fun answer(id: String, requestId: String, optionId: String) {
         try {
             fire("permission", obj("sessionId" to id, "requestId" to requestId, "optionId" to optionId))
         } catch (e: RcException) {
             if (e.code != "conflict") throw e // already answered elsewhere: fine
         }
-        _state.update { s -> s.sessions[id]?.takeIf { it.pending?.requestId == requestId }?.let { s.copy(sessions = s.sessions + (id to it.copy(pending = null))) } ?: s }
+        _state.update { s -> s.sessions[id]?.let { u -> s.copy(sessions = s.sessions + (id to u.copy(pending = u.pending.filterNot { it.requestId == requestId }))) } ?: s }
     }
     suspend fun setModel(id: String, v: String) = fire("setModel", obj("sessionId" to id, "value" to v))
     suspend fun setAgent(id: String, v: String) = fire("setAgent", obj("sessionId" to id, "value" to v))
@@ -132,6 +196,48 @@ object Store {
         runCatching { call("getUsage", UsageReply.serializer(), obj("days" to dev.remotecontrol.constants.Constants.USAGE_DAYS)) }
             .onSuccess { r -> _state.update { it.copy(usage = r.days) } }
     }
+
+    suspend fun searchFiles(id: String, q: String) = call("searchFiles", dev.remotecontrol.model.SearchReply.serializer(), obj("sessionId" to id, "query" to q)).files.map { it.path }
+    suspend fun grep(id: String, q: String) = call("grep", dev.remotecontrol.model.GrepReply.serializer(), obj("sessionId" to id, "query" to q))
+    suspend fun blame(id: String, path: String) = call("gitBlame", dev.remotecontrol.model.BlameReply.serializer(), obj("sessionId" to id, "path" to path)).lines
+    suspend fun fileLog(id: String, path: String) = call("gitFileLog", dev.remotecontrol.model.FileLogReply.serializer(), obj("sessionId" to id, "path" to path)).commits
+    // ---- git (whole repo, run in the session folder) ----
+    private fun sid(id: String, vararg more: Pair<String, Any?>) = obj("sessionId" to id, *more)
+    suspend fun gitStatus(id: String) = call("gitStatus", dev.remotecontrol.model.RepoStatus.serializer(), sid(id))
+    suspend fun gitStage(id: String, paths: List<String>) = fire("gitStage", sid(id, "paths" to paths))
+    suspend fun gitUnstage(id: String, paths: List<String>) = fire("gitUnstage", sid(id, "paths" to paths))
+    suspend fun gitCommit(id: String, message: String, amend: Boolean, push: Boolean) =
+        call("gitCommit", dev.remotecontrol.model.ShaReply.serializer(), sid(id, "message" to message, "amend" to amend, "push" to push)).sha
+    suspend fun gitPush(id: String) = call("gitPush", dev.remotecontrol.model.PushReply.serializer(), sid(id))
+    suspend fun gitPull(id: String) = call("gitPull", dev.remotecontrol.model.PullReply.serializer(), sid(id))
+    suspend fun gitFetch(id: String) = fire("gitFetch", sid(id))
+    suspend fun gitStash(id: String, action: String, ref: String? = null, message: String? = null) =
+        call("gitStash", dev.remotecontrol.model.StashReply.serializer(), sid(id, "action" to action, "ref" to ref, "message" to message)).stashes
+    suspend fun gitBranches(id: String) = call("gitBranches", dev.remotecontrol.model.BranchesReply.serializer(), sid(id))
+    suspend fun gitBranchCreate(id: String, name: String) = fire("gitBranchCreate", sid(id, "name" to name))
+    suspend fun gitSwitch(id: String, name: String) = fire("gitSwitch", sid(id, "name" to name))
+    suspend fun gitLog(id: String, cursor: String?) = call("gitLog", dev.remotecontrol.model.LogReply.serializer(), sid(id, "cursor" to cursor))
+    suspend fun gitShow(id: String, sha: String) = call("gitShow", dev.remotecontrol.model.ShowReply.serializer(), sid(id, "sha" to sha))
+    suspend fun gitRevertCommit(id: String, sha: String) = call("gitRevertCommit", dev.remotecontrol.model.ShaReply.serializer(), sid(id, "sha" to sha)).sha
+    suspend fun gitCherryPick(id: String, sha: String) = call("gitCherryPick", dev.remotecontrol.model.ShaReply.serializer(), sid(id, "sha" to sha)).sha
+    suspend fun gitCreatePr(id: String) = call("gitCreatePr", dev.remotecontrol.model.UrlReply.serializer(), sid(id)).url
+    suspend fun suggestCommitMessage(id: String) = call("suggestCommitMessage", dev.remotecontrol.model.MessageReply.serializer(), sid(id)).message
+
+    suspend fun revertHunk(id: String, path: String, index: Int, hash: String) =
+        fire("revertHunk", obj("sessionId" to id, "path" to path, "hunk" to index, "hunkHash" to hash))
+
+    // ---- review (kept for the app's lifetime, per session) ----
+    private val _reviewed = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
+    val reviewed: StateFlow<Map<String, Set<String>>> = _reviewed
+    fun toggleReviewed(id: String, path: String) = _reviewed.update { m ->
+        val cur = m[id].orEmpty()
+        m + (id to if (path in cur) cur - path else cur + path)
+    }
+    private val _comments = MutableStateFlow<Map<String, List<ReviewComment>>>(emptyMap())
+    val comments: StateFlow<Map<String, List<ReviewComment>>> = _comments
+    fun addComment(id: String, c: ReviewComment) = _comments.update { it + (id to it[id].orEmpty() + c) }
+    fun removeComment(id: String, c: ReviewComment) = _comments.update { it + (id to it[id].orEmpty() - c) }
+    fun clearComments(id: String) = _comments.update { it - id }
 
     /** Fire-and-forget helper for UI callbacks; errors go to [errors]. */
     val errors = MutableStateFlow<String?>(null)

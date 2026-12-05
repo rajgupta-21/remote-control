@@ -34,10 +34,22 @@ enum class AskBefore { everything, risky, nothing }
 data class CliInfo(val id: String, val name: String, val installed: Boolean, val version: String? = null, val loggedIn: Boolean? = null)
 
 @Serializable
-data class AwakeStatus(val holding: Boolean = false, val lidSleepDisabled: Boolean = false)
+data class AwakeStatus(val holding: Boolean = false, val lidProtected: Boolean = false, val method: String? = null)
 
 @Serializable
-data class Machine(val id: String, val name: String, val clis: List<CliInfo> = emptyList(), val awake: AwakeStatus = AwakeStatus())
+data class TunnelStatus(val url: String? = null, val healthy: Boolean = false)
+
+@Serializable
+data class Machine(
+    val id: String,
+    val name: String,
+    val os: String = "mac",
+    val clis: List<CliInfo> = emptyList(),
+    val awake: AwakeStatus = AwakeStatus(),
+    val tunnel: TunnelStatus = TunnelStatus(),
+    val alarm: Boolean = false,
+    val devServers: List<DevServer> = emptyList(),
+)
 
 @Serializable
 data class PermOption(val optionId: String, val name: String, val kind: String)
@@ -70,8 +82,18 @@ data class SessionSummary(
     val added: Int = 0,
     val removed: Int = 0,
     val filesChanged: Int = 0,
+    val queued: Int = 0,
+    val pending: List<PermissionRequest>? = null,
     val pendingPermission: PermissionRequest? = null,
-)
+    val worktree: WorktreeInfo? = null,
+) {
+    /** Every approval waiting, oldest first (falls back to the single field older daemons send). */
+    val allPending: List<PermissionRequest> get() = pending ?: listOfNotNull(pendingPermission)
+}
+
+/** What a user bubble shows for an attachment (never the image data). */
+@Serializable
+data class AttachmentChip(val kind: String, val name: String? = null, val path: String? = null)
 
 @Serializable
 data class ChangeFile(
@@ -90,6 +112,8 @@ data class SavedSession(val id: String, val cwd: String, val title: String, val 
 data class UsageDay(
     val date: String,
     val credits: Double? = null,
+    val costUsd: Double? = null,
+    val tokens: Long? = null,
     val prompts: Int = 0,
     val toolCalls: Int = 0,
     val filesChanged: Int = 0,
@@ -98,11 +122,19 @@ data class UsageDay(
 
 @Serializable data class FileEntry(val name: String, val path: String, val dir: Boolean, val size: Long? = null)
 @Serializable data class DirEntry(val name: String, val path: String)
+@Serializable data class WorktreeInfo(val path: String, val cwd: String, val branch: String, val base: String, val repo: String)
+
+/** A worktree the computer remembers (kept, or its session is gone); [sessionId] when a live session runs in it. */
+@Serializable data class KeptWorktree(val path: String, val cwd: String, val branch: String, val base: String, val repo: String, val title: String = "", val sessionId: String? = null) {
+    val info get() = WorktreeInfo(path, cwd, branch, base, repo)
+}
+@Serializable data class WorktreesReply(val worktrees: List<KeptWorktree> = emptyList())
+
 @Serializable data class Project(val path: String, val name: String)
 
 // ---- replies ----
 
-@Serializable data class HelloOk(val machine: Machine, val sessions: List<SessionSummary> = emptyList())
+@Serializable data class HelloOk(val machine: Machine, val sessions: List<SessionSummary> = emptyList(), val terminals: List<TermInfo> = emptyList())
 @Serializable data class SessionReply(val session: SessionSummary)
 @Serializable data class SessionsReply(val sessions: List<SessionSummary> = emptyList())
 @Serializable data class SavedReply(val saved: List<SavedSession> = emptyList())
@@ -110,6 +142,15 @@ data class UsageDay(
 @Serializable data class DiffReply(val diff: String = "", val truncated: Boolean = false)
 @Serializable data class FilesReply(val entries: List<FileEntry> = emptyList())
 @Serializable data class ReadReply(val text: String = "", val truncated: Boolean = false, val binary: Boolean = false)
+@Serializable data class SearchHit(val path: String)
+@Serializable data class SearchReply(val files: List<SearchHit> = emptyList())
+@Serializable data class GrepMatch(val path: String, val line: Int, val text: String)
+@Serializable data class GrepReply(val matches: List<GrepMatch> = emptyList(), val truncated: Boolean = false)
+/** One blamed line; [time] is unix seconds. Uncommitted lines have author "Not committed yet". */
+@Serializable data class BlameLine(val line: Int, val sha: String, val author: String, val time: Long, val summary: String = "")
+@Serializable data class BlameReply(val lines: List<BlameLine> = emptyList())
+@Serializable data class FileCommit(val sha: String, val author: String, val time: Long, val subject: String)
+@Serializable data class FileLogReply(val commits: List<FileCommit> = emptyList())
 @Serializable data class DirsReply(val dirs: List<DirEntry> = emptyList())
 @Serializable data class ProjectsReply(val projects: List<Project> = emptyList())
 @Serializable data class UsageReply(val days: List<UsageDay> = emptyList())
@@ -117,14 +158,16 @@ data class UsageDay(
 @Serializable data class AgentInfoReply(val info: JsonObject? = null)
 
 @Serializable
-data class RcError(val code: String, val message: String = "", val paths: List<String>? = null)
+data class RcError(val code: String, val message: String = "", val paths: List<String>? = null, val compareUrl: String? = null)
 
 // ---- events ----
 
 @Serializable(with = EventSerializer::class)
 sealed interface Event {
     @Serializable data class State(val state: SessionState, val summary: SessionSummary) : Event
-    @Serializable data class User(val text: String) : Event
+    @Serializable data class User(val text: String, val attachments: List<AttachmentChip> = emptyList()) : Event
+    @Serializable data class Queued(val text: String, val position: Int = 1) : Event
+    @Serializable data class QueueCleared(val count: Int = 0) : Event
     @Serializable data class Acp(val update: JsonObject) : Event
     @Serializable data class Permission(val request: PermissionRequest) : Event
     @Serializable data class PermissionResolved(val requestId: String, val optionId: String? = null, val by: String) : Event
@@ -132,6 +175,9 @@ sealed interface Event {
     @Serializable data class Changes(val files: List<ChangeFile> = emptyList()) : Event
     @Serializable data class Error(val message: String) : Event
     @Serializable data class MachineEv(val machine: Machine) : Event
+    @Serializable data class Term(val termId: String, val offset: Long, val data: String) : Event
+    @Serializable data class TermExit(val termId: String, val code: Int = 0) : Event
+    @Serializable data class PreviewNet(val previewId: String, val entry: NetSummary) : Event
     @Serializable data class Unknown(val kind: String = "") : Event
 }
 
@@ -140,6 +186,8 @@ object EventSerializer : JsonContentPolymorphicSerializer<Event>(Event::class) {
         when (element.jsonObject["kind"]?.jsonPrimitive?.contentOrNull) {
             "state" -> Event.State.serializer()
             "user" -> Event.User.serializer()
+            "queued" -> Event.Queued.serializer()
+            "queue_cleared" -> Event.QueueCleared.serializer()
             "acp" -> Event.Acp.serializer()
             "permission" -> Event.Permission.serializer()
             "permission_resolved" -> Event.PermissionResolved.serializer()
@@ -147,6 +195,9 @@ object EventSerializer : JsonContentPolymorphicSerializer<Event>(Event::class) {
             "changes" -> Event.Changes.serializer()
             "error" -> Event.Error.serializer()
             "machine" -> Event.MachineEv.serializer()
+            "term" -> Event.Term.serializer()
+            "term_exit" -> Event.TermExit.serializer()
+            "preview_net" -> Event.PreviewNet.serializer()
             else -> Event.Unknown.serializer()
         }
 }
@@ -179,3 +230,18 @@ fun parseFrame(text: String): Inbound {
 
 /** Decode a reply body into a typed result. */
 fun <T> Inbound.Reply.decode(s: KSerializer<T>): T = RcJson.decodeFromJsonElement(s, body)
+
+/** An attachment the phone sends with a prompt (daemon: Attachment). */
+data class OutAttachment(val kind: String, val mime: String? = null, val dataB64: String? = null, val path: String? = null, val name: String? = null)
+
+fun attachmentsJson(list: List<OutAttachment>): kotlinx.serialization.json.JsonArray = kotlinx.serialization.json.buildJsonArray {
+    list.forEach { a ->
+        add(kotlinx.serialization.json.buildJsonObject {
+            put("kind", kotlinx.serialization.json.JsonPrimitive(a.kind))
+            a.mime?.let { put("mime", kotlinx.serialization.json.JsonPrimitive(it)) }
+            a.dataB64?.let { put("dataB64", kotlinx.serialization.json.JsonPrimitive(it)) }
+            a.path?.let { put("path", kotlinx.serialization.json.JsonPrimitive(it)) }
+            a.name?.let { put("name", kotlinx.serialization.json.JsonPrimitive(it)) }
+        })
+    }
+}

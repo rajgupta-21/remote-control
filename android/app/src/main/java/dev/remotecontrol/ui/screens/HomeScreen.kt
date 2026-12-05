@@ -1,124 +1,172 @@
 package dev.remotecontrol.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.remotecontrol.R
 import dev.remotecontrol.model.AppState
-import dev.remotecontrol.model.AskBefore
 import dev.remotecontrol.model.Conn
 import dev.remotecontrol.model.SessionState
 import dev.remotecontrol.model.SessionSummary
-import dev.remotecontrol.state.Store
 import dev.remotecontrol.ui.UsageChart
-import dev.remotecontrol.ui.components.Composer
+import dev.remotecontrol.ui.components.BottomNav
 import dev.remotecontrol.ui.components.DeltaText
 import dev.remotecontrol.ui.components.EmptyState
 import dev.remotecontrol.ui.components.Group
 import dev.remotecontrol.ui.components.GroupItem
+import dev.remotecontrol.ui.components.RcIcon
+import dev.remotecontrol.ui.components.IconBtn
+import dev.remotecontrol.ui.components.RcScreen
 import dev.remotecontrol.ui.components.SectionTitle
 import dev.remotecontrol.ui.components.StatusDot
+import dev.remotecontrol.ui.components.Tab
 import dev.remotecontrol.ui.homeModel
+import dev.remotecontrol.ui.homeSubline
 import dev.remotecontrol.ui.theme.Rc
 import dev.remotecontrol.ui.theme.RcType
 import java.io.File
 
-fun connLabel(c: Conn, name: String?): Pair<String, SessionState> = when (c) {
-    is Conn.Online -> (name ?: "Your computer") to SessionState.done
-    Conn.Connecting -> "Connecting to ${name ?: "your computer"}…" to SessionState.idle
-    is Conn.Unreachable -> (if (c.asleepLikely) "Laptop asleep" else "Can't reach ${name ?: "your computer"}") to SessionState.idle
-    is Conn.Rejected -> "Not paired — pair again in Settings" to SessionState.error
-    Conn.Unpaired -> "No computer paired" to SessionState.idle
+fun connDot(c: Conn): SessionState = when (c) {
+    is Conn.Online -> SessionState.done
+    Conn.Connecting -> SessionState.working
+    is Conn.Rejected -> SessionState.error
+    is Conn.Unreachable -> if (c.addressGone) SessionState.error else SessionState.idle
+    Conn.Unpaired -> SessionState.idle
 }
 
 @Composable
-fun HomeScreen(state: AppState, lastProject: String?, onOpen: (String) -> Unit, onNewSession: () -> Unit) {
+fun HomeScreen(state: AppState, lastProject: String?, lastTool: String?, onOpen: (String) -> Unit, onNewSession: () -> Unit, onNavigate: (Tab) -> Unit, onSearch: () -> Unit = {}) {
     val m = homeModel(state)
-    var draft by remember { mutableStateOf("") }
-    Column(Modifier.fillMaxSize().background(Rc.base).statusBarsPadding()) {
-        LazyColumn(Modifier.weight(1f)) {
-            item {
-                val (label, dot) = connLabel(m.conn, m.machineName)
-                Row(Modifier.padding(start = Rc.gutter, top = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    StatusDot(dot)
-                    Text(label, style = RcType.body12_5.copy(color = Rc.soft))
+    RcScreen(
+        header = {
+            Column(Modifier.padding(start = Rc.gutter, end = Rc.gutter, top = 8.dp, bottom = 4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(m.machineName ?: "Your computer", style = RcType.sheet16.copy(fontSize = RcType.sheet16.fontSize * 1.06f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    StatusDot(connDot(m.conn))
+                    androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                    IconBtn(R.drawable.ic_search, "Search", onSearch)
                 }
-                Text("Today", style = RcType.title22, modifier = Modifier.padding(horizontal = Rc.gutter, vertical = 2.dp))
-                Spacer(Modifier.height(14.dp))
-                Row(Modifier.padding(horizontal = Rc.gutter), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val credits = m.creditsToday
-                    Text(credits?.let { "%.1f".format(it) } ?: "${m.promptsToday}", style = RcType.stat26)
-                    Text(if (credits != null) "credits used" else "prompts today", style = RcType.body12_5.copy(color = Rc.soft), modifier = Modifier.padding(bottom = 5.dp))
-                    Spacer(Modifier.weight(1f))
-                    Text("${m.sessionCount} sessions", style = RcType.small11_5, modifier = Modifier.padding(bottom = 5.dp))
-                }
-                UsageChart(m.bars, m.dayLabels, Modifier.padding(horizontal = Rc.gutter, vertical = 10.dp))
+                Text(homeSubline(state.machine, m.conn), style = RcType.small11_5, maxLines = 2)
             }
+        },
+        bottom = {
+            Column {
+                val project = lastProject?.let { File(it).name }
+                Row(
+                    Modifier.padding(horizontal = 14.dp, vertical = 8.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Rc.raised)
+                        .clickable(onClick = onNewSession).padding(horizontal = 14.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    RcIcon(R.drawable.ic_folder, tint = Rc.faint)
+                    Text(project?.let { "New task in $it…" } ?: "Start a new task…", style = RcType.body13.copy(color = Rc.faint), modifier = Modifier.weight(1f), maxLines = 1)
+                    RcIcon(R.drawable.ic_plus, tint = Rc.soft)
+                }
+                BottomNav(Tab.Home, onNavigate)
+            }
+        },
+    ) {
+        LazyColumn(Modifier.fillMaxSize()) {
             if (m.needsYou.isNotEmpty()) {
                 item { SectionTitle("Needs you") }
-                item { SessionGroup(m.needsYou, onOpen, needsYou = true) }
+                item {
+                    Group {
+                        m.needsYou.forEachIndexed { i, s ->
+                            val req = s.allPending.firstOrNull()
+                            GroupItem(
+                                s.title,
+                                subtitle = req?.let { (it.detail ?: it.title).lineSequence().first() } ?: "Waiting for you",
+                                subtitleMono = req != null,
+                                divider = i > 0,
+                                leading = { StatusDot(SessionState.needs_you) },
+                                trailing = { Text("Review", style = RcType.label13.copy(color = Rc.accentHi, fontSize = RcType.small11_5.fontSize * 1.05f)) },
+                                onClick = { onOpen(s.id) },
+                            )
+                        }
+                    }
+                }
             }
             item { SectionTitle("Running") }
             item {
-                if (m.running.isEmpty()) EmptyState("Nothing running. Describe a task below to start one.")
-                else SessionGroup(m.running, onOpen)
+                if (m.running.isEmpty()) EmptyState("Nothing running. Start a task below.")
+                else Group {
+                    m.running.forEachIndexed { i, s ->
+                        GroupItem(s.title, subtitle = activity(s), divider = i > 0, leading = { StatusDot(s.state) },
+                            trailing = { DeltaText(s.added, s.removed) }, onClick = { onOpen(s.id) })
+                    }
+                }
             }
+            val servers = state.machine?.devServers.orEmpty()
+            if (servers.isNotEmpty()) {
+                item { SectionTitle("Running on your laptop") }
+                item {
+                    Group {
+                        servers.forEachIndexed { i, d ->
+                            GroupItem(
+                                listOfNotNull(":${d.port}", d.framework).joinToString(" · "), mono = true, divider = i > 0,
+                                subtitle = listOfNotNull(d.project?.substringAfterLast('/') ?: d.cwd?.substringAfterLast('/') ?: d.process.ifEmpty { null }, if (d.fromTerminal) "from terminal" else null).joinToString(" · ").ifEmpty { null },
+                                leading = { RcIcon(R.drawable.ic_globe) },
+                            )
+                        }
+                    }
+                }
+            }
+            item { SectionTitle("Today") }
+            item {
+                Group {
+                    Column(Modifier.padding(horizontal = Rc.itemPadH, vertical = 12.dp)) {
+                        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val big = when {
+                                m.costToday != null -> "$" + "%.2f".format(m.costToday)
+                                m.creditsToday != null -> "%.1f".format(m.creditsToday)
+                                else -> "${m.promptsToday}"
+                            }
+                            Text(big, style = RcType.title22)
+                            Text(
+                                listOfNotNull(
+                                    if (m.costToday == null && m.creditsToday != null) "credits" else if (m.costToday == null) "prompts" else null,
+                                    m.tokensToday?.let { tokens(it) },
+                                    "${m.sessionCount} sessions",
+                                ).joinToString(" · "),
+                                style = RcType.small11_5, modifier = Modifier.padding(bottom = 4.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        UsageChart(m.bars, m.dayLabels, Modifier.fillMaxWidth())
+                    }
+                }
+            }
+            item { Spacer(Modifier.size(16.dp)) }
         }
-        val project = lastProject
-        Composer(
-            value = draft,
-            onValueChange = { draft = it },
-            placeholder = project?.let { "New task in ${File(it).name}…" } ?: "Pick a project to start…",
-            leadingIcon = R.drawable.ic_folder,
-            onLeading = onNewSession,
-            sendEnabled = draft.isNotBlank() && project != null && m.conn is Conn.Online,
-            onSend = {
-                val text = draft
-                draft = ""
-                Store.launch { onOpen(Store.newSession(project!!, text, AskBefore.risky).id) }
-            },
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-        )
     }
 }
 
-@Composable
-fun SessionGroup(list: List<SessionSummary>, onOpen: (String) -> Unit, needsYou: Boolean = false) {
-    Group {
-        list.forEachIndexed { i, s ->
-            GroupItem(
-                title = s.title,
-                subtitle = sessionSubtitle(s),
-                divider = i > 0,
-                leading = { StatusDot(s.state) },
-                trailing = {
-                    if (needsYou) Text("Review", style = RcType.label13.copy(color = Rc.accentHi))
-                    else DeltaText(s.added, s.removed)
-                },
-                onClick = { onOpen(s.id) },
-            )
-        }
-    }
+private fun tokens(n: Long) = when {
+    n >= 1_000_000 -> "%.1fM tokens".format(n / 1_000_000.0)
+    n >= 1_000 -> "${n / 1000}k tokens"
+    else -> "$n tokens"
 }
 
-fun sessionSubtitle(s: SessionSummary): String = when (s.state) {
-    SessionState.needs_you -> s.pendingPermission?.let { "Wants to ${verb(it.kind)} ${it.detail ?: it.title}" } ?: "Waiting for you"
+/** What a running session is doing, for the Home list. */
+fun activity(s: SessionSummary): String = when (s.state) {
+    SessionState.needs_you -> s.allPending.firstOrNull()?.let { "Wants to ${verb(it.kind)} ${it.detail ?: it.title}" } ?: "Waiting for you"
     SessionState.working, SessionState.starting -> "${s.project} · working"
     SessionState.done -> "${s.project} · finished"
     SessionState.error -> "${s.project} · stopped with an error"
@@ -127,4 +175,3 @@ fun sessionSubtitle(s: SessionSummary): String = when (s.state) {
 }
 
 fun verb(kind: String) = when (kind) { "execute" -> "run"; "edit" -> "edit"; "delete" -> "delete"; "move" -> "move"; "fetch" -> "fetch"; else -> "use" }
-
