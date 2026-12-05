@@ -13,6 +13,7 @@ import { listDirs, listFiles, readText, safeResolve } from './files.ts';
 import { usageDays } from './usage.ts';
 import { parseAttachments, validateAttachments } from './attachments.ts';
 import { grep, searchFiles } from './search.ts';
+import * as repo from './gitrepo.ts';
 import { whichBin } from './tunnel.ts';
 import type { CliAdapter, CliInfo, Config, Machine, OsKind, TunnelStatus } from './types/index.ts';
 import { AuthGuard, clientIp } from './authguard.ts';
@@ -86,6 +87,11 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
   sessions.on('event', onEvent);
   sessions.on('activity', onActivity);
 
+  const pathsOf = (m: any, cwd: string): string[] => {
+    const ps: string[] = Array.isArray(m.paths) ? m.paths.map(String) : [];
+    ps.forEach((p) => safeResolve(cwd, p));
+    return ps;
+  };
   const sess = (msg: any) => {
     const s = sessions.get(String(msg.sessionId));
     if (!s) throw new RcError('not_found', 'no such session');
@@ -149,6 +155,15 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     gitFileLog: async (m) => { const s = sess(m); const rel = String(m.path ?? ''); safeResolve(s.cwd, rel); return { commits: await git.fileLog(s.cwd, rel) }; },
     searchFiles: async (m) => ({ files: await searchFiles(sess(m).cwd, String(m.query ?? '')) }),
     grep: async (m) => grep(sess(m).cwd, String(m.query ?? ''), { regex: !!m.regex, caseSensitive: !!m.caseSensitive }, rgPath()),
+    gitStatus: async (m) => repo.repoStatus(sess(m).cwd),
+    gitStage: async (m) => { const s = sess(m); const ps = pathsOf(m, s.cwd); await repo.stage(s.cwd, ps); await sessions.refresh(s.id); },
+    gitUnstage: async (m) => { const s = sess(m); const ps = pathsOf(m, s.cwd); await repo.unstage(s.cwd, ps); await sessions.refresh(s.id); },
+    gitCommit: async (m) => {
+      const s = sess(m);
+      const sha = await repo.commitStaged(s.cwd, String(m.message ?? ''), !!m.amend);
+      await sessions.refresh(s.id);
+      return { sha };
+    },
     revertHunk: async (m) => {
       const s = sess(m);
       const rel = String(m.path ?? '');

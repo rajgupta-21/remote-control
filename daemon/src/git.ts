@@ -9,9 +9,12 @@ import { DIFF_CAP } from './constants/index.ts';
 
 export type { ChangeFile };
 
-function git(cwd: string, args: string[], okCodes = [0], input?: string): Promise<string> {
+/** No interactive prompts ever: credential helpers and ssh fail fast instead of hanging the daemon. */
+export const GIT_ENV = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND ?? 'ssh -o BatchMode=yes' };
+
+export function git(cwd: string, args: string[], okCodes = [0], input?: string): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = execFile('git', args, { cwd, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (err, stdout, stderr) => {
+    const child = execFile('git', args, { cwd, maxBuffer: 64 * 1024 * 1024, env: GIT_ENV }, (err, stdout, stderr) => {
       const code = err ? (typeof (err as any).code === 'number' ? (err as any).code : -1) : 0;
       if (!okCodes.includes(code)) return reject(new Error(String(stderr || err?.message).trim()));
       resolve(String(stdout));

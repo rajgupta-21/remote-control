@@ -81,6 +81,21 @@ Images go to the agent as ACP image blocks when it supports them; otherwise they
 | `grep` | sessionId, query, regex?: bool, caseSensitive?: bool | `matches: {path, line, text}[]`, `truncated: bool` — ripgrep when available, else built in; max 200 matches, 5 s, skips files over 1 MB, `text` capped at 300 chars; invalid regex → `bad_request` |
 | `gitBlame` | sessionId, path | `lines: {line, sha, author, time, summary}[]` — `time` in unix seconds; uncommitted lines have author "Not committed yet" |
 | `gitFileLog` | sessionId, path | `commits: {sha, author, time, subject}[]` — follows renames, newest first, max 30 |
+| `gitStatus` | sessionId | `{branch?, detached, upstream?, ahead, behind, hasRemote, hasCommits, files: {path, status: M\|A\|D\|R\|?, staged, added, removed}[]}` — whole repo limited to the session folder; a file staged and also edited appears twice |
+| `gitStage` / `gitUnstage` | sessionId, paths? (absent/empty = all) | — |
+| `gitCommit` | sessionId, message, amend?: bool, push?: bool | `{sha}` — commits what is staged; nothing staged (and not amend) → `bad_request` |
+| `gitPush` | sessionId | `{branch, setUpstream}` — sets upstream on first push; no remote / detached → `bad_request`; never forces |
+| `gitPull` | sessionId | `{updated}` — `--ff-only`; both sides moved → `conflict` |
+| `gitFetch` | sessionId | — (network ops time out after 60 s; no credential prompts) |
+| `gitStash` | sessionId, action: list\|push\|pop\|drop, ref? (`stash@{n}`), message? | `{stashes: {ref, message, time}[]}` (after the action); pop conflict → `conflict` |
+| `gitBranches` | sessionId | `{current?, branches: {name, remote, upstream?, ahead, behind, time}[]}` |
+| `gitBranchCreate` | sessionId, name, from? | — (switches to it) ; invalid name → `bad_request` |
+| `gitSwitch` | sessionId, name (`origin/x` → local `x` tracking it) | — ; would overwrite local changes → `conflict` with git's reason |
+| `gitLog` | sessionId, cursor? | `{commits: {sha, parents[], author, time, subject, refs[]}[], next?}` — 50 per page, topo order over HEAD, branches and remotes |
+| `gitShow` | sessionId, sha | `{commit: {…, body}, files: {path, status, added, removed}[], diff, truncated}` |
+| `gitRevertCommit` / `gitCherryPick` | sessionId, sha | `{sha}` — conflicts are aborted → `conflict`, nothing changed |
+| `gitCreatePr` | sessionId, title?, body? | `{url}` via `gh pr create`; without `gh` → `unsupported` with `compareUrl` (GitHub remotes) |
+| `suggestCommitMessage` | sessionId | `{message}` from the staged diff via the session's CLI in one-shot mode; CLI without one-shot → `unsupported` |
 | `getUsage` | days (default 7) | `days: UsageDay[]` |
 
 All `path` fields in file/diff requests are relative to the session cwd; anything resolving outside it (`..`, absolute, symlink escape) → `bad_request`.
