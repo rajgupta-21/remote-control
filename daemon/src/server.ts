@@ -11,13 +11,16 @@ import * as git from './git.ts';
 import { BadRequest, RcError } from './errors.ts';
 import { listDirs, listFiles, readText, safeResolve } from './files.ts';
 import { usageDays } from './usage.ts';
-import type { CliAdapter, CliInfo, Config, Machine } from './types/index.ts';
+import type { CliAdapter, CliInfo, Config, Machine, OsKind, TunnelStatus } from './types/index.ts';
+import { AuthGuard, clientIp } from './authguard.ts';
 import {
   CLI_DETECT_CACHE_MS,
   HELLO_TIMEOUT_MS,
   PROTOCOL_VERSION,
   CLOSE_BAD_JSON,
   CLOSE_UNAUTHORIZED,
+  LOCALHOST,
+  WS_PING_MS,
   MAX_RECENT_PROJECTS,
   USAGE_DEFAULT_DAYS,
   USAGE_MAX_DAYS,
@@ -26,7 +29,7 @@ import {
 } from './constants/index.ts';
 
 export { RcError };
-export type ServerDeps = { config: Config; sessions: SessionManager; awake: Awake; adapters: CliAdapter[]; hosts: string[] };
+export type ServerDeps = { config: Config; sessions: SessionManager; awake: Awake; adapters: CliAdapter[]; os: OsKind; tunnel: () => TunnelStatus };
 export type Handler = (msg: any, ctx: ServerDeps) => Promise<object | void>;
 
 function codeOf(e: any): string {
@@ -47,16 +50,20 @@ function tokenOk(given: unknown, expected: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-export async function startServer(deps: ServerDeps): Promise<{ port: number; close(): Promise<void> }> {
+export type RunningServer = { port: number; address: string; guard: AuthGuard; broadcastMachine(): Promise<void>; close(): Promise<void> };
+
+export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Promise<RunningServer> {
   const { config, sessions, awake, adapters } = deps;
   const clients = new Set<WebSocket>();
+  let alarmLogged = false;
   let cliCache: { at: number; list: CliInfo[] } | null = null;
 
   async function machine(): Promise<Machine> {
     if (!cliCache || Date.now() - cliCache.at > CLI_DETECT_CACHE_MS) {
       cliCache = { at: Date.now(), list: await Promise.all(adapters.map((a) => a.detect())) };
     }
-    return { id: config.machineId, name: config.name, clis: cliCache.list, awake: awake.status() };
+    const alarm = guard.alarm();
+    return { id: config.machineId, name: config.name, os: deps.os, clis: cliCache.list, awake: awake.status(), tunnel: deps.tunnel(), ...(alarm ? { alarm } : {}) };
   }
 
   const send = (ws: WebSocket, obj: object) => {
@@ -65,9 +72,10 @@ export async function startServer(deps: ServerDeps): Promise<{ port: number; clo
   const broadcast = (obj: object) => clients.forEach((ws) => send(ws, obj));
 
   const onEvent = (sessionId: string, seq: number, event: object) => broadcast({ type: 'event', sessionId, seq, event });
+  const broadcastMachine = async () => broadcast({ type: 'event', sessionId: null, seq: 0, event: { kind: 'machine', machine: await machine() } });
   const onActivity = async (active: boolean) => {
     await awake.set(active).catch(() => {});
-    broadcast({ type: 'event', sessionId: null, seq: 0, event: { kind: 'machine', machine: await machine() } });
+    await broadcastMachine();
   };
   sessions.on('event', onEvent);
   sessions.on('activity', onActivity);
@@ -151,8 +159,16 @@ export async function startServer(deps: ServerDeps): Promise<{ port: number; clo
     },
   };
 
-  function onConnection(ws: WebSocket) {
+  function onConnection(ws: WebSocket, ip: string) {
     let authed = false;
+    let alive = true;
+    ws.on('pong', () => { alive = true; });
+    const pinger = setInterval(() => {
+      if (!alive) return ws.terminate();
+      alive = false;
+      ws.ping();
+    }, WS_PING_MS);
+    pinger.unref();
     const helloTimer = setTimeout(() => { if (!authed) ws.close(CLOSE_UNAUTHORIZED, 'hello timeout'); }, HELLO_TIMEOUT_MS);
     helloTimer.unref();
     ws.on('message', async (data) => {
@@ -170,6 +186,11 @@ export async function startServer(deps: ServerDeps): Promise<{ port: number; clo
           return ws.close(CLOSE_BAD_JSON, 'protocol');
         }
         if (!tokenOk(msg.token, config.token)) {
+          guard.fail(ip);
+          if (guard.alarm() && !alarmLogged) {
+            alarmLogged = true;
+            console.error('[rc] ALARM: many wrong pairing tokens in the last hour — someone may be guessing. Re-pair to rotate the token if this continues.');
+          }
           send(ws, { replyTo: id, ok: false, error: { code: 'unauthorized', message: 'This phone is not paired with this computer.' } });
           return ws.close(CLOSE_UNAUTHORIZED, 'unauthorized');
         }
@@ -195,38 +216,39 @@ export async function startServer(deps: ServerDeps): Promise<{ port: number; clo
         send(ws, { replyTo: id, ok: false, error: { code: codeOf(e), message: e?.message ?? String(e), ...(e?.extra ?? {}) } });
       }
     });
-    ws.on('close', () => clients.delete(ws));
-    ws.on('error', () => clients.delete(ws));
+    const gone = () => { clients.delete(ws); clearInterval(pinger); clearTimeout(helloTimer); };
+    ws.on('close', gone);
+    ws.on('error', gone);
   }
 
-  const servers: Server[] = [];
-  const socketServers: WebSocketServer[] = [];
-  let port = config.port;
-  for (const host of deps.hosts) {
-    const http = createServer((_req, res) => {
-      res.writeHead(404).end();
-    });
-    const wss = new WebSocketServer({ server: http, path: WS_PATH, maxPayload: WS_MAX_PAYLOAD });
-    wss.on('connection', onConnection);
-    socketServers.push(wss);
-    await new Promise<void>((resolve, reject) => {
-      http.once('error', reject);
-      http.listen(port, host, () => resolve());
-    });
-    port = (http.address() as any).port;
-    servers.push(http);
-  }
+  const http: Server = createServer((req, res) => {
+    if (req.method === 'GET' && req.url === '/healthz') return void res.writeHead(200, { 'content-type': 'text/plain' }).end('ok');
+    res.writeHead(404).end();
+  });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: WS_MAX_PAYLOAD });
+  http.on('upgrade', (req, socket, head) => {
+    const ip = clientIp(req);
+    if (new URL(req.url ?? '/', 'http://x').pathname !== WS_PATH) return void socket.end('HTTP/1.1 404 Not Found\r\n\r\n');
+    if (guard.blocked(ip)) return void socket.end('HTTP/1.1 429 Too Many Requests\r\n\r\n');
+    wss.handleUpgrade(req, socket, head, (ws) => onConnection(ws, ip));
+  });
+  await new Promise<void>((resolve, reject) => {
+    http.once('error', reject);
+    http.listen(config.port, LOCALHOST, () => resolve());
+  });
+  const port = (http.address() as any).port;
 
   return {
     port,
+    address: LOCALHOST,
+    guard,
+    broadcastMachine,
     async close() {
       sessions.off('event', onEvent);
       sessions.off('activity', onActivity);
-      socketServers.forEach((w) => w.clients.forEach((ws) => ws.terminate()));
+      wss.clients.forEach((ws) => ws.terminate());
       clients.clear();
-      await Promise.all(
-        servers.map((s) => new Promise((r) => { s.close(() => r(null)); s.closeAllConnections(); })),
-      );
+      await new Promise((r) => { http.close(() => r(null)); http.closeAllConnections(); });
     },
   };
 }
