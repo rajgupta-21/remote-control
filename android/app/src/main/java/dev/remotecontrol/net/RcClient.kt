@@ -43,6 +43,8 @@ class RcClient(
     http: OkHttpClient,
     private val backoff: Backoff = Backoff(),
     private val addressGoneAfterMs: Long = Constants.ADDRESS_GONE_AFTER_MS,
+    /** False when the phone itself has no working internet — then a DNS failure says nothing about the tunnel. */
+    private val networkUp: () -> Boolean = { true },
 ) {
     private val http = http.newBuilder().pingInterval(Constants.PING_INTERVAL_MS, TimeUnit.MILLISECONDS).build()
     private val _status = MutableStateFlow<Conn>(Conn.Unpaired)
@@ -172,7 +174,7 @@ class RcClient(
             failures++
             val now = System.currentTimeMillis()
             val prev = _status.value as? Conn.Unreachable
-            goneSince = if (hostGone) goneSince ?: now else null
+            goneSince = if (hostGone && networkUp()) goneSince ?: now else null
             _status.value = Conn.Unreachable(
                 since = prev?.since ?: now,
                 asleepLikely = failures >= Constants.ASLEEP_AFTER_FAILURES,

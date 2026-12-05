@@ -5,9 +5,15 @@ import type { RunOut, ServiceBackend, ServiceSpec } from './service.ts';
 
 const RUN_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
 
-/** What the Run entry starts. In WSL the long-lived wsl.exe also keeps the distro from shutting down. */
+/**
+ * What the Run entry starts. In WSL the long-lived wsl.exe also keeps the distro from shutting down.
+ * `--exec` starts no login shell, so the install-time PATH (where kiro-cli/claude live) is passed explicitly.
+ */
 export function launchCommand(s: ServiceSpec, os: OsKind, distro: string | undefined): string {
-  if (os === 'wsl') return `wsl.exe -d ${distro ?? 'Ubuntu'} --exec ${s.node} ${s.rc} supervise`;
+  if (os === 'wsl') {
+    if (!distro) throw new Error('WSL_DISTRO_NAME is not set — run rc install from inside your WSL distro');
+    return `wsl.exe -d "${distro}" --exec /usr/bin/env "PATH=${s.path}" ${s.node} ${s.rc} supervise`;
+  }
   return `"${s.node}" "${s.rc}" supervise`;
 }
 

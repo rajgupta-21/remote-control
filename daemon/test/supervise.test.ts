@@ -42,3 +42,26 @@ test('stop kills children and does not restart them', async () => {
   await new Promise((r) => setTimeout(r, 40));
   assert.equal(kids.length, 1);
 });
+
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tempHome } from './helpers.ts';
+import { claimSupervisor, stopSupervisor } from '../src/supervise.ts';
+
+test('a second supervisor refuses to start while the first is alive', () => {
+  const f = join(tempHome(), 'supervise.pid');
+  assert.equal(claimSupervisor(f, 100, () => false), true);
+  assert.equal(readFileSync(f, 'utf8'), '100');
+  assert.equal(claimSupervisor(f, 200, (pid) => pid === 100), false);
+  assert.equal(claimSupervisor(f, 200, () => false), true, 'a dead pid in the file is taken over');
+});
+
+test('stopSupervisor kills the recorded supervisor and clears the file (uninstall / reinstall)', () => {
+  const f = join(tempHome(), 'supervise.pid');
+  writeFileSync(f, '4242');
+  const killed: number[] = [];
+  assert.equal(stopSupervisor(f, (pid) => pid === 4242, (pid) => killed.push(pid)), true);
+  assert.deepEqual(killed, [4242]);
+  assert.equal(existsSync(f), false);
+  assert.equal(stopSupervisor(f, () => true, (pid) => killed.push(pid)), false);
+});

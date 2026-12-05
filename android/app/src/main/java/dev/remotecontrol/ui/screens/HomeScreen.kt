@@ -44,7 +44,7 @@ import java.io.File
 fun connLabel(c: Conn, name: String?): Pair<String, SessionState> = when (c) {
     is Conn.Online -> (name ?: "Your computer") to SessionState.done
     Conn.Connecting -> "Connecting to ${name ?: "your computer"}…" to SessionState.idle
-    is Conn.Unreachable -> (when { c.addressGone -> "Its address changed — run rc pair on the computer and scan again"; c.asleepLikely -> "Computer asleep"; else -> "Can't reach ${name ?: "your computer"}" }) to SessionState.idle
+    is Conn.Unreachable -> (when { c.addressGone -> "Can't reach it — if the computer restarted, run rc pair and scan again"; c.asleepLikely -> "Computer asleep"; else -> "Can't reach ${name ?: "your computer"}" }) to SessionState.idle
     is Conn.Rejected -> "Not paired — pair again in Settings" to SessionState.error
     Conn.Unpaired -> "No computer paired" to SessionState.idle
 }

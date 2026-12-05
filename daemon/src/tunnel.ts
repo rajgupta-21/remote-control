@@ -135,7 +135,10 @@ export class TunnelWatch {
         const r = await this.get(`${next.url}/healthz`);
         next.healthy = r.ok && (await r.text()) === 'ok';
       } catch {}
-      this.fails = next.healthy ? 0 : this.fails + 1;
+      // Only blame the tunnel when cloudflared says it is connected to Cloudflare. If the computer is offline,
+      // cloudflared reconnects with the same hostname on its own — restarting it would change the address.
+      if (next.healthy) this.fails = 0;
+      else if (await this.edgeConnected()) this.fails += 1;
       if (this.fails >= TUNNEL_FAILS_BEFORE_RESTART) {
         this.fails = 0;
         const pid = this.statePid();
@@ -152,6 +155,14 @@ export class TunnelWatch {
       this.o.onChange?.(next);
     }
     return next;
+  }
+
+  private async edgeConnected(): Promise<boolean> {
+    try {
+      return (await this.get(`http://127.0.0.1:${this.o.metricsPort}/ready`)).ok;
+    } catch {
+      return false;
+    }
   }
 
   private statePid(): number | null {

@@ -56,7 +56,10 @@ object Store {
         if (started) return
         started = true
         prefs = Prefs(ctx.applicationContext)
-        client = RcClient(scope, OkHttpClient())
+        val cm = ctx.applicationContext.getSystemService(android.net.ConnectivityManager::class.java)
+        client = RcClient(scope, OkHttpClient(), networkUp = {
+            cm?.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        })
         scope.launch {
             prefs.pairing.distinctUntilChanged().collect { p ->
                 if (p == null) { client.close(); _state.update { AppState(conn = Conn.Unpaired) } }

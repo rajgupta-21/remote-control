@@ -62,7 +62,8 @@ class RcClientTest {
     }
 
     private fun pairing() = Pairing("ws://${server.hostName}:${server.port}/v1", token, "Mac", "m")
-    private fun client(addressGoneAfterMs: Long = 30_000) = RcClient(scope, OkHttpClient(), Backoff(base = 50, max = 200, jitter = 0.0), addressGoneAfterMs)
+    private fun client(addressGoneAfterMs: Long = 30_000, networkUp: () -> Boolean = { true }) =
+        RcClient(scope, OkHttpClient(), Backoff(base = 50, max = 200, jitter = 0.0), addressGoneAfterMs, networkUp)
 
     @Before fun up() { server = MockWebServer(); server.start() }
     @After fun down() {
@@ -137,6 +138,14 @@ class RcClientTest {
         c.connect(gone) { emptyMap() }
         val st = withTimeout(5_000) { c.status.first { it is Conn.Unreachable && it.addressGone } }
         assertTrue((st as Conn.Unreachable).addressGone)
+        c.close()
+    }
+
+    @Test fun phoneWithoutInternetNeverClaimsTheAddressChanged() = runBlocking {
+        val c = client(addressGoneAfterMs = 0, networkUp = { false })
+        c.connect(Pairing("wss://no-such-tunnel.invalid/v1", token, "Mac", "m")) { emptyMap() }
+        val st = withTimeout(5_000) { c.status.first { it is Conn.Unreachable && it.asleepLikely } }
+        assertEquals(false, (st as Conn.Unreachable).addressGone)
         c.close()
     }
 

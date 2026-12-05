@@ -53,8 +53,12 @@ test('runTunnel writes the URL to the state file once cloudflared prints it', as
   assert.equal(await done, 3);
 });
 
-function fakeFetch(o: { metrics?: string | null; health?: string | null }) {
+function fakeFetch(o: { metrics?: string | null; health?: string | null; ready?: boolean }) {
   return (async (url: string) => {
+    if (url.includes('127.0.0.1:7421/ready')) {
+      const ok = o.ready ?? true;
+      return new Response(JSON.stringify({ status: ok ? 200 : 503, readyConnections: ok ? 4 : 0 }), { status: ok ? 200 : 503 });
+    }
     if (url.includes('127.0.0.1:7421/quicktunnel')) {
       if (o.metrics == null) throw new Error('ECONNREFUSED');
       return new Response(JSON.stringify({ hostname: o.metrics }));
@@ -99,4 +103,13 @@ test('three unhealthy checks kill cloudflared so its service restarts it', async
 
 test('wsUrl turns the https address into the WebSocket endpoint', () => {
   assert.equal(wsUrl('https://x.trycloudflare.com'), 'wss://x.trycloudflare.com/v1');
+});
+
+test('computer offline (cloudflared has no edge connections): never restart, the URL is kept', async () => {
+  const stateFile = join(tempHome(), 'tunnel.json');
+  writeFileSync(stateFile, JSON.stringify({ url: 'https://a-b.trycloudflare.com', pid: 4242, startedAt: 1 }));
+  const killed: number[] = [];
+  const w = new TunnelWatch({ metricsPort: 7421, stateFile, fetchFn: fakeFetch({ metrics: 'a-b.trycloudflare.com', health: null, ready: false }), kill: (p) => killed.push(p) });
+  for (let i = 0; i < 5; i++) await w.refresh();
+  assert.deepEqual(killed, []);
 });

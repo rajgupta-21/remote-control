@@ -80,6 +80,7 @@ export const SYSTEMD_TUNNEL_UNIT = 'remote-control-tunnel.service';
 export const WIN_RUN_VALUE = 'RemoteControl';
 export const SUPERVISE_BACKOFF_MS = [1_000, 5_000, 30_000];
 export const SUPERVISE_STABLE_MS = 60_000;
+export const SUPERVISE_PID_FILE = 'supervise.pid';
 export const SUDOERS_FILE = '/etc/sudoers.d/remote-control';
 
 export const CLIENT_INFO = { name: 'remote-control', version: '0.1.0' };

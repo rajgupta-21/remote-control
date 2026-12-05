@@ -26,6 +26,12 @@ test('inhibitor with lid switch stays up: lid protected', async () => {
   assert.ok(spawned[0].args.includes('--mode=block'));
 });
 
+test('the inhibitor dies with the daemon even if the daemon crashes (no service manager to clean up)', async () => {
+  const { spawned, b } = fakes([false]);
+  await b.engage();
+  assert.deepEqual(spawned[0].args.slice(-4), ['tail', `--pid=${process.pid}`, '-f', '/dev/null']);
+});
+
 test('lid switch refused: falls back to sleep-only inhibitor', async () => {
   const { spawned, b } = fakes([true, false]);
   assert.deepEqual(await b.engage(), { holding: true, lidProtected: false });

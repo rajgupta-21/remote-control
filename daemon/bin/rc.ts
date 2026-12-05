@@ -12,12 +12,12 @@ import { startServer } from '../src/server.ts';
 import { pairPayload } from '../src/pair.ts';
 import { platform } from '../src/platform/index.ts';
 import { sudoersLine } from '../src/platform/service-mac.ts';
-import { supervise } from '../src/supervise.ts';
+import { claimSupervisor, stopSupervisor, supervise } from '../src/supervise.ts';
 import { makeAsker, type Asker } from '../src/prompt.ts';
 import { TunnelWatch, downloadCloudflared, findCloudflared, runTunnel, whichBin } from '../src/tunnel.ts';
 import { kiroAdapter } from '../src/adapters/kiro.ts';
 import { claudeAdapter } from '../src/adapters/claude.ts';
-import { LOG_FILE, SESSIONS_DIRNAME, SUDOERS_FILE, TUNNEL_METRICS_PORT, TUNNEL_STATE_FILE } from '../src/constants/index.ts';
+import { LOG_FILE, SESSIONS_DIRNAME, SUPERVISE_PID_FILE, SUDOERS_FILE, TUNNEL_METRICS_PORT, TUNNEL_STATE_FILE } from '../src/constants/index.ts';
 
 const adapters = [kiroAdapter, claudeAdapter];
 const plat = platform();
@@ -73,11 +73,17 @@ async function tunnel() {
   process.exit(code);
 }
 
+const pidFile = () => join(rcHome(), SUPERVISE_PID_FILE);
+
 function superviseCmd() {
+  if (!claimSupervisor(pidFile())) {
+    console.error('[rc] another rc supervise is already running');
+    process.exit(0);
+  }
   const fd = openSync(join(rcHome(), LOG_FILE), 'a');
   const logged = ((cmd: string, args: string[], opts: any) => spawn(cmd, args, { ...opts, stdio: ['ignore', fd, fd], windowsHide: true })) as typeof spawn;
   const s = supervise([{ name: 'daemon', args: ['start'] }, { name: 'tunnel', args: ['tunnel'] }], logged);
-  const end = () => { s.stop(); setTimeout(() => process.exit(0), 500); };
+  const end = () => { s.stop(); try { unlinkSync(pidFile()); } catch {} setTimeout(() => process.exit(0), 500); };
   process.on('SIGTERM', end);
   process.on('SIGINT', end);
 }
@@ -152,6 +158,7 @@ async function macLidRule() {
 async function install() {
   if (!(await ensureCloudflared())) process.exit(1);
   const svc = plat.service();
+  if (stopSupervisor(pidFile())) await new Promise((r) => setTimeout(r, 1_500)); // let the old one release its ports
   await svc.install({ node: process.execPath, rc: realpathSync(process.argv[1]), log: join(rcHome(), LOG_FILE), path: process.env.PATH ?? '/usr/bin:/bin' });
   console.log(`rc now runs in the background and starts at login (${svc.kind}). Logs: ${join(rcHome(), LOG_FILE)}`);
   if (svc.kind === 'systemd') console.log('Tip: `loginctl enable-linger $USER` keeps it running when you are logged out.');
@@ -169,6 +176,7 @@ async function install() {
 
 async function uninstall() {
   await plat.service().uninstall();
+  stopSupervisor(pidFile());
   await plat.awake()?.recover();
   console.log('Background services removed.');
   if (plat.os === 'mac' && existsSync(SUDOERS_FILE)) console.log(`To remove the lid-close rule: sudo rm ${SUDOERS_FILE}`);

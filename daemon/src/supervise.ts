@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import type { ChildProcess, spawn as nodeSpawn } from 'node:child_process';
 import { SUPERVISE_BACKOFF_MS, SUPERVISE_STABLE_MS } from './constants/index.ts';
 
@@ -41,4 +43,40 @@ export function supervise(children: Child[], spawn: typeof nodeSpawn, o: Opts = 
       live.forEach((p) => p.kill());
     },
   };
+}
+
+/** True if `pid` is a running process. */
+export function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e: any) {
+    return e?.code === 'EPERM';
+  }
+}
+
+/** Kills a supervisor and its children: TERM on POSIX (it stops its children), a tree kill on Windows. */
+export function killTree(pid: number): void {
+  if (process.platform === 'win32') execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' });
+  else process.kill(pid, 'SIGTERM');
+}
+
+/** Records this process as the one supervisor; false if another live one already holds the file. */
+export function claimSupervisor(pidFile: string, pid = process.pid, alive: (pid: number) => boolean = pidAlive): boolean {
+  if (existsSync(pidFile)) {
+    const other = Number(readFileSync(pidFile, 'utf8').trim());
+    if (other && other !== pid && alive(other)) return false;
+  }
+  writeFileSync(pidFile, String(pid));
+  return true;
+}
+
+/** Stops the recorded supervisor (used by uninstall and before reinstalling). True if one was running. */
+export function stopSupervisor(pidFile: string, alive: (pid: number) => boolean = pidAlive, kill: (pid: number) => void = killTree): boolean {
+  if (!existsSync(pidFile)) return false;
+  const pid = Number(readFileSync(pidFile, 'utf8').trim());
+  try { unlinkSync(pidFile); } catch {}
+  if (!pid || !alive(pid)) return false;
+  try { kill(pid); } catch {}
+  return true;
 }

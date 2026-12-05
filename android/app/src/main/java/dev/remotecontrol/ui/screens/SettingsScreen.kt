@@ -58,7 +58,7 @@ fun SettingsScreen(state: AppState, onPair: () -> Unit) {
             val (sub, dot) = when (val c = state.conn) {
                 is Conn.Online -> "Connected · ${c.latencyMs ?: "–"} ms" to SessionState.done
                 Conn.Connecting -> "Connecting…" to SessionState.idle
-                is Conn.Unreachable -> (when { c.addressGone -> "Its address changed — run rc pair on the computer and scan again"; c.asleepLikely -> "Computer asleep"; else -> "Can't reach it" }) to SessionState.idle
+                is Conn.Unreachable -> (when { c.addressGone -> "Can't reach it — if the computer restarted, run rc pair and scan again"; c.asleepLikely -> "Computer asleep"; else -> "Can't reach it" }) to SessionState.idle
                 is Conn.Rejected -> "Not paired anymore — pair again" to SessionState.error
                 Conn.Unpaired -> "No computer paired" to SessionState.idle
             }
