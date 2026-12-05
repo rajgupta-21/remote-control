@@ -72,7 +72,7 @@ class RcClient(
         failAll("offline")
     }
 
-    suspend fun request(type: String, body: JsonObject = JsonObject(emptyMap())): JsonObject {
+    suspend fun request(type: String, body: JsonObject = JsonObject(emptyMap()), timeoutMs: Long = Constants.REQUEST_TIMEOUT_MS): JsonObject {
         val ws = socket ?: throw RcException("offline", "Not connected to your computer")
         if (_status.value !is Conn.Online) throw RcException("offline", "Not connected to your computer")
         val id = ids.incrementAndGet()
@@ -84,7 +84,7 @@ class RcClient(
         }
         if (!ws.send(frame.toString())) { waiting.remove(id); throw RcException("offline", "Not connected to your computer") }
         val r = try {
-            withTimeout(Constants.REQUEST_TIMEOUT_MS) { d.await() }
+            withTimeout(timeoutMs) { d.await() }
         } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
             throw RcException("timeout", "Your computer didn't answer in time")
         } finally {

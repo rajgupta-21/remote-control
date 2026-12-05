@@ -136,3 +136,78 @@ test('manager: nothing listening → bad request; tunnel failure → readable er
   await assert.rejects(m.open(4321), /couldn't open the preview tunnel: cloudflared not found/);
   assert.equal(m.list().length, 0);
 });
+
+import { connect as tcp } from 'node:net';
+
+test('fix: request ids are unique across proxies (a restarted dev server starts a new proxy)', async () => {
+  const t = await target();
+  const a = new PreviewProxy({ target: t }); const b = new PreviewProxy({ target: t });
+  const pa = await a.start(); const pb = await b.start();
+  cleanups.push(() => a.stop(), () => b.stop());
+  await get(pa, '/', { cookie: `rc_preview=${a.cookie}` }); await get(pb, '/', { cookie: `rc_preview=${b.cookie}` });
+  assert.notEqual(a.records()[0].id, b.records()[0].id);
+});
+
+test('fix: an upgrade the dev server refuses closes the connection (no unchecked tunnel)', async () => {
+  const hits: string[] = [];
+  const plain = createServer((req, res) => { hits.push(req.url!); res.writeHead(404, { connection: 'keep-alive' }); res.end('no'); });
+  await new Promise<void>((r) => plain.listen(0, '127.0.0.1', () => r()));
+  cleanups.push(() => { plain.closeAllConnections(); plain.close(); });
+  const p = new PreviewProxy({ target: (plain.address() as any).port });
+  const port = await p.start(); cleanups.push(() => p.stop());
+  const s = tcp(port, '127.0.0.1');
+  await new Promise((r) => s.on('connect', r));
+  s.write(`GET /ws HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nCookie: rc_preview=${p.cookie}\r\n\r\n`);
+  let got = '';
+  s.on('data', (d) => (got += d));
+  await new Promise((r) => setTimeout(r, 300));
+  if (!s.destroyed) s.write('GET /secret HTTP/1.1\r\nHost: x\r\n\r\n');
+  await new Promise((r) => setTimeout(r, 300));
+  s.destroy();
+  assert.match(got, /404/);
+  assert.ok(!hits.includes('/secret'), 'a request without the cookie reached the dev server');
+});
+
+test('fix: a slow client applies backpressure instead of buffering the whole body', async () => {
+  let sent = 0;
+  // other test files' daemons probe local node ports with HEAD (dev-server detection): count only our GET
+  const big = createServer((req, res) => {
+    if (req.method !== 'GET') { res.writeHead(200); return res.end(); }
+    res.writeHead(200, { 'content-type': 'application/octet-stream' });
+    const chunk = Buffer.alloc(64 * 1024);
+    const pump = () => { while (sent < 200 * 1024 * 1024) { sent += chunk.length; if (!res.write(chunk)) return void res.once('drain', pump); } res.end(); };
+    pump();
+  });
+  await new Promise<void>((r) => big.listen(0, '127.0.0.1', () => r()));
+  cleanups.push(() => { big.closeAllConnections(); big.close(); });
+  const p = new PreviewProxy({ target: (big.address() as any).port });
+  const port = await p.start(); cleanups.push(() => p.stop());
+  const r = request({ host: '127.0.0.1', port, path: '/', headers: { cookie: `rc_preview=${p.cookie}` } }, (resp) => resp.pause());
+  r.end();
+  await new Promise((res) => setTimeout(res, 1500));
+  r.destroy();
+  assert.ok(sent < 40 * 1024 * 1024, `upstream pushed ${sent >> 20} MB into the proxy`);
+});
+
+test('fix: a client that goes away releases the upstream request and records it', async () => {
+  let upstreamClosed = false;
+  const sse = createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.write('data: 1\n\n'); req.on('close', () => { upstreamClosed = true; }); });
+  await new Promise<void>((r) => sse.listen(0, '127.0.0.1', () => r()));
+  cleanups.push(() => { sse.closeAllConnections(); sse.close(); });
+  const p = new PreviewProxy({ target: (sse.address() as any).port });
+  const port = await p.start(); cleanups.push(() => p.stop());
+  const r = request({ host: '127.0.0.1', port, path: '/events', headers: { cookie: `rc_preview=${p.cookie}` } }, (resp) => resp.once('data', () => r.destroy()));
+  r.on('error', () => {});
+  r.end();
+  await new Promise((res) => setTimeout(res, 500));
+  assert.equal(upstreamClosed, true);
+  assert.equal(p.records()[0]?.error, 'client closed');
+});
+
+test('fix: upstream gets no accept-encoding (readable capture) and no x-forwarded-host', async () => {
+  const { p, port } = await proxy();
+  await get(port, '/', { cookie: `rc_preview=${p.cookie}`, headers: { 'accept-encoding': 'gzip, br', 'x-forwarded-host': 'abc.trycloudflare.com' } });
+  const up = seen.at(-1)!;
+  assert.equal(up.headers['accept-encoding'], undefined);
+  assert.equal(up.headers['x-forwarded-host'], undefined);
+});

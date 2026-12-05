@@ -31,6 +31,8 @@ class PreviewState {
     private val consoles = HashMap<String, SnapshotStateList<ConsoleEntry>>()
     fun net(id: String): SnapshotStateList<NetSummary> = nets.getOrPut(id) { mutableStateListOf() }
     fun console(id: String): SnapshotStateList<ConsoleEntry> = consoles.getOrPut(id) { mutableStateListOf() }
+    /** A (re)opened preview starts with empty lists: a new proxy restarts its request ids. */
+    fun clear(id: String) { net(id).clear(); console(id).clear() }
     fun addNet(id: String, s: NetSummary) { val l = net(id); l += s; if (l.size > NET_RING) l.removeRange(0, l.size - NET_RING) }
     fun addConsole(id: String, e: ConsoleEntry) { val l = console(id); l += e; if (l.size > CONSOLE_RING) l.removeRange(0, l.size - CONSOLE_RING) }
 }

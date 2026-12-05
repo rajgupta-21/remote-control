@@ -75,8 +75,9 @@ object StorePreview : PreviewSource {
     }
 }
 
-/** The open preview per session, kept while the app runs so switching tabs doesn't close it. */
-private val openPreviews = androidx.compose.runtime.mutableStateMapOf<String, PreviewInfo>()
+/** The latest preview info per dev port (its cookie rotates on every open), and which port each session shows. */
+private val byPort = androidx.compose.runtime.mutableStateMapOf<Int, PreviewInfo>()
+private val sessionPort = androidx.compose.runtime.mutableStateMapOf<String, Int>()
 
 private val WIDTHS = listOf<Pair<String, Int?>>("Phone" to null, "Tablet" to 768, "Desktop" to 1280)
 
@@ -92,8 +93,13 @@ fun PreviewTab(
     webContent: @Composable (PreviewInfo, WebHooks) -> Unit = { p, h -> PreviewWeb(p, h, Modifier.fillMaxSize()) },
 ) {
     val scope = rememberCoroutineScope()
-    val preview = openPreviews[sessionId]
-    fun setPreview(v: PreviewInfo?) { if (v == null) openPreviews.remove(sessionId) else openPreviews[sessionId] = v }
+    val preview = sessionPort[sessionId]?.let { byPort[it] }
+    fun setPreview(v: PreviewInfo?) {
+        if (v == null) { sessionPort.remove(sessionId); return }
+        source.state.clear(v.previewId)
+        byPort[v.port] = v
+        sessionPort[sessionId] = v.port
+    }
     var opening by remember { mutableStateOf<Int?>(null) }
     var drawer by rememberSaveable { mutableIntStateOf(0) }
     var drawerOpen by rememberSaveable { mutableStateOf(true) }
@@ -155,7 +161,8 @@ fun PreviewTab(
             })
             IconBtn(R.drawable.ic_expand, if (full) "Exit full screen" else "Full screen", { full = !full })
         }
-        Box(Modifier.weight(1f).fillMaxWidth()) { webContent(p, hooks) }
+        // a new cookie (another session reopened this port) needs a fresh WebView with that cookie set
+        Box(Modifier.weight(1f).fillMaxWidth()) { androidx.compose.runtime.key(p.cookie) { webContent(p, hooks) } }
         if (!full) Column(Modifier.fillMaxWidth().background(Rc.raised)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Segmented(listOf("Console ${consoles.size}", "Network ${nets.size}", "Server"), drawer, Modifier.weight(1f)) { drawer = it; drawerOpen = true }

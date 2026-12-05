@@ -91,7 +91,8 @@ object Store {
 
     // ---- preview ----
     val previews = dev.remotecontrol.preview.PreviewState()
-    suspend fun previewOpen(port: Int) = call("previewOpen", dev.remotecontrol.model.PreviewInfo.serializer(), obj("port" to port))
+    /** Starting a quick tunnel can take up to the daemon's 30 s limit; wait a little longer than that. */
+    suspend fun previewOpen(port: Int) = RcJson.decodeFromJsonElement(dev.remotecontrol.model.PreviewInfo.serializer(), client.request("previewOpen", obj("port" to port), timeoutMs = 45_000))
     suspend fun previewNetDetail(previewId: String, requestId: String) = call("previewNetDetail", dev.remotecontrol.model.NetEntryReply.serializer(), obj("previewId" to previewId, "requestId" to requestId)).entry
     suspend fun previewReplay(previewId: String, requestId: String) = call("previewReplay", dev.remotecontrol.model.NetEntryReply.serializer(), obj("previewId" to previewId, "requestId" to requestId)).entry
 

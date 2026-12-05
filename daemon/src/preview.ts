@@ -55,6 +55,8 @@ export class PreviewProxy extends EventEmitter {
   private server?: Server;
   private ring: NetRecord[] = [];
   private seq = 0;
+  /** Distinguishes this proxy's request ids from an earlier one for the same port. */
+  private readonly nonce = randomBytes(3).toString('hex');
   private sockets = new Set<Socket>();
 
   constructor(o: { target: number }) {
@@ -84,6 +86,10 @@ export class PreviewProxy extends EventEmitter {
     if (h.origin) out.origin = `http://localhost:${this.target}`;
     const c = stripOurCookie(h.cookie);
     if (c) out.cookie = c; else delete out.cookie;
+    // plain bodies so captures are readable (Cloudflare compresses toward the phone anyway);
+    // no forwarded host, so frameworks comparing it with Origin (Next.js Server Actions) see localhost on both
+    delete out['accept-encoding'];
+    delete out['x-forwarded-host'];
     return out;
   }
 
@@ -105,28 +111,39 @@ export class PreviewProxy extends EventEmitter {
     if (!cookieOk(req.headers.cookie, this.cookie)) { res.writeHead(403, { 'content-type': 'text/plain' }); res.end('Open this preview from the Remote Control app.'); return; }
     const headers = this.upstreamHeaders(req.headers);
     const reqTap = new Tap(TEXT.test(String(req.headers['content-type'] ?? 'text/plain')));
-    const rec: NetRecord = { id: String(++this.seq), method: req.method ?? 'GET', url: req.url ?? '/', status: 0, type: '', reqHeaders: flat(headers), resHeaders: {}, reqSize: 0, resSize: 0, truncated: false, start: Date.now(), ttfb: 0, end: 0 };
+    const rec: NetRecord = { id: `${this.nonce}-${++this.seq}`, method: req.method ?? 'GET', url: req.url ?? '/', status: 0, type: '', reqHeaders: flat(headers), resHeaders: {}, reqSize: 0, resSize: 0, truncated: false, start: Date.now(), ttfb: 0, end: 0 };
+    let recorded = false;
+    const finish = (extra: Partial<NetRecord>) => {
+      if (recorded) return;
+      recorded = true;
+      Object.assign(rec, { end: Date.now(), reqBody: reqTap.body(), reqSize: reqTap.size }, extra);
+      this.record(rec);
+    };
+    let resTap: Tap | undefined;
     const up = request({ host: '127.0.0.1', port: this.target, method: req.method, path: req.url, headers }, (ur) => {
       rec.ttfb = Date.now(); rec.status = ur.statusCode ?? 0;
       const rh = this.rewriteResponse(ur.headers);
       rec.resHeaders = flat(rh); rec.type = String(ur.headers['content-type'] ?? '').split(';')[0];
-      const resTap = new Tap(TEXT.test(rec.type));
+      const tap = new Tap(TEXT.test(rec.type));
+      resTap = tap;
       res.writeHead(rec.status, rh);
-      ur.on('data', (c: Buffer) => { resTap.push(c); res.write(c); });
-      ur.on('end', () => {
-        res.end();
-        Object.assign(rec, { end: Date.now(), resSize: resTap.size, resBody: resTap.body(), reqBody: reqTap.body(), reqSize: reqTap.size, truncated: reqTap.truncated || resTap.truncated });
-        this.record(rec);
-      });
+      ur.on('data', (c: Buffer) => tap.push(c));
+      ur.pipe(res); // pipe = backpressure: a slow phone slows the dev server instead of filling our memory
+      ur.on('end', () => finish({ resSize: tap.size, resBody: tap.body(), truncated: reqTap.truncated || tap.truncated }));
       ur.on('error', () => res.destroy());
     });
     up.on('error', (e) => {
       if (!res.headersSent) { res.writeHead(502, { 'content-type': 'text/plain' }); res.end(`The dev server on port ${this.target} isn't answering.`); }
-      Object.assign(rec, { status: 502, end: Date.now(), error: e.message, reqBody: reqTap.body(), reqSize: reqTap.size });
-      this.record(rec);
+      finish({ status: rec.status || 502, error: e.message });
     });
-    req.on('data', (c: Buffer) => { reqTap.push(c); up.write(c); });
-    req.on('end', () => up.end());
+    // the phone went away (left the page, SSE/long-poll closed): release the dev server's side too
+    res.on('close', () => {
+      if (res.writableFinished) return;
+      up.destroy();
+      finish({ error: 'client closed', resSize: resTap?.size ?? 0, resBody: resTap?.body() });
+    });
+    req.on('data', (c: Buffer) => reqTap.push(c));
+    req.pipe(up);
   }
 
   private upgrade(req: IncomingMessage, sock: Socket, head: Buffer) {
@@ -144,7 +161,17 @@ export class PreviewProxy extends EventEmitter {
       if (h.cookie) lines.push(`Cookie: ${h.cookie}`);
       up.write(lines.join('\r\n') + '\r\n\r\n');
       if (head.length) up.write(head);
-      up.pipe(sock); sock.pipe(up);
+      // Only a 101 becomes a raw two-way pipe; anything else is passed back and the connection closed,
+      // so later requests on this socket can't skip the cookie check.
+      let buf = Buffer.alloc(0);
+      const onHead = (c: Buffer) => {
+        buf = Buffer.concat([buf, c]);
+        if (buf.indexOf('\r\n\r\n') < 0 && buf.length < 16 * 1024) return;
+        up.off('data', onHead);
+        if (/^HTTP\/1\.[01] 101 /.test(buf.toString('latin1', 0, 16))) { sock.write(buf); up.pipe(sock); sock.pipe(up); }
+        else { sock.end(buf); up.destroy(); }
+      };
+      up.on('data', onHead);
     });
     this.sockets.add(up);
     up.on('close', () => { this.sockets.delete(up); sock.destroy(); });
@@ -158,7 +185,7 @@ export class PreviewProxy extends EventEmitter {
     const orig = this.get(id);
     if (!orig) return Promise.reject(new Error('that request is no longer in the list'));
     return new Promise((resolve) => {
-      const rec: NetRecord = { ...orig, id: String(++this.seq), status: 0, resHeaders: {}, resBody: undefined, resSize: 0, start: Date.now(), ttfb: 0, end: 0, error: undefined };
+      const rec: NetRecord = { ...orig, id: `${this.nonce}-${++this.seq}`, status: 0, resHeaders: {}, resBody: undefined, resSize: 0, start: Date.now(), ttfb: 0, end: 0, error: undefined };
       const headers = { ...orig.reqHeaders };
       delete headers['content-length'];
       const r = request({ host: '127.0.0.1', port: this.target, method: orig.method, path: orig.url, headers: { ...headers, ...(orig.reqBody !== undefined ? { 'content-length': String(Buffer.byteLength(orig.reqBody)) } : {}) } }, (ur) => {
