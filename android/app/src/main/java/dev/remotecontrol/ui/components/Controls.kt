@@ -1,5 +1,7 @@
 package dev.remotecontrol.ui.components
 
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
@@ -78,14 +80,18 @@ fun Chip(
 
 @Composable
 fun Segmented(options: List<String>, selected: Int, modifier: Modifier = Modifier, onSelect: (Int) -> Unit) {
-    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Rc.sunken).padding(2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        options.forEachIndexed { i, o ->
-            val on = i == selected
-            Box(
-                Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(if (on) Rc.raised2 else Rc.sunken)
-                    .clickable { onSelect(i) }.padding(vertical = 6.dp, horizontal = 6.dp),
-                contentAlignment = Alignment.Center,
-            ) { Text(o, style = RcType.body12_5.copy(color = if (on) Rc.text else Rc.soft, fontWeight = androidx.compose.ui.text.font.FontWeight(if (on) 500 else 400)), maxLines = 1) }
+    // Equal widths when they fit; when labels are too long for the screen, the row scrolls sideways instead of cutting them off.
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Rc.sunken)) {
+        val cell = ((maxWidth - 4.dp - 2.dp * (options.size - 1)) / options.size.coerceAtLeast(1))
+        Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            options.forEachIndexed { i, o ->
+                val on = i == selected
+                Box(
+                    Modifier.widthIn(min = cell).clip(RoundedCornerShape(8.dp)).background(if (on) Rc.raised2 else Rc.sunken)
+                        .clickable { onSelect(i) }.padding(vertical = 6.dp, horizontal = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) { Text(o, style = RcType.body12_5.copy(color = if (on) Rc.text else Rc.soft, fontWeight = androidx.compose.ui.text.font.FontWeight(if (on) 500 else 400)), maxLines = 1, softWrap = false) }
+            }
         }
     }
 }

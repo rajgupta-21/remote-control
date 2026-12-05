@@ -57,7 +57,9 @@ fun RcSheet(
         BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
             Box(Modifier.fillMaxSize().background(Rc.scrim).clickable(remember { MutableInteractionSource() }, null, onClick = onDismiss))
             Column(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = maxHeight * maxHeightFraction)
+                // Never taller than the visible screen (some phones report a window taller than what's shown).
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .heightIn(max = minOf(maxHeight, androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp) * maxHeightFraction)
                     .graphicsLayer { translationY = slide.value * size.height }
                     // Uniform corners: a top-only rounded clip hit-tests as a path, and taps fell through to the scrim.
                     .clip(RoundedCornerShape(Rc.sheetRadius)).background(Rc.raised)
@@ -71,8 +73,11 @@ fun RcSheet(
                     Text(title, style = RcType.sheet16, modifier = Modifier.weight(1f))
                     IconBtn(R.drawable.ic_close, "Close", onDismiss)
                 }
-                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = Rc.gutter).padding(bottom = 14.dp)) { content() }
-                if (actions != null) ActionBar(content = actions)
+                // Body and buttons scroll together, so every field and the action buttons can always be reached.
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                    Column(Modifier.padding(horizontal = Rc.gutter).padding(bottom = 14.dp)) { content() }
+                    if (actions != null) ActionBar(content = actions)
+                }
             }
         }
     }
