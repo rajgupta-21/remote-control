@@ -13,7 +13,7 @@ sealed interface Conn {
     data object Unpaired : Conn
     data object Connecting : Conn
     data class Online(val latencyMs: Int?) : Conn
-    data class Unreachable(val since: Long, val asleepLikely: Boolean) : Conn
+    data class Unreachable(val since: Long, val asleepLikely: Boolean, val addressGone: Boolean = false) : Conn
     data class Rejected(val message: String) : Conn
 }
 

@@ -61,8 +61,8 @@ class RcClientTest {
         }
     }
 
-    private fun pairing() = Pairing(server.hostName, server.port, token, "Mac", "m")
-    private fun client() = RcClient(scope, OkHttpClient(), Backoff(base = 50, max = 200, jitter = 0.0))
+    private fun pairing() = Pairing("ws://${server.hostName}:${server.port}/v1", token, "Mac", "m")
+    private fun client(addressGoneAfterMs: Long = 30_000) = RcClient(scope, OkHttpClient(), Backoff(base = 50, max = 200, jitter = 0.0), addressGoneAfterMs)
 
     @Before fun up() { server = MockWebServer(); server.start() }
     @After fun down() {
@@ -123,11 +123,28 @@ class RcClientTest {
     }
 
     @Test fun unreachableAfterRepeatedFailuresLooksAsleep() = runBlocking {
-        val dead = Pairing("127.0.0.1", 1, token, "Mac", "m")
+        val dead = Pairing("ws://127.0.0.1:1/v1", token, "Mac", "m")
         val c = client()
         c.connect(dead) { emptyMap() }
         val st = withTimeout(5_000) { c.status.first { it is Conn.Unreachable && it.asleepLikely } }
         assertTrue((st as Conn.Unreachable).asleepLikely)
+        c.close()
+    }
+
+    @Test fun hostThatNoLongerResolvesIsReportedAsAddressChanged() = runBlocking {
+        val gone = Pairing("wss://no-such-tunnel.invalid/v1", token, "Mac", "m")
+        val c = client(addressGoneAfterMs = 0)
+        c.connect(gone) { emptyMap() }
+        val st = withTimeout(5_000) { c.status.first { it is Conn.Unreachable && it.addressGone } }
+        assertTrue((st as Conn.Unreachable).addressGone)
+        c.close()
+    }
+
+    @Test fun refusedConnectionIsNotAnAddressChange() = runBlocking {
+        val c = client(addressGoneAfterMs = 0)
+        c.connect(Pairing("ws://127.0.0.1:1/v1", token, "Mac", "m")) { emptyMap() }
+        val st = withTimeout(5_000) { c.status.first { it is Conn.Unreachable && it.asleepLikely } }
+        assertEquals(false, (st as Conn.Unreachable).addressGone)
         c.close()
     }
 

@@ -34,10 +34,21 @@ enum class AskBefore { everything, risky, nothing }
 data class CliInfo(val id: String, val name: String, val installed: Boolean, val version: String? = null, val loggedIn: Boolean? = null)
 
 @Serializable
-data class AwakeStatus(val holding: Boolean = false, val lidSleepDisabled: Boolean = false)
+data class AwakeStatus(val holding: Boolean = false, val lidProtected: Boolean = false, val method: String? = null)
 
 @Serializable
-data class Machine(val id: String, val name: String, val clis: List<CliInfo> = emptyList(), val awake: AwakeStatus = AwakeStatus())
+data class TunnelStatus(val url: String? = null, val healthy: Boolean = false)
+
+@Serializable
+data class Machine(
+    val id: String,
+    val name: String,
+    val os: String = "mac",
+    val clis: List<CliInfo> = emptyList(),
+    val awake: AwakeStatus = AwakeStatus(),
+    val tunnel: TunnelStatus = TunnelStatus(),
+    val alarm: Boolean = false,
+)
 
 @Serializable
 data class PermOption(val optionId: String, val name: String, val kind: String)

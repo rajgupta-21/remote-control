@@ -42,6 +42,7 @@ class RcClient(
     private val scope: CoroutineScope,
     http: OkHttpClient,
     private val backoff: Backoff = Backoff(),
+    private val addressGoneAfterMs: Long = Constants.ADDRESS_GONE_AFTER_MS,
 ) {
     private val http = http.newBuilder().pingInterval(Constants.PING_INTERVAL_MS, TimeUnit.MILLISECONDS).build()
     private val _status = MutableStateFlow<Conn>(Conn.Unpaired)
@@ -98,25 +99,30 @@ class RcClient(
 
     private sealed interface SockEv {
         data class Text(val text: String) : SockEv
-        data class Closed(val code: Int, val failed: Boolean) : SockEv
+        data class Closed(val code: Int, val failed: Boolean, val hostGone: Boolean = false) : SockEv
         data object Opened : SockEv
     }
 
     private suspend fun run(p: Pairing, lastSeq: () -> Map<String, Long>) {
         var failures = 0
+        var goneSince: Long? = null
         while (true) {
             _status.value = if (failures == 0) Conn.Connecting else _status.value
             val events = Channel<SockEv>(Channel.UNLIMITED)
-            val req = Request.Builder().url("ws://${p.host}:${p.port}${Constants.WS_PATH}").build()
+            val req = Request.Builder().url(p.url).build()
             val ws = http.newWebSocket(req, object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) { events.trySend(SockEv.Opened) }
                 override fun onMessage(webSocket: WebSocket, text: String) { events.trySend(SockEv.Text(text)) }
                 override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(code, null) }
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { events.trySend(SockEv.Closed(code, false)) }
-                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { events.trySend(SockEv.Closed(-1, true)) }
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    val gone = t is java.net.UnknownHostException || response?.code == Constants.HTTP_TUNNEL_GONE
+                    events.trySend(SockEv.Closed(-1, true, gone))
+                }
             })
             socket = ws
             var rejected = false
+            var hostGone = false
             var helloSentAt = 0L
             val helloId = ids.incrementAndGet()
             try {
@@ -149,6 +155,7 @@ class RcClient(
                         }
                         is SockEv.Closed -> {
                             if (ev.code == Constants.CLOSE_UNAUTHORIZED) rejected = true
+                            hostGone = ev.hostGone
                             break
                         }
                     }
@@ -163,9 +170,13 @@ class RcClient(
                 return
             }
             failures++
+            val now = System.currentTimeMillis()
+            val prev = _status.value as? Conn.Unreachable
+            goneSince = if (hostGone) goneSince ?: now else null
             _status.value = Conn.Unreachable(
-                since = (_status.value as? Conn.Unreachable)?.since ?: System.currentTimeMillis(),
+                since = prev?.since ?: now,
                 asleepLikely = failures >= Constants.ASLEEP_AFTER_FAILURES,
+                addressGone = goneSince?.let { now - it >= addressGoneAfterMs } ?: false,
             )
             delay(backoff.next())
         }

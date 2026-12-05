@@ -58,13 +58,16 @@ fun SettingsScreen(state: AppState, onPair: () -> Unit) {
             val (sub, dot) = when (val c = state.conn) {
                 is Conn.Online -> "Connected · ${c.latencyMs ?: "–"} ms" to SessionState.done
                 Conn.Connecting -> "Connecting…" to SessionState.idle
-                is Conn.Unreachable -> (if (c.asleepLikely) "Laptop asleep" else "Can't reach it — is Tailscale on?") to SessionState.idle
+                is Conn.Unreachable -> (when { c.addressGone -> "Its address changed — run rc pair on the computer and scan again"; c.asleepLikely -> "Computer asleep"; else -> "Can't reach it" }) to SessionState.idle
                 is Conn.Rejected -> "Not paired anymore — pair again" to SessionState.error
                 Conn.Unpaired -> "No computer paired" to SessionState.idle
             }
             GroupItem(m?.name ?: "Your computer", subtitle = sub, leading = { RcIcon(R.drawable.ic_laptop) }, trailing = { StatusDot(dot) })
+            m?.tunnel?.url?.let { url ->
+                GroupItem("Cloudflare tunnel", subtitle = url.removePrefix("https://") + if (m.tunnel.healthy) "" else " · not reachable", divider = true)
+            }
             if (m != null) GroupItem(
-                if (m.awake.lidSleepDisabled) "Keeps running with the lid closed" else "Keep the lid open while tasks run",
+                if (m.awake.lidProtected) "Keeps running with the lid closed" else "Keep the lid open while tasks run",
                 subtitle = if (m.awake.holding) "Staying awake for active tasks" else "Sleeps normally when idle",
                 divider = true,
             )
