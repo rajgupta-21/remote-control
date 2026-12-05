@@ -39,8 +39,7 @@ class SettingsScreenTest {
             SettingsScreen(state(true), NotifyPrefs(), Appearance(), AskBefore.risky, onPair = {}, onNavigate = {}, onNotify = {}, onAppearance = { saved = it }, onAskDefault = {})
         }
         rule.onNodeWithText("Theme").performScrollTo().performClick()
-        // Robolectric routes injected touches in a Dialog window to the scrim; trigger the row's click action directly.
-        rule.onNodeWithText("Paper").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        rule.onNodeWithText("Paper").performClick()
         assertEquals(ThemePref.paper, saved?.theme)
     }
 

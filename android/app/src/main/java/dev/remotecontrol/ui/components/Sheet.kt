@@ -55,12 +55,12 @@ fun RcSheet(
         val slide = remember { Animatable(if (off) 0f else 1f) }
         LaunchedEffect(Unit) { if (!off) slide.animateTo(0f, tween(220)) }
         BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
-            Box(Modifier.fillMaxSize().background(Rc.scrim).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss))
+            Box(Modifier.fillMaxSize().background(Rc.scrim).clickable(remember { MutableInteractionSource() }, null, onClick = onDismiss))
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = maxHeight * maxHeightFraction)
                     .graphicsLayer { translationY = slide.value * size.height }
-                    .clip(RoundedCornerShape(topStart = Rc.sheetRadius, topEnd = Rc.sheetRadius)).background(Rc.raised)
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+                    .clip(RoundedCornerShape(Rc.sheetRadius)) // uniform corners: a partial-corner path also hit-tests as a path (and fails under Robolectric).background(Rc.raised)
+                    .clickable(remember { MutableInteractionSource() }, null) {}
                     .navigationBarsPadding(),
             ) {
                 Box(Modifier.fillMaxWidth().padding(top = 9.dp, bottom = 4.dp), contentAlignment = Alignment.Center) {
@@ -70,7 +70,7 @@ fun RcSheet(
                     Text(title, style = RcType.sheet16, modifier = Modifier.weight(1f))
                     IconBtn(R.drawable.ic_close, "Close", onDismiss)
                 }
-                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = Rc.gutter).padding(bottom = 14.dp), content = content)
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = Rc.gutter).padding(bottom = 14.dp)) { content() }
                 if (actions != null) ActionBar(content = actions)
             }
         }
