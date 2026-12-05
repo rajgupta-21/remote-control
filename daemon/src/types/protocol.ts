@@ -61,7 +61,7 @@ export type OsKind = 'mac' | 'linux' | 'wsl' | 'windows';
 export type AwakeMethod = 'pmset' | 'systemd-inhibit' | 'powercfg';
 export type AwakeStatus = { holding: boolean; lidProtected: boolean; method: AwakeMethod | null };
 export type TunnelStatus = { url: string | null; healthy: boolean };
-export type DevServer = { port: number; pid?: number; process: string; cwd?: string; project?: string; framework?: string; fromTerminal: boolean };
+export type DevServer = { port: number; pid?: number; process: string; cwd?: string; project?: string; framework?: string; fromTerminal: boolean; termId?: string };
 export type Machine = { id: string; name: string; os: OsKind; clis: CliInfo[]; awake: AwakeStatus; tunnel: TunnelStatus; alarm?: boolean; devServers?: DevServer[] };
 
 /** Contents of the QR code shown by `rc pair`. `url` is the WebSocket address, e.g. wss://x.trycloudflare.com/v1. */

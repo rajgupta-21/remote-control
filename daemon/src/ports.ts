@@ -7,7 +7,7 @@ import { join, sep } from 'node:path';
 import type { OsKind } from './types/index.ts';
 
 export type Listener = { port: number; pid: number; process: string };
-export type DevServer = { port: number; pid?: number; process: string; cwd?: string; project?: string; framework?: string; fromTerminal: boolean };
+export type DevServer = { port: number; pid?: number; process: string; cwd?: string; project?: string; framework?: string; fromTerminal: boolean; termId?: string };
 
 const uniq = (l: Listener[]) => [...new Map(l.map((x) => [x.port, x])).values()];
 
@@ -105,6 +105,7 @@ type PollerDeps = {
   /** Processes we started in our terminals (shell pids); a listener descending from one is "from terminal". */
   terminalPids: () => number[];
   parentOf: (pid: number) => Promise<number | undefined>;
+  termIdOf?: (shellPid: number) => string | undefined;
   probe?: (port: number) => Promise<boolean>;
   log?: (m: string) => void;
 };
@@ -133,24 +134,26 @@ export class DevServerPoller extends EventEmitter {
     for (const l of ls.filter((x) => x.pid !== process.pid).sort((a, b) => a.port - b.port)) {
       const cwd = await this.o.cwdOf(l.pid);
       const project = cwd ? inside(cwd, this.o.projects()) : undefined;
-      const fromTerminal = await this.descendsFrom(l.pid, new Set(this.o.terminalPids()));
+      const root = await this.descendsFrom(l.pid, new Set(this.o.terminalPids()));
+      const fromTerminal = root !== undefined;
       // A project folder alone isn't enough (adb, debuggers, databases live there too): it must also answer HTTP.
       if (!fromTerminal && !((project || DEV_RUNTIME.test(l.process)) && (await probe(l.port)))) continue;
-      out.push({ port: l.port, pid: l.pid || undefined, process: l.process, cwd, project, framework: cwd ? guessFramework(cwd) : undefined, fromTerminal });
+      out.push({ port: l.port, pid: l.pid || undefined, process: l.process, cwd, project, framework: cwd ? guessFramework(cwd) : undefined, fromTerminal, ...(root !== undefined && this.o.termIdOf?.(root) ? { termId: this.o.termIdOf(root) } : {}) });
     }
     const changed = JSON.stringify(out) !== JSON.stringify(this.current);
     this.current = out;
     if (changed) this.emit('change', out);
   }
 
-  private async descendsFrom(pid: number, roots: Set<number>): Promise<boolean> {
-    if (!roots.size || !pid) return false;
+  /** The terminal shell pid this process descends from, if any. */
+  private async descendsFrom(pid: number, roots: Set<number>): Promise<number | undefined> {
+    if (!roots.size || !pid) return undefined;
     let p: number | undefined = pid;
     for (let i = 0; i < 12 && p && p > 1; i++) {
-      if (roots.has(p)) return true;
+      if (roots.has(p)) return p;
       p = await this.o.parentOf(p);
     }
-    return false;
+    return undefined;
   }
 
   /** Poll every [ms] while [active] says a phone is connected. */

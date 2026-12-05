@@ -18,6 +18,9 @@ import { TerminalManager } from './terminals.ts';
 import { listScripts } from './scripts.ts';
 import { DevServerPoller, listListeners, cwdOf, parentOf } from './ports.ts';
 import { PORTS_POLL_MS } from './constants/index.ts';
+import { PreviewManager, cloudflaredTunnel, tcpListening } from './preview.ts';
+import { findCloudflared } from './tunnel.ts';
+import { rcHome } from './config.ts';
 import { whichBin } from './tunnel.ts';
 import type { CliAdapter, CliInfo, Config, Machine, OsKind, TunnelStatus } from './types/index.ts';
 import { AuthGuard, clientIp } from './authguard.ts';
@@ -37,7 +40,7 @@ import {
 } from './constants/index.ts';
 
 export { RcError };
-export type ServerDeps = { config: Config; sessions: SessionManager; awake: Awake; adapters: CliAdapter[]; os: OsKind; tunnel: () => TunnelStatus; terminals?: TerminalManager; ports?: DevServerPoller };
+export type ServerDeps = { config: Config; sessions: SessionManager; awake: Awake; adapters: CliAdapter[]; os: OsKind; tunnel: () => TunnelStatus; terminals?: TerminalManager; ports?: DevServerPoller; previews?: PreviewManager };
 export type Handler = (msg: any, ctx: ServerDeps) => Promise<object | void>;
 
 function codeOf(e: any): string {
@@ -103,9 +106,13 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     list: () => listListeners(deps.os), cwdOf: (pid) => cwdOf(pid, deps.os),
     projects: () => [...config.recentProjects, ...sessions.list().map((x) => x.cwd)],
     terminalPids: () => terms.pids(), parentOf: (pid) => parentOf(pid, deps.os),
+    termIdOf: (pid) => terms.list().find((t) => t.pid === pid && t.running)?.termId,
     log: (m) => console.error(m),
   });
-  const onPorts = () => { void broadcastMachine(); };
+  const previews = deps.previews ?? new PreviewManager({ tunnel: cloudflaredTunnel(findCloudflared(rcHome(), whichBin)), isListening: tcpListening });
+  const onPreviewNet = (previewId: string, entry: object) => broadcast({ type: 'event', sessionId: null, seq: 0, event: { kind: 'preview_net', previewId, entry } });
+  previews.on('net', onPreviewNet);
+  const onPorts = () => { void broadcastMachine(); void previews.check(); };
   ports.on('change', onPorts);
   ports.start(PORTS_POLL_MS, () => clients.size > 0);
   const broadcastMachine = async () => broadcast({ type: 'event', sessionId: null, seq: 0, event: { kind: 'machine', machine: await machine() } });
@@ -221,6 +228,10 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
       return { message: await repo.suggestMessage(s.cwd, (p) => a.oneShot!(p, s.cwd)) };
     },
     gitSwitch: async (m) => { const s = sess(m); await repo.switchBranch(s.cwd, String(m.name ?? '')); await sessions.refresh(s.id); },
+    previewOpen: async (m) => previews.open(Number(m.port)),
+    previewClose: async (m) => previews.close(String(m.previewId)),
+    previewNetDetail: async (m) => ({ entry: previews.netDetail(String(m.previewId), String(m.requestId)) }),
+    previewReplay: async (m) => ({ entry: await previews.replay(String(m.previewId), String(m.requestId)) }),
     listScripts: async (m) => listScripts(projectCwd(m)),
     termOpen: async (m) => ({ terminal: terms.open({ cwd: projectCwd(m), cmd: m.cmd ? String(m.cmd) : undefined, cols: Number(m.cols) || 80, rows: Number(m.rows) || 24, sessionId: m.sessionId ? String(m.sessionId) : undefined }) }),
     termInput: async (m) => terms.input(String(m.termId), String(m.data ?? '')),
@@ -353,6 +364,8 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
       clearInterval(sweeper);
       ports.stop();
       ports.off('change', onPorts);
+      previews.off('net', onPreviewNet);
+      await previews.stopAll();
       terms.killAll();
       sessions.off('activity', onActivity);
       wss.clients.forEach((ws) => ws.terminate());

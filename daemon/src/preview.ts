@@ -172,3 +172,100 @@ export class PreviewProxy extends EventEmitter {
     });
   }
 }
+
+// ---- previews per dev port ----
+import { spawn as nodeSpawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
+import { BadRequest, NotFound } from './errors.ts';
+import { parseQuickTunnelUrl } from './tunnel.ts';
+
+export type PreviewTunnel = { url: string; stop(): void };
+export type PreviewInfo = { previewId: string; port: number; url: string; cookie: string };
+type Entry = { port: number; proxy: PreviewProxy; tunnel: PreviewTunnel };
+
+/** `cloudflared tunnel --url` for a preview proxy; resolves with the public URL, fails after [timeoutMs]. */
+export function cloudflaredTunnel(bin: string | null, timeoutMs = 30_000, spawn = nodeSpawn) {
+  return (port: number): Promise<PreviewTunnel> => new Promise((resolve, reject) => {
+    if (!bin) return reject(new Error('cloudflared is not installed — run rc install'));
+    const child = spawn(bin, ['tunnel', '--url', `http://127.0.0.1:${port}`, '--no-autoupdate'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const stop = () => { try { child.kill('SIGTERM'); } catch { /* gone */ } };
+    const timer = setTimeout(() => { stop(); reject(new Error(`no tunnel address after ${timeoutMs / 1000} s`)); }, timeoutMs);
+    for (const s of [child.stdout, child.stderr]) if (s) createInterface({ input: s }).on('line', (l) => {
+      const url = parseQuickTunnelUrl(l);
+      if (url) { clearTimeout(timer); resolve({ url, stop }); }
+    });
+    child.on('error', (e) => { clearTimeout(timer); reject(e); });
+    child.on('exit', (c) => { clearTimeout(timer); reject(new Error(`cloudflared exited (${c})`)); });
+  });
+}
+
+export class PreviewManager extends EventEmitter {
+  private readonly byPort = new Map<number, Entry>();
+  private readonly opening = new Map<number, Promise<Entry>>();
+  private readonly o: { tunnel: (proxyPort: number) => Promise<PreviewTunnel>; isListening: (port: number) => Promise<boolean> };
+
+  constructor(o: { tunnel: (proxyPort: number) => Promise<PreviewTunnel>; isListening: (port: number) => Promise<boolean> }) {
+    super();
+    this.o = o;
+  }
+
+  private id(port: number) { return `p${port}`; }
+  list(): PreviewInfo[] { return [...this.byPort.values()].map((e) => ({ previewId: this.id(e.port), port: e.port, url: e.tunnel.url, cookie: e.proxy.cookie })); }
+
+  async open(port: number): Promise<PreviewInfo> {
+    if (!Number.isInteger(port) || port <= 0 || port > 65535 || !(await this.o.isListening(port))) throw new BadRequest(`nothing is listening on port ${port}`);
+    let e = this.byPort.get(port);
+    if (e) e.proxy.rotate();
+    else {
+      let p = this.opening.get(port);
+      if (!p) { p = this.start(port).finally(() => this.opening.delete(port)); this.opening.set(port, p); }
+      e = await p;
+    }
+    return { previewId: this.id(port), port, url: e.tunnel.url, cookie: e.proxy.cookie };
+  }
+
+  private async start(port: number): Promise<Entry> {
+    const proxy = new PreviewProxy({ target: port });
+    const pp = await proxy.start();
+    let tunnel: PreviewTunnel;
+    try { tunnel = await this.o.tunnel(pp); } catch (err: any) { await proxy.stop(); throw new Error(`couldn't open the preview tunnel: ${err?.message ?? err}`); }
+    proxy.on('net', (s: NetSummary) => this.emit('net', this.id(port), s));
+    const e = { port, proxy, tunnel };
+    this.byPort.set(port, e);
+    return e;
+  }
+
+  private must(previewId: string): Entry {
+    const e = [...this.byPort.values()].find((x) => this.id(x.port) === previewId);
+    if (!e) throw new NotFound('that preview is closed');
+    return e;
+  }
+
+  /** The viewer left; the preview keeps running so its address (and logins) stay stable. */
+  close(previewId: string): void { this.must(previewId); }
+  netDetail(previewId: string, requestId: string): NetRecord {
+    const r = this.must(previewId).proxy.get(requestId);
+    if (!r) throw new NotFound('that request is no longer in the list');
+    return r;
+  }
+  replay(previewId: string, requestId: string): Promise<NetRecord> { return this.must(previewId).proxy.replay(requestId); }
+
+  /** Stop previews whose dev server is gone. */
+  async check(): Promise<void> {
+    for (const e of [...this.byPort.values()]) if (!(await this.o.isListening(e.port))) await this.stopEntry(e);
+  }
+
+  private async stopEntry(e: Entry) { this.byPort.delete(e.port); e.tunnel.stop(); await e.proxy.stop(); this.emit('closed', this.id(e.port)); }
+  async stopAll(): Promise<void> { for (const e of [...this.byPort.values()]) await this.stopEntry(e); }
+}
+
+/** Is anything accepting TCP connections on 127.0.0.1:[port]? */
+export function tcpListening(port: number): Promise<boolean> {
+  return new Promise((res) => {
+    const s = connect(port, '127.0.0.1');
+    const done = (v: boolean) => { s.destroy(); res(v); };
+    s.setTimeout(500, () => done(false));
+    s.on('connect', () => done(true));
+    s.on('error', () => done(false));
+  });
+}

@@ -110,3 +110,29 @@ test('replay re-sends a captured request as a new entry; rotate invalidates the 
   p.rotate();
   assert.equal((await get(port, '/', { cookie: `rc_preview=${old}` })).status, 403);
 });
+
+import { PreviewManager } from '../src/preview.ts';
+
+test('manager: one proxy + tunnel per port, cookie rotates on reopen, stops when the port goes away', async () => {
+  const t = await target();
+  let tunnels = 0; const stopped: number[] = [];
+  let listening = true;
+  const m = new PreviewManager({ tunnel: async (p) => { tunnels++; return { url: `https://t${tunnels}.trycloudflare.com`, stop: () => stopped.push(p) }; }, isListening: async () => listening });
+  cleanups.push(() => m.stopAll());
+  const a = await m.open(t);
+  const b = await m.open(t);
+  assert.equal(tunnels, 1); assert.equal(a.url, b.url); assert.equal(a.previewId, b.previewId); assert.notEqual(a.cookie, b.cookie);
+  listening = false;
+  await m.check();
+  assert.equal(stopped.length, 1);
+  listening = true;
+  const c = await m.open(t);
+  assert.equal(tunnels, 2); assert.equal(c.url, 'https://t2.trycloudflare.com');
+});
+
+test('manager: nothing listening → bad request; tunnel failure → readable error and no leftover proxy', async () => {
+  const m = new PreviewManager({ tunnel: async () => { throw new Error('cloudflared not found'); }, isListening: async (p) => p !== 1 });
+  await assert.rejects(m.open(1), (e: any) => e.name === 'BadRequest');
+  await assert.rejects(m.open(4321), /couldn't open the preview tunnel: cloudflared not found/);
+  assert.equal(m.list().length, 0);
+});
