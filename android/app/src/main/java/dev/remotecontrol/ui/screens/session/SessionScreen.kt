@@ -59,6 +59,7 @@ fun sessionSubtitle(s: SessionSummary, clis: List<CliInfo>): String {
 fun sessionTabs(u: SessionUi): List<TabSpec> = listOf(
     TabSpec("chat", "Chat"),
     TabSpec("changes", "Changes", count = u.changes.count { it.fromSession }),
+    TabSpec("git", "Git"),
     TabSpec("files", "Files"),
     TabSpec("agents", "Agents", count = u.agents.size),
 )
@@ -108,7 +109,7 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit) {
     })
     diffAt?.let { path ->
         androidx.activity.compose.BackHandler { diffAt = null }
-        DiffScreen(id, s.changes, path, onClose = { diffAt = null }, onAsk = toChat, dock = dock)
+        DiffScreen(id, if (s.changes.any { it.path == path }) s.changes else listOf(dev.remotecontrol.model.ChangeFile(path, "M")), path, onClose = { diffAt = null }, onAsk = toChat, dock = dock)
         return
     }
     fileAt?.let { path ->
@@ -166,6 +167,10 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit) {
                     s, onAsk = { text -> draft = text; tab = "chat" }, onOpen = { diffAt = it },
                     onSendReview = { text -> tab = "chat"; Store.launch { Store.prompt(id, text); Store.clearComments(id) } },
                 )
+                "git" -> {
+                    val uri = androidx.compose.ui.platform.LocalUriHandler.current
+                    dev.remotecontrol.ui.screens.session.git.GitTab(id, agentName(sum.cli), onOpenDiff = { diffAt = it }, onAsk = toChat, onOpenUrl = { runCatching { uri.openUri(it) } })
+                }
                 "files" -> FilesTab(id, s.changes, onOpenFile = { p, l -> fileAt = p; fileLine = l }, onAsk = toChat, onAttach = mention)
                 "agents" -> AgentsTab(s)
             }

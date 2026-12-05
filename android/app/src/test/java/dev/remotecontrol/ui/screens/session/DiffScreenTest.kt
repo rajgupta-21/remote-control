@@ -43,7 +43,7 @@ class DiffScreenTest {
 
     @Test fun askOnAHunkPrefillsTheQuestion() {
         var asked = ""
-        rule.smallPhone { DiffScreen("s1", files, "src/lib/cart.ts", onClose = {}, onAsk = { asked = it }, loadDiff = load) }
+        rule.smallPhone { DiffScreen("s1", files, "src/lib/cart.ts", onClose = {}, onAsk = { asked = it }, loadDiff = load, parseOn = kotlinx.coroutines.Dispatchers.Unconfined) }
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Ask").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("Ask").performClick()
         assertEquals("In src/lib/cart.ts around line 12: ", asked)

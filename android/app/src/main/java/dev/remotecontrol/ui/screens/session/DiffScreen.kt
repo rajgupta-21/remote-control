@@ -71,6 +71,8 @@ fun DiffScreen(
     loadDiff: suspend (String) -> DiffReply = { Store.getDiff(id, it) },
     /** The session's approval dock, while an approval is waiting; it takes the place of the bottom bar. */
     dock: (@Composable () -> Unit)? = null,
+    /** Where parsing and word diff run; tests may pass a direct dispatcher. */
+    parseOn: kotlin.coroutines.CoroutineContext = Dispatchers.Default,
 ) {
     var index by rememberSaveable { mutableIntStateOf(files.indexOfFirst { it.path == startPath }.coerceAtLeast(0)) }
     var split by rememberSaveable { mutableIntStateOf(0) }
@@ -87,7 +89,7 @@ fun DiffScreen(
         value = DiffLoad.Loading
         value = try {
             val r = loadDiff(f.path)
-            DiffLoad.Ready(withContext(Dispatchers.Default) { prepareDiff(r.diff) }, r.truncated)
+            DiffLoad.Ready(withContext(parseOn) { prepareDiff(r.diff) }, r.truncated)
         } catch (e: Exception) { DiffLoad.Failed(e.message ?: "Couldn't load the diff") }
     }
     val list = rememberLazyListState()
