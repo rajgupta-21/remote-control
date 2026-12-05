@@ -76,6 +76,7 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit) {
     val sum = s.summary
     var tab by rememberSaveable { mutableStateOf("chat") }
     var draft by rememberSaveable { mutableStateOf("") }
+    var diffAt by rememberSaveable { mutableStateOf<String?>(null) }
     val outgoing = remember(id) { Store.outgoing(id) }
     var attaching by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
@@ -145,7 +146,7 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit) {
         Box(Modifier.fillMaxSize()) {
             when (tab) {
                 "chat" -> ChatTab(s)
-                "changes" -> ChangesTab(s, onAsk = { text -> draft = text; tab = "chat" })
+                "changes" -> ChangesTab(s, onAsk = { text -> draft = text; tab = "chat" }, onOpen = { diffAt = it })
                 "files" -> FilesTab(id)
                 "agents" -> AgentsTab(s)
             }

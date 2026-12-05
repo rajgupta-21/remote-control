@@ -30,7 +30,6 @@ import dev.remotecontrol.model.DiffReply
 import dev.remotecontrol.model.SessionUi
 import dev.remotecontrol.net.RcException
 import dev.remotecontrol.state.Store
-import dev.remotecontrol.ui.DiffView
 import dev.remotecontrol.ui.components.ButtonKind
 import dev.remotecontrol.ui.components.EmptyState
 import dev.remotecontrol.ui.components.Group
@@ -43,10 +42,9 @@ import dev.remotecontrol.ui.theme.Rc
 import dev.remotecontrol.ui.theme.RcType
 
 @Composable
-fun ChangesTab(s: SessionUi, onAsk: (String) -> Unit) {
+fun ChangesTab(s: SessionUi, onAsk: (String) -> Unit, onOpen: (String) -> Unit = {}) {
     val id = s.summary.id
     var otherHere by remember { mutableStateOf(false) }
-    val open = remember { mutableStateMapOf<String, DiffReply?>() }
     var confirmDiscard by remember { mutableStateOf(false) }
     var priorPaths by remember { mutableStateOf<List<String>?>(null) }
     var committing by remember { mutableStateOf(false) }
@@ -66,25 +64,14 @@ fun ChangesTab(s: SessionUi, onAsk: (String) -> Unit) {
             item {
                 if (s.changes.isNotEmpty()) Group {
                     (mine + others).forEachIndexed { i, f ->
-                        val isOpen = f.path in open
                         GroupItem(
                             f.path, mono = true, divider = i > 0,
                             subtitle = if (!f.fromSession) "Not from this session" else null,
                             titleColor = if (f.fromSession) Rc.text else Rc.faint,
-                            leading = { RcIcon(if (isOpen) R.drawable.ic_down else R.drawable.ic_chev) },
+                            leading = { RcIcon(R.drawable.ic_diff) },
                             trailing = { RatioBar(f.added, f.removed) },
-                            onClick = {
-                                if (isOpen) open.remove(f.path) else {
-                                    open[f.path] = null
-                                    Store.launch { open[f.path] = Store.getDiff(id, f.path) }
-                                }
-                            },
+                            onClick = { onOpen(f.path) },
                         )
-                        if (isOpen) {
-                            val d = open[f.path]
-                            if (d == null) Text("Loading…", style = RcType.small11_5, modifier = Modifier.padding(12.dp))
-                            else DiffView(d.diff, f.path, d.truncated) { line -> onAsk("In ${f.path} line $line: ") }
-                        }
                     }
                 }
             }

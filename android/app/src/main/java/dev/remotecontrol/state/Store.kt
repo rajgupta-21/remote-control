@@ -151,6 +151,22 @@ object Store {
             .onSuccess { r -> _state.update { it.copy(usage = r.days) } }
     }
 
+    suspend fun revertHunk(id: String, path: String, index: Int, hash: String) =
+        fire("revertHunk", obj("sessionId" to id, "path" to path, "hunk" to index, "hunkHash" to hash))
+
+    // ---- review (kept for the app's lifetime, per session) ----
+    private val _reviewed = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
+    val reviewed: StateFlow<Map<String, Set<String>>> = _reviewed
+    fun toggleReviewed(id: String, path: String) = _reviewed.update { m ->
+        val cur = m[id].orEmpty()
+        m + (id to if (path in cur) cur - path else cur + path)
+    }
+    private val _comments = MutableStateFlow<Map<String, List<ReviewComment>>>(emptyMap())
+    val comments: StateFlow<Map<String, List<ReviewComment>>> = _comments
+    fun addComment(id: String, c: ReviewComment) = _comments.update { it + (id to it[id].orEmpty() + c) }
+    fun removeComment(id: String, c: ReviewComment) = _comments.update { it + (id to it[id].orEmpty() - c) }
+    fun clearComments(id: String) = _comments.update { it - id }
+
     /** Fire-and-forget helper for UI callbacks; errors go to [errors]. */
     val errors = MutableStateFlow<String?>(null)
     fun launch(block: suspend () -> Unit) = scope.launch {
