@@ -101,14 +101,19 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit) {
     }
     val toChat: (String) -> Unit = { text -> draft = text; diffAt = null; fileAt = null; tab = "chat" }
     val mention: (String) -> Unit = { ref -> draft = (draft.trimEnd() + " @" + ref + " ").trimStart(); fileAt = null; tab = "chat" }
+    val dock: (@Composable () -> Unit)? = if (s.pending.isEmpty()) null else ({
+        ApprovalDock(s.pending, sum.project, agentName(sum.cli),
+            onAnswer = { rid, opt -> Store.launch { Store.answer(id, rid, opt) } },
+            onReplyInstead = { rid, reject, text -> Store.launch { Store.answer(id, rid, reject); if (text.isNotBlank()) Store.prompt(id, text) } })
+    })
     diffAt?.let { path ->
         androidx.activity.compose.BackHandler { diffAt = null }
-        DiffScreen(id, s.changes, path, onClose = { diffAt = null }, onAsk = toChat)
+        DiffScreen(id, s.changes, path, onClose = { diffAt = null }, onAsk = toChat, dock = dock)
         return
     }
     fileAt?.let { path ->
         androidx.activity.compose.BackHandler { fileAt = null }
-        FileViewScreen(id, path, fileLine, onClose = { fileAt = null }, onAsk = toChat, onAttach = mention)
+        FileViewScreen(id, path, fileLine, onClose = { fileAt = null }, onAsk = toChat, onAttach = mention, dock = dock)
         return
     }
 
@@ -130,10 +135,7 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit) {
         },
         bottom = {
           when {
-            s.pending.isNotEmpty() ->
-                ApprovalDock(s.pending, sum.project, agentName(sum.cli),
-                    onAnswer = { rid, opt -> Store.launch { Store.answer(id, rid, opt) } },
-                    onReplyInstead = { rid, reject, text -> Store.launch { Store.answer(id, rid, reject); if (text.isNotBlank()) Store.prompt(id, text) } })
+            dock != null -> dock()
             tab == "chat" || tab == "changes" ->
                 ChatComposer(
                     value = draft, onValueChange = { draft = it },

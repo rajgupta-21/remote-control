@@ -38,15 +38,19 @@ export async function branch(cwd: string): Promise<string | undefined> {
 
 type StatusEntry = { path: string; status: ChangeFile['status'] };
 
+/** Porcelain status prints repo-root paths; sessions may live in a subfolder, so limit to it and strip the prefix. */
 async function status(cwd: string): Promise<StatusEntry[]> {
-  const out = await git(cwd, ['status', '--porcelain=v1', '-z', '-uall']);
+  const [prefix, out] = await Promise.all([
+    git(cwd, ['rev-parse', '--show-prefix']).then((p) => p.trim()),
+    git(cwd, ['status', '--porcelain=v1', '-z', '-uall', '--', '.']),
+  ]);
   const parts = out.split('\0');
   const res: StatusEntry[] = [];
   for (let i = 0; i < parts.length; i++) {
     const p = parts[i];
     if (!p) continue;
     const xy = p.slice(0, 2);
-    const path = p.slice(3);
+    const path = p.slice(3).startsWith(prefix) ? p.slice(3 + prefix.length) : p.slice(3);
     let s: ChangeFile['status'] = 'M';
     if (xy === '??') s = '?';
     else if (xy.includes('R')) { s = 'R'; i++; } // skip the "from" path
@@ -66,9 +70,9 @@ async function numstat(cwd: string): Promise<Map<string, [number, number]>> {
   const m = new Map<string, [number, number]>();
   let out = '';
   try {
-    out = await git(cwd, ['diff', 'HEAD', '--numstat']);
+    out = await git(cwd, ['diff', 'HEAD', '--numstat', '--relative']);
   } catch {
-    out = (await git(cwd, ['diff', '--cached', '--numstat'])) + (await git(cwd, ['diff', '--numstat']));
+    out = (await git(cwd, ['diff', '--cached', '--numstat', '--relative'])) + (await git(cwd, ['diff', '--numstat', '--relative']));
   }
   for (const line of out.split('\n')) {
     const [a, r, ...rest] = line.split('\t');
@@ -151,6 +155,9 @@ export async function revertHunk(cwd: string, path: string, index: number, hash:
   const hunks = splitHunks((await diff(cwd, path)).diff);
   const h = hunks[index];
   if (!h || h.hash !== hash) throw new ConflictError('the file changed — reload the diff');
+  // A new file's diff is one hunk that adds it; `git apply -R` from a subfolder silently skips such paths.
+  const tracked = (await git(cwd, ['ls-files', '--', path])).trim() !== '';
+  if (!tracked && hunks.length === 1) return unlink(join(cwd, path));
   await git(cwd, ['apply', '-R', '--whitespace=nowarn', '-'], [0], h.text);
 }
 

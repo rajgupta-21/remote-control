@@ -64,3 +64,13 @@ for (const mode of ['rg', 'node'] as const) {
 test('a broken regex is a bad request, not a crash', async () => {
   await assert.rejects(grep(project(), '([', { regex: true }, null), /not a valid regular expression/);
 });
+
+test('the built-in grep keeps the daemon responsive while it scans', async () => {
+  const d = mkdtempSync(join(tmpdir(), 'rc-grep-busy-'));
+  const body = 'nothing to see here, just a long line of filler text\n'.repeat(15000);
+  for (let i = 0; i < 100; i++) writeFileSync(join(d, `f${i}.txt`), body);
+  let fired = false;
+  setTimeout(() => { fired = true; }, 20);
+  await grep(d, 'needle', {}, null);
+  assert.ok(fired, 'a 20 ms timer could not run while the scan was going: the event loop was blocked');
+});

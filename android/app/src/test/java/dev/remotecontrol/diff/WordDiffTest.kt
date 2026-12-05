@@ -36,6 +36,13 @@ class WordDiffTest {
         assertEquals("8a3500f1adc1d65db9d6f2d11da0c9f52b32f61f", hunkHash(h))
     }
 
+    @Test fun crlfHunkHashMatchesTheDaemon() {
+        // daemon splitHunks keeps the \r in the hashed text; the text shown to the person has it stripped
+        val h = parseDiff("diff --git a/x b/x\r\n--- a/x\r\n+++ b/x\r\n@@ -1,3 +1,3 @@ f\r\n a\r\n-b\r\n+B\r\n c\r\n").single()
+        assertEquals("f7a08614b70cf0d6a4baba03256e1e2ce3e27311", hunkHash(h))
+        assertEquals(listOf("a", "b", "B", "c"), h.lines.map { it.text })
+    }
+
     @Test fun crlfIsStripped() {
         val h = parseDiff("@@ -1,2 +1,2 @@\r\n-a\r\n+b\r\n c\r\n").single()
         assertEquals(listOf("a", "b", "c"), h.lines.map { it.text })

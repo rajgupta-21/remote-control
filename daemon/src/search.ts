@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
-import { closeSync, openSync, readFileSync, readSync, readdirSync, statSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
+import { open, readFile, stat } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import { BadRequest } from './errors.ts';
@@ -122,17 +123,21 @@ async function grepNode(cwd: string, q: string, o: { regex?: boolean; caseSensit
   for (const path of await listProjectFiles(cwd)) {
     if (Date.now() - started > GREP_TIMEOUT_MS) return { matches, truncated: true };
     const abs = join(cwd, path);
+    // async reads: a search without ripgrep must not stall every session's stream and approvals
+    let text: string;
     try {
-      if (statSync(abs).size > GREP_MAX_FILE_BYTES) continue;
-      const fd = openSync(abs, 'r');
-      const head = Buffer.alloc(BINARY_SNIFF_BYTES);
-      const n = readSync(fd, head, 0, head.length, 0);
-      closeSync(fd);
-      if (head.subarray(0, n).includes(0)) continue;
+      if ((await stat(abs)).size > GREP_MAX_FILE_BYTES) continue;
+      const fh = await open(abs, 'r');
+      try {
+        const head = Buffer.alloc(BINARY_SNIFF_BYTES);
+        const { bytesRead } = await fh.read(head, 0, head.length, 0);
+        if (head.subarray(0, bytesRead).includes(0)) continue;
+      } finally { await fh.close(); }
+      text = await readFile(abs, 'utf8');
     } catch {
       continue;
     }
-    const lines = readFileSync(abs, 'utf8').split('\n');
+    const lines = text.split('\n');
     let inFile = 0;
     for (let i = 0; i < lines.length && inFile < 20; i++) {
       const l = lines[i];

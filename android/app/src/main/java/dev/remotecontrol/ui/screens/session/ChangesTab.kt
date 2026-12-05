@@ -100,6 +100,22 @@ fun ChangesTab(s: SessionUi, onAsk: (String) -> Unit, onOpen: (String) -> Unit =
                 }
                 if (otherHere) Text("Another session is working in this folder.", style = RcType.small11_5.copy(color = Rc.amber), modifier = Modifier.padding(horizontal = Rc.gutter, vertical = 4.dp))
             }
+            if (comments.isNotEmpty()) item {
+                Text("Review comments", style = RcType.small11_5.copy(color = Rc.faint), modifier = Modifier.padding(start = Rc.gutter + 4.dp, top = 12.dp, bottom = 4.dp))
+                Group {
+                    comments.forEachIndexed { i, c ->
+                        val where = "${c.path.substringAfterLast('/')}:${c.line}"
+                        if (i > 0) Box(Modifier.fillMaxWidth().padding(start = 12.dp).height(1.dp).background(Rc.hair))
+                        Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                                Text(where, style = RcType.mono10.copy(color = Rc.faint))
+                                Text(c.text, style = RcType.body12_5, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                            }
+                            dev.remotecontrol.ui.components.IconBtn(R.drawable.ic_x, "Remove comment on $where", { Store.removeComment(id, c) }, tint = Rc.faint)
+                        }
+                    }
+                }
+            }
             if (shown.isEmpty()) item { EmptyState("No changes yet.") }
             groupByFolder(shown).forEach { (folder, fs) ->
                 item {
@@ -113,11 +129,11 @@ fun ChangesTab(s: SessionUi, onAsk: (String) -> Unit, onOpen: (String) -> Unit =
                 }
             }
         }
-        if (mine.isNotEmpty()) ActionBar {
-            RcButton("Discard", ButtonKind.Ghost, Modifier.weight(1f)) { confirmDiscard = true }
+        if (mine.isNotEmpty() || comments.isNotEmpty()) ActionBar {
+            if (mine.isNotEmpty()) RcButton("Discard", ButtonKind.Ghost, Modifier.weight(1f)) { confirmDiscard = true }
             if (comments.isEmpty()) RcButton("Commit ${mine.size} files", ButtonKind.Primary, Modifier.weight(1.4f)) { committing = true }
             else {
-                RcButton("Commit", ButtonKind.Ghost, Modifier.weight(1f)) { committing = true }
+                if (mine.isNotEmpty()) RcButton("Commit", ButtonKind.Ghost, Modifier.weight(1f)) { committing = true }
                 RcButton("Send review (${comments.size})", ButtonKind.Primary, Modifier.weight(1.6f)) { onSendReview(reviewPrompt(comments)) }
             }
         }

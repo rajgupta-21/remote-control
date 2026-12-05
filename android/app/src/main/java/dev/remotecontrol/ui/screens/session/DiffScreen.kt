@@ -69,6 +69,8 @@ fun DiffScreen(
     onClose: () -> Unit,
     onAsk: (String) -> Unit,
     loadDiff: suspend (String) -> DiffReply = { Store.getDiff(id, it) },
+    /** The session's approval dock, while an approval is waiting; it takes the place of the bottom bar. */
+    dock: (@Composable () -> Unit)? = null,
 ) {
     var index by rememberSaveable { mutableIntStateOf(files.indexOfFirst { it.path == startPath }.coerceAtLeast(0)) }
     var split by rememberSaveable { mutableIntStateOf(0) }
@@ -102,13 +104,14 @@ fun DiffScreen(
     }
 
     RcScreen(
+        maxBottomFraction = if (dock != null) APPROVAL_BOTTOM_FRACTION else 0.45f,
         header = {
             Column {
                 BackRow(f.path.substringAfterLast('/'), diffSubtitle(f, i, files.size), onClose)
                 Segmented(listOf("Unified", "Split"), split, Modifier.padding(horizontal = Rc.gutter, vertical = 4.dp)) { split = it }
             }
         },
-        bottom = {
+        bottom = dock ?: {
             ActionBar {
                 IconBtn(R.drawable.ic_left, "Previous file", { if (i > 0) index = i - 1 }, tint = if (i > 0) Rc.soft else Rc.faint)
                 RcButton(if (isReviewed) "Reviewed" else "Mark reviewed", ButtonKind.Ghost, Modifier.weight(1f), icon = if (isReviewed) R.drawable.ic_check else null) { Store.toggleReviewed(id, f.path) }

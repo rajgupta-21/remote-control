@@ -155,3 +155,42 @@ test('fileLog lists commits newest first and follows renames', async () => {
   assert.deepEqual(log.map((c) => c.subject), ['edit', 'rename', 'create']);
   assert.ok(log[0].time > 0);
 });
+
+test('splitHunks keeps \\r in the hash (the phone pins the same value in WordDiffTest)', () => {
+  const h = splitHunks('diff --git a/x b/x\r\n--- a/x\r\n+++ b/x\r\n@@ -1,3 +1,3 @@ f\r\n a\r\n-b\r\n+B\r\n c\r\n')[0];
+  assert.equal(h.hash, 'f7a08614b70cf0d6a4baba03256e1e2ce3e27311');
+});
+
+function subRepo(): { d: string; sub: string } {
+  const d = repo();
+  const sub = join(d, 'pkg');
+  execFileSync('mkdir', ['-p', sub]);
+  writeFileSync(join(sub, 'f.txt'), 'one\ntwo\n');
+  execFileSync('git', ['add', '.'], { cwd: d });
+  execFileSync('git', ['commit', '-qm', 'pkg'], { cwd: d });
+  writeFileSync(join(sub, 'f.txt'), 'one\nTWO\n');
+  writeFileSync(join(d, 'a.txt'), 'outside the session folder\n');
+  return { d, sub };
+}
+
+test('changes in a subfolder session are relative to that folder and only cover it', async () => {
+  const { sub } = subRepo();
+  const cs = await changes(sub, new Set(['f.txt']), new Set());
+  assert.deepEqual(cs.map((c) => [c.path, c.added, c.removed, c.fromSession]), [['f.txt', 1, 1, true]]);
+  assert.match((await diff(sub, cs[0].path)).diff, /\+TWO/);
+});
+
+test('reverting the only hunk of a new file in a subfolder session removes the file', async () => {
+  const { sub } = subRepo();
+  writeFileSync(join(sub, 'u.txt'), 'new\n');
+  const [h] = splitHunks((await diff(sub, 'u.txt')).diff);
+  await revertHunk(sub, 'u.txt', 0, h.hash);
+  assert.equal(existsSync(join(sub, 'u.txt')), false);
+});
+
+test('reverting a hunk in a subfolder session changes the file', async () => {
+  const { sub } = subRepo();
+  const [h] = splitHunks((await diff(sub, 'f.txt')).diff);
+  await revertHunk(sub, 'f.txt', 0, h.hash);
+  assert.equal((await import('node:fs')).readFileSync(join(sub, 'f.txt'), 'utf8'), 'one\ntwo\n');
+});

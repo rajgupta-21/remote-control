@@ -45,4 +45,15 @@ class ChangesTabTest {
         rule.onNodeWithText("Send review (2)").performClick()
         assertEquals("Review comments:\n- src/lib/cart.ts:12 — use cents\n- src/app/page.tsx:3 — rename", sent)
     }
+
+    @Test fun commentsStaySendableAndRemovableWhenNoSessionFilesAreLeft() {
+        Store.addComment("c-strand", ReviewComment("src/lib/cart.ts", 12, "use cents"))
+        Store.addComment("c-strand", ReviewComment("src/lib/cart.ts", 14, "typo"))
+        val committed = ui("c-strand").copy(changes = emptyList())
+        rule.smallPhone { ChangesTab(committed, onAsk = {}) }
+        rule.onNodeWithText("Send review (2)").assertIsDisplayed()
+        rule.onNodeWithText("use cents", substring = true).assertIsDisplayed()
+        rule.onNodeWithContentDescription("Remove comment on cart.ts:14").performClick()
+        rule.onNodeWithText("Send review (1)").assertIsDisplayed()
+    }
 }

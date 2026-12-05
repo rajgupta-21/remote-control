@@ -1,6 +1,8 @@
 package dev.remotecontrol.ui.screens.session
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -11,6 +13,8 @@ import dev.remotecontrol.model.ChangeFile
 import dev.remotecontrol.model.SessionState
 import dev.remotecontrol.model.SessionSummary
 import dev.remotecontrol.model.SessionUi
+import dev.remotecontrol.model.PermOption
+import dev.remotecontrol.model.PermissionRequest
 import dev.remotecontrol.ui.components.smallPhone
 import org.junit.Rule
 import org.junit.Test
@@ -32,5 +36,18 @@ class SessionOverlaysTest {
         rule.onNodeWithText("Changes", substring = true).performClick()
         rule.onNodeWithText("cart.ts").performClick()
         rule.onNodeWithText("Mark reviewed").assertIsDisplayed()
+    }
+
+    @Test fun anApprovalArrivingWhileReadingADiffIsShown() {
+        val opts = listOf(PermOption("allow", "Allow", "allow_once"), PermOption("reject", "Deny", "reject_once"))
+        val u = state.sessions.getValue("o1")
+        val pending = state.copy(sessions = mapOf("o1" to u.copy(pending = listOf(PermissionRequest("r1", "t1", "npm test", "execute", "npm test", opts)))))
+        var st by androidx.compose.runtime.mutableStateOf(state)
+        rule.smallPhone { SessionScreen(st, "o1", onBack = {}) }
+        rule.onNodeWithText("Changes", substring = true).performClick()
+        rule.onNodeWithText("cart.ts").performClick()
+        st = pending
+        rule.onNodeWithText("Allow").assertIsDisplayed()
+        rule.onNodeWithText("Mark reviewed").assertDoesNotExist()
     }
 }

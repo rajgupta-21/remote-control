@@ -64,6 +64,8 @@ fun FileViewScreen(
     onAsk: (String) -> Unit,
     onAttach: (String) -> Unit,
     source: FileSource = remember(id) { StoreFiles(id) },
+    /** The session's approval dock, while an approval is waiting; it takes the place of the selection bar. */
+    dock: (@Composable () -> Unit)? = null,
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var anchor by rememberSaveable(path) { mutableStateOf<Int?>(null) }
@@ -75,13 +77,14 @@ fun FileViewScreen(
     val lines = remember(read) { read?.getOrNull()?.text?.lines().orEmpty() }
 
     RcScreen(
+        maxBottomFraction = if (dock != null) APPROVAL_BOTTOM_FRACTION else 0.45f,
         header = {
             Column {
                 TopBar(path.substringAfterLast('/'), subtitle = path, onBack = onClose)
                 Segmented(listOf("Code", "Changes", "Blame", "History"), tab, Modifier.padding(horizontal = Rc.gutter, vertical = 4.dp)) { tab = it }
             }
         },
-        bottom = if (tab == 0 && sel != null) ({
+        bottom = dock ?: if (tab == 0 && sel != null) ({
             ActionBar {
                 RcButton("Ask about ${linesLabel(sel)}", ButtonKind.Primary, Modifier.weight(1f)) { onAsk("In $path ${linesLabel(sel)}: ") }
                 RcButton("@ in chat", ButtonKind.Ghost) { onAttach("$path:${sel.first}-${sel.last}") }

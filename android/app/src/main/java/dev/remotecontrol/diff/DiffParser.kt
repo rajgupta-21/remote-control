@@ -14,17 +14,19 @@ fun parseDiff(unified: String): List<Hunk> {
     var raw = ArrayList<String>()
     var o = 0
     var n = 0
-    val all = unified.split('\n').map { it.removeSuffix("\r") }.let { if (it.lastOrNull() == "") it.dropLast(1) else it }
-    for (line in all) {
+    // raw keeps any \r so hunkHash matches the daemon (which hashes the bytes git printed); display text drops it
+    val all = unified.split('\n').let { if (it.lastOrNull() == "") it.dropLast(1) else it }
+    for (rawLine in all) {
+        val line = rawLine.removeSuffix("\r")
         val m = HUNK.matchEntire(line)
         if (m != null) {
             header?.let { out += Hunk(it, lines, raw.joinToString("\n")) }
-            header = line; lines = ArrayList(); raw = arrayListOf(line)
+            header = line; lines = ArrayList(); raw = arrayListOf(rawLine)
             o = m.groupValues[1].toInt(); n = m.groupValues[2].toInt()
             continue
         }
         if (header == null) continue
-        raw += line
+        raw += rawLine
         if (line.startsWith("\\")) continue
         when {
             line.startsWith("+") -> lines += DLine(LineType.Add, null, n++, line.substring(1))
