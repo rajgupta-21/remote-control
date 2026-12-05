@@ -77,6 +77,8 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit) {
     var tab by rememberSaveable { mutableStateOf("chat") }
     var draft by rememberSaveable { mutableStateOf("") }
     var diffAt by rememberSaveable { mutableStateOf<String?>(null) }
+    var fileAt by rememberSaveable { mutableStateOf<String?>(null) }
+    var fileLine by rememberSaveable { mutableStateOf<Int?>(null) }
     val outgoing = remember(id) { Store.outgoing(id) }
     var attaching by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
@@ -96,6 +98,18 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit) {
         outgoing.clear()
         Store.launch { Store.prompt(id, t, atts) }
         Unit
+    }
+    val toChat: (String) -> Unit = { text -> draft = text; diffAt = null; fileAt = null; tab = "chat" }
+    val mention: (String) -> Unit = { ref -> draft = (draft.trimEnd() + " @" + ref + " ").trimStart(); fileAt = null; tab = "chat" }
+    diffAt?.let { path ->
+        androidx.activity.compose.BackHandler { diffAt = null }
+        DiffScreen(id, s.changes, path, onClose = { diffAt = null }, onAsk = toChat)
+        return
+    }
+    fileAt?.let { path ->
+        androidx.activity.compose.BackHandler { fileAt = null }
+        FileViewScreen(id, path, fileLine, onClose = { fileAt = null }, onAsk = toChat, onAttach = mention)
+        return
     }
 
     RcScreen(
@@ -150,7 +164,7 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit) {
                     s, onAsk = { text -> draft = text; tab = "chat" }, onOpen = { diffAt = it },
                     onSendReview = { text -> tab = "chat"; Store.launch { Store.prompt(id, text); Store.clearComments(id) } },
                 )
-                "files" -> FilesTab(id)
+                "files" -> FilesTab(id, s.changes, onOpenFile = { p, l -> fileAt = p; fileLine = l }, onAsk = toChat, onAttach = mention)
                 "agents" -> AgentsTab(s)
             }
         }

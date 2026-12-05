@@ -151,6 +151,10 @@ object Store {
             .onSuccess { r -> _state.update { it.copy(usage = r.days) } }
     }
 
+    suspend fun searchFiles(id: String, q: String) = call("searchFiles", dev.remotecontrol.model.SearchReply.serializer(), obj("sessionId" to id, "query" to q)).files.map { it.path }
+    suspend fun grep(id: String, q: String) = call("grep", dev.remotecontrol.model.GrepReply.serializer(), obj("sessionId" to id, "query" to q))
+    suspend fun blame(id: String, path: String) = call("gitBlame", dev.remotecontrol.model.BlameReply.serializer(), obj("sessionId" to id, "path" to path)).lines
+    suspend fun fileLog(id: String, path: String) = call("gitFileLog", dev.remotecontrol.model.FileLogReply.serializer(), obj("sessionId" to id, "path" to path)).commits
     suspend fun revertHunk(id: String, path: String, index: Int, hash: String) =
         fire("revertHunk", obj("sessionId" to id, "path" to path, "hunk" to index, "hunkHash" to hash))
 

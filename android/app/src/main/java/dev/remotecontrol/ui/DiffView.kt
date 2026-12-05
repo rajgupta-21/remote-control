@@ -84,7 +84,8 @@ fun prepareDiff(diff: String): List<HunkUi> = parseDiff(diff).mapIndexed { i, h 
 
 /** What the person can do from a diff. Line numbers are new-file numbers (old for removed lines). */
 class DiffActions(
-    val onRevert: (HunkUi) -> Unit,
+    /** Null hides the Revert link (e.g. in the file viewer). */
+    val onRevert: ((HunkUi) -> Unit)?,
     val onAskHunk: (HunkUi) -> Unit,
     val onAskLine: (Int) -> Unit,
     val onComment: (Int) -> Unit,
@@ -108,7 +109,7 @@ private fun HunkHeader(h: HunkUi, a: DiffActions) {
             style = RcType.mono10.copy(color = Rc.faint), maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).padding(vertical = 6.dp),
         )
-        HeaderLink("Revert") { a.onRevert(h) }
+        a.onRevert?.let { r -> HeaderLink("Revert") { r(h) } }
         HeaderLink("Ask") { a.onAskHunk(h) }
     }
 }
