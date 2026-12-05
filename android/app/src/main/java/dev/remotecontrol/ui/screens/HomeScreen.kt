@@ -32,6 +32,7 @@ import dev.remotecontrol.ui.components.EmptyState
 import dev.remotecontrol.ui.components.Group
 import dev.remotecontrol.ui.components.GroupItem
 import dev.remotecontrol.ui.components.RcIcon
+import dev.remotecontrol.ui.components.IconBtn
 import dev.remotecontrol.ui.components.RcScreen
 import dev.remotecontrol.ui.components.SectionTitle
 import dev.remotecontrol.ui.components.StatusDot
@@ -51,7 +52,7 @@ fun connDot(c: Conn): SessionState = when (c) {
 }
 
 @Composable
-fun HomeScreen(state: AppState, lastProject: String?, lastTool: String?, onOpen: (String) -> Unit, onNewSession: () -> Unit, onNavigate: (Tab) -> Unit) {
+fun HomeScreen(state: AppState, lastProject: String?, lastTool: String?, onOpen: (String) -> Unit, onNewSession: () -> Unit, onNavigate: (Tab) -> Unit, onSearch: () -> Unit = {}) {
     val m = homeModel(state)
     RcScreen(
         header = {
@@ -59,6 +60,8 @@ fun HomeScreen(state: AppState, lastProject: String?, lastTool: String?, onOpen:
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(m.machineName ?: "Your computer", style = RcType.sheet16.copy(fontSize = RcType.sheet16.fontSize * 1.06f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     StatusDot(connDot(m.conn))
+                    androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                    IconBtn(R.drawable.ic_search, "Search", onSearch)
                 }
                 Text(homeSubline(state.machine, m.conn), style = RcType.small11_5, maxLines = 2)
             }

@@ -70,7 +70,7 @@ fun sessionTabs(u: SessionUi): List<TabSpec> = listOf(
 fun agentName(cli: String): String = when (cli) { "claude" -> "Claude"; "kiro" -> "kiro"; else -> "the agent" }
 
 @Composable
-fun SessionScreen(state: AppState, id: String, onBack: () -> Unit) {
+fun SessionScreen(state: AppState, id: String, onBack: () -> Unit, onSearch: (String) -> Unit = {}) {
     val s = state.sessions[id]
     if (s == null) {
         RcScreen(header = { TopBar("Session", onBack = onBack) }) { EmptyState("This session is no longer on your computer.") }
@@ -103,6 +103,15 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit) {
         Store.launch { Store.prompt(id, t, atts) }
         Unit
     }
+    LaunchedEffect(id) {
+        Store.paletteRequest.collect { a ->
+            when (a) {
+                is dev.remotecontrol.ui.palette.PaletteAction.OpenTab -> if (a.sessionId == id) { diffAt = null; fileAt = null; commitAt = null; tab = a.tab; Store.paletteRequest.value = null }
+                is dev.remotecontrol.ui.palette.PaletteAction.OpenFile -> if (a.sessionId == id) { fileAt = a.path; fileLine = null; Store.paletteRequest.value = null }
+                else -> Unit
+            }
+        }
+    }
     val toChat: (String) -> Unit = { text -> draft = text; diffAt = null; fileAt = null; tab = "chat" }
     val mention: (String) -> Unit = { ref -> draft = (draft.trimEnd() + " @" + ref + " ").trimStart(); fileAt = null; tab = "chat" }
     val dock: (@Composable () -> Unit)? = if (s.pending.isEmpty()) null else ({
@@ -131,6 +140,7 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit) {
         header = {
             Column {
                 TopBar(sum.title, subtitle = sessionSubtitle(sum, state.machine?.clis.orEmpty()), onBack = onBack) {
+                    IconBtn(R.drawable.ic_search, "Search", { onSearch(id) })
                     Box {
                         IconBtn(R.drawable.ic_more, "More", { menu = true })
                         DropdownMenu(menu, { menu = false }, containerColor = Rc.raised2) {

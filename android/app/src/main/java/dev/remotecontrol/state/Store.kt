@@ -89,6 +89,11 @@ object Store {
         scope.launch(Dispatchers.Main) { terminals.onHello(h.terminals); h.terminals.forEach { t -> terminals.requestReplay(t.termId) } }
     }
 
+    suspend fun searchSessions(q: String) = call("searchSessions", dev.remotecontrol.ui.palette.SessionHitsReply.serializer(), obj("query" to q)).hits
+
+    /** A palette pick for the open session screen (switch tab, open a file). */
+    val paletteRequest = MutableStateFlow<dev.remotecontrol.ui.palette.PaletteAction?>(null)
+
     // ---- preview ----
     val previews = dev.remotecontrol.preview.PreviewState()
     /** Starting a quick tunnel can take up to the daemon's 30 s limit; wait a little longer than that. */
