@@ -1,10 +1,12 @@
 // Whole-repository git operations for the Git tab (status, staging, commit, remotes, stash, branches, history).
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { isAbsolute, join } from 'node:path';
 import { BadRequest, ConflictError, RcError } from './errors.ts';
 import { git, GIT_ENV } from './git.ts';
 import { DIFF_CAP, GIT_LOG_PAGE, GIT_NET_TIMEOUT_MS } from './constants/index.ts';
 
-export type RepoFile = { path: string; status: 'M' | 'A' | 'D' | 'R' | '?'; staged: boolean; added: number; removed: number };
+export type RepoFile = { path: string; status: 'M' | 'A' | 'D' | 'R' | '?' | 'U'; staged: boolean; added: number; removed: number };
 export type RepoStatus = {
   branch?: string; detached: boolean; upstream?: string; ahead: number; behind: number;
   hasRemote: boolean; hasCommits: boolean; files: RepoFile[];
@@ -28,6 +30,8 @@ async function untrackedLines(cwd: string, path: string): Promise<number> {
   return Number(out.split('\t')[0]) || 0;
 }
 
+const UNTRACKED_COUNT_CAP = 200;
+
 export async function repoStatus(cwd: string): Promise<RepoStatus> {
   const [prefix, out, remotes] = await Promise.all([
     git(cwd, ['rev-parse', '--show-prefix']).then((p) => p.trim()),
@@ -47,13 +51,20 @@ export async function repoStatus(cwd: string): Promise<RepoStatus> {
     else if (p.startsWith('# branch.ab ')) { const [a, b] = p.slice(12).split(' '); st.ahead = Math.abs(Number(a)); st.behind = Math.abs(Number(b)); }
     else if (p.startsWith('? ')) raw.push({ path: rel(p.slice(2)), x: '?', y: '?' });
     else if (p.startsWith('1 ')) { const f = p.split(' '); raw.push({ path: rel(f.slice(8).join(' ')), x: f[1][0], y: f[1][1] }); }
+    else if (p.startsWith('u ')) { const f = p.split(' '); raw.push({ path: rel(f.slice(10).join(' ')), x: 'U', y: '.' }); }
     else if (p.startsWith('2 ')) { const f = p.split(' '); raw.push({ path: rel(f.slice(9).join(' ')), x: f[1][0], y: f[1][1] }); i++; }
   }
   const [staged, work] = await Promise.all([numstat(cwd, ['--cached']), numstat(cwd, [])]);
   for (const r of raw) {
-    if (r.x === '?') { st.files.push({ path: r.path, status: '?', staged: false, added: await untrackedLines(cwd, r.path), removed: 0 }); continue; }
+    if (r.x === '?') { st.files.push({ path: r.path, status: '?', staged: false, added: 0, removed: 0 }); continue; }
+    if (r.x === 'U') { const [a, d] = work.get(r.path) ?? [0, 0]; st.files.push({ path: r.path, status: 'U', staged: false, added: a, removed: d }); continue; }
     if (r.x !== '.') { const [a, d] = staged.get(r.path) ?? [0, 0]; st.files.push({ path: r.path, status: code(r.x), staged: true, added: a, removed: d }); }
     if (r.y !== '.') { const [a, d] = work.get(r.path) ?? [0, 0]; st.files.push({ path: r.path, status: code(r.y), staged: false, added: a, removed: d }); }
+  }
+  // Counting lines costs one git spawn per untracked file: count the first few, in small parallel batches.
+  const untracked = st.files.filter((f) => f.status === '?').slice(0, UNTRACKED_COUNT_CAP);
+  for (let i = 0; i < untracked.length; i += 16) {
+    await Promise.all(untracked.slice(i, i + 16).map(async (f) => { f.added = await untrackedLines(cwd, f.path); }));
   }
   return st;
 }
@@ -144,7 +155,11 @@ export async function stash(cwd: string, action: 'push' | 'pop' | 'drop', ref?: 
   try {
     await git(cwd, ['stash', action, r]);
   } catch (e: any) {
-    if (action === 'pop') throw new ConflictError(firstLine(e.message) || "the stash doesn't apply cleanly — it was kept");
+    if (action === 'pop') {
+      const unmerged = (await git(cwd, ['diff', '--name-only', '--diff-filter=U'])).trim();
+      if (unmerged) await git(cwd, ['reset', '-q', '--merge']).catch(() => {});
+      throw new ConflictError(unmerged ? 'the stash conflicts with your changes — it was kept and nothing was changed' : firstLine(e.message) || "the stash doesn't apply cleanly — it was kept");
+    }
     throw e;
   }
 }
@@ -250,8 +265,17 @@ export async function show(cwd: string, sha: string) {
   return { commit, files, diff: truncated ? Buffer.from(patch).subarray(0, DIFF_CAP).toString('utf8').replace(/�+$/, '') : patch, truncated };
 }
 
+async function inProgress(cwd: string): Promise<boolean> {
+  for (const ref of ['CHERRY_PICK_HEAD', 'REVERT_HEAD', 'MERGE_HEAD']) {
+    if ((await git(cwd, ['rev-parse', '-q', '--verify', ref], [0, 1]).catch(() => '')).trim()) return true;
+  }
+  const seq = (await git(cwd, ['rev-parse', '--git-path', 'sequencer'])).trim();
+  return existsSync(isAbsolute(seq) ? seq : join(cwd, seq));
+}
+
 async function applyCommit(cwd: string, op: 'revert' | 'cherry-pick', sha: string): Promise<string> {
   checkSha(sha);
+  if (await inProgress(cwd)) throw new ConflictError('a merge, revert or cherry-pick is already in progress on the computer — finish or abort it there first');
   const parents = (await git(cwd, ['log', '-1', '--format=%P', sha, '--'])).trim().split(' ').filter(Boolean);
   try {
     await git(cwd, [op, '--no-edit', ...(parents.length > 1 ? ['-m', '1'] : []), sha]);

@@ -35,6 +35,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.remotecontrol.R
@@ -58,39 +59,47 @@ import kotlinx.coroutines.launch
 internal fun ageOf(unixSeconds: Long) = age(System.currentTimeMillis() - unixSeconds * 1000)
 
 private const val MAX_LANES = 6
+private val DEFAULT_BRANCHES = setOf("main", "master", "trunk", "develop")
 
 // ---------------- History ----------------
 
 @Composable
-fun GitHistoryPane(st: RepoStatus, source: GitSource, actions: GitActions, onAsk: (String) -> Unit, onOpenCommit: (String) -> Unit, onOpenUrl: (String) -> Unit, modifier: Modifier) {
+fun GitHistoryPane(st: RepoStatus, source: GitSource, actions: GitActions, reload: Int, onAsk: (String) -> Unit, onOpenCommit: (String) -> Unit, onOpenUrl: (String) -> Unit, modifier: Modifier) {
     val commits = remember { mutableStateListOf<LogCommit>() }
     var next by remember { mutableStateOf<String?>(null) }
     var loaded by remember { mutableStateOf(false) }
     var more by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) {
+    var busy by remember { mutableStateOf(false) }
+    LaunchedEffect(reload) {
+        more = null
         runCatching { source.log(null) }.onSuccess { commits.clear(); commits += it.commits; next = it.next }.onFailure { Store.errors.value = it.message }
         loaded = true
     }
     LaunchedEffect(more) {
         val c = more ?: return@LaunchedEffect
-        runCatching { source.log(c) }.onSuccess { commits += it.commits; next = it.next }
+        // pages are cut by position; a commit landing between loads can repeat one — keep the first copy
+        runCatching { source.log(c) }.onSuccess { r -> val seen = commits.mapTo(HashSet()) { it.sha }; commits += r.commits.filter { it.sha !in seen }; next = r.next }
+            .onFailure { Store.errors.value = it.message; more = null }
     }
     val rows = remember(commits.size) { layoutGraph(commits) }
-    LazyColumn(modifier.fillMaxWidth()) {
-        if (st.hasRemote && st.ahead > 0 && st.branch != null) item {
+    val prBranch = st.branch?.takeIf { st.hasRemote && !st.detached && it !in DEFAULT_BRANCHES && (st.upstream == null || st.ahead > 0) }
+    LazyColumn(modifier.fillMaxWidth().testTag("history")) {
+        if (prBranch != null) item {
             Row(Modifier.padding(horizontal = Rc.gutter, vertical = 6.dp).fillMaxWidth().background(Rc.accentWash, RoundedCornerShape(Rc.groupRadius)).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 RcIcon(R.drawable.ic_pr, tint = Rc.accent)
                 Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                    Text("${st.branch} is ${st.ahead} commit${if (st.ahead == 1) "" else "s"} ahead", style = RcType.label13, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (st.upstream == null) "$prBranch isn't on GitHub yet" else "$prBranch is ${st.ahead} commit${if (st.ahead == 1) "" else "s"} ahead", style = RcType.label13, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text("Push and open a pull request on GitHub", style = RcType.small11_5)
                 }
-                RcButton("Create PR") {
+                RcButton(if (busy) "Opening…" else "Create PR", enabled = !busy) {
+                    busy = true
                     scope.launch {
                         try { onOpenUrl(source.createPr()) } catch (e: RcException) {
                             val u = e.compareUrl
                             if (e.code == "unsupported" && u != null) onOpenUrl(u) else Store.errors.value = e.message
                         } catch (e: Exception) { Store.errors.value = e.message }
+                        busy = false
                     }
                 }
             }
@@ -116,7 +125,8 @@ private fun CommitRow(c: LogCommit, row: GraphRow?, prev: GraphRow?, actions: Gi
                 val step = 12.dp.toPx(); val x0 = 12.dp.toPx(); val cy = size.height / 2
                 fun x(l: Int) = x0 + minOf(l, MAX_LANES - 1) * step
                 val w = 1.5.dp.toPx()
-                prev?.edges?.forEach { (_, b) -> drawLine(line, Offset(x(b), 0f), Offset(x(b), cy), w) }
+                val here = row?.lane ?: 0
+                prev?.edges?.forEach { (_, b) -> if (row != null && b in row.ends) drawLine(line, Offset(x(b), 0f), Offset(x(here), cy), w) else drawLine(line, Offset(x(b), 0f), Offset(x(b), cy), w) }
                 row?.edges?.forEach { (a, b) -> drawLine(line, Offset(x(a), cy), Offset(x(b), size.height), w) }
                 drawCircle(if (c.refs.any { it.startsWith("HEAD") }) accent else line, 4.dp.toPx(), Offset(x(row?.lane ?: 0), cy))
             }

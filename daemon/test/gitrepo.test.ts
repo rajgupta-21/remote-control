@@ -244,3 +244,43 @@ test('suggestMessage sends the staged diff and cleans the reply', async () => {
   assert.match(seen, /\+TWO/);
   assert.equal(msg, 'fix: add two\n\nBody.');
 });
+
+test('fix: revert/cherry-pick refuses while another one is in progress and keeps its resolution', async () => {
+  const { d } = withRemote();
+  writeFileSync(join(d, 'a.txt'), 'two\n'); sh(d, 'commit', '-qam', 'two');
+  const two = sh(d, 'rev-parse', 'HEAD').trim();
+  await createBranch(d, 'x', 'HEAD~1');
+  writeFileSync(join(d, 'a.txt'), 'x side\n'); sh(d, 'commit', '-qam', 'x');
+  try { sh(d, 'cherry-pick', two); } catch { /* conflict expected */ }
+  writeFileSync(join(d, 'a.txt'), 'resolved by hand\n');
+  await assert.rejects(cherryPick(d, two), (e: any) => e.name === 'ConflictError' && /in progress/.test(e.message));
+  assert.equal(readFileSync(join(d, 'a.txt'), 'utf8'), 'resolved by hand\n');
+});
+
+test('fix: a conflicting stash pop restores the tree, keeps the stash, and says why', async () => {
+  const { d } = withRemote();
+  writeFileSync(join(d, 'a.txt'), 'stashed\n'); await stash(d, 'push');
+  writeFileSync(join(d, 'a.txt'), 'committed\n'); sh(d, 'commit', '-qam', 'c');
+  await assert.rejects(stash(d, 'pop', 'stash@{0}'), (e: any) => e.name === 'ConflictError' && /conflicts/.test(e.message));
+  assert.equal(readFileSync(join(d, 'a.txt'), 'utf8'), 'committed\n');
+  assert.equal((await stashes(d)).length, 1);
+});
+
+test('fix: unmerged files show in status', async () => {
+  const { d } = withRemote();
+  await createBranch(d, 'x');
+  writeFileSync(join(d, 'a.txt'), 'x\n'); sh(d, 'commit', '-qam', 'x');
+  await switchBranch(d, 'main');
+  writeFileSync(join(d, 'a.txt'), 'main\n'); sh(d, 'commit', '-qam', 'm');
+  try { sh(d, 'merge', 'x'); } catch { /* conflict */ }
+  const f = (await repoStatus(d)).files.find((x) => x.path === 'a.txt');
+  assert.equal(f?.status, 'U');
+});
+
+test('fix: line counts for untracked files are capped so huge untracked trees stay fast', async () => {
+  const d = fresh();
+  for (let i = 0; i < 260; i++) writeFileSync(join(d, `f${i}.txt`), 'x\n');
+  const s = await repoStatus(d);
+  assert.equal(s.files.length, 260);
+  assert.equal(s.files.filter((f) => f.added === 1).length, 200);
+});

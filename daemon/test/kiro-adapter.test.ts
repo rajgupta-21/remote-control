@@ -40,3 +40,8 @@ test('detect reports not installed when the binary is missing', async () => {
   });
   assert.deepEqual(await k.detect(), { id: 'kiro', name: 'kiro-cli', installed: false });
 });
+
+test('fix: on native Windows kiro has no one-shot (cmd.exe would split and run the prompt)', () => {
+  assert.equal(makeKiroAdapter({ platform: 'win32' }).oneShot, undefined);
+  assert.equal(typeof makeKiroAdapter({ platform: 'linux' }).oneShot, 'function');
+});

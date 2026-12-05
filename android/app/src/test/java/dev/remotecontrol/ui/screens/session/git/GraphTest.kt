@@ -28,4 +28,10 @@ class GraphTest {
         val rows = layoutGraph(listOf(c("x", "r"), c("y", "r"), c("r")))
         assertEquals(listOf(0, 1, 0), rows.map { it.lane })
     }
+
+    @Test fun fixALaneEndingAtAForkPointIsRecorded() {
+        val rows = layoutGraph(listOf(c("x", "r"), c("y", "r"), c("r")))
+        assertEquals(listOf(1), rows[2].ends)
+        assertTrue(rows[0].ends.isEmpty())
+    }
 }

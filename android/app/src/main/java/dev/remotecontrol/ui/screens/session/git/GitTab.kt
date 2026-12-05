@@ -69,7 +69,8 @@ fun GitTab(
 ) {
     var status by remember { mutableStateOf<Result<RepoStatus>?>(null) }
     var reload by remember { mutableIntStateOf(0) }
-    var pane by rememberSaveable { mutableIntStateOf(0) }
+    val ui = remember(id) { dev.remotecontrol.state.gitUi(id) }
+    var pane by ui::pane
     var creating by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(reload) { status = runCatching { source.status() } }
@@ -105,8 +106,8 @@ fun GitTab(
         }
         Segmented(listOf("Status", "History", "Branches", "Stashes"), pane, Modifier.padding(horizontal = Rc.gutter, vertical = 6.dp)) { pane = it }
         when (pane) {
-            0 -> GitStatusPane(st, agent, source, actions, onOpenDiff, Modifier.weight(1f))
-            1 -> GitHistoryPane(st, source, actions, onAsk, onOpenCommit, onOpenUrl, Modifier.weight(1f))
+            0 -> GitStatusPane(id, st, agent, source, actions, onOpenDiff, Modifier.weight(1f))
+            1 -> GitHistoryPane(st, source, actions, reload, onAsk, onOpenCommit, onOpenUrl, Modifier.weight(1f))
             2 -> GitBranchesPane(source, actions, reload, Modifier.weight(1f))
             else -> GitStashesPane(source, actions, reload, Modifier.weight(1f))
         }

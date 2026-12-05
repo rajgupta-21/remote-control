@@ -9,6 +9,10 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.longClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.remotecontrol.net.RcException
+import dev.remotecontrol.model.LogReply
+import dev.remotecontrol.model.RepoStatus
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollToIndex
 import dev.remotecontrol.ui.components.smallPhone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -23,7 +27,7 @@ class GitPanesTest {
     @get:Rule val rule = createComposeRule()
     private fun waitFor(t: String) = rule.waitUntil(5_000) { rule.onAllNodesWithText(t, substring = true).fetchSemanticsNodes().isNotEmpty() }
     private fun open(g: FakeGit, tab: String, onAsk: (String) -> Unit = {}, onUrl: (String) -> Unit = {}, onCommit: (String) -> Unit = {}) {
-        rule.smallPhone { GitTab("s1", "Claude", onOpenDiff = {}, onAsk = onAsk, onOpenCommit = onCommit, onOpenUrl = onUrl, source = g) }
+        rule.smallPhone { GitTab(java.util.UUID.randomUUID().toString(), "Claude", onOpenDiff = {}, onAsk = onAsk, onOpenCommit = onCommit, onOpenUrl = onUrl, source = g) }
         waitFor(tab)
         rule.onNodeWithText(tab).performClick()
     }
@@ -72,5 +76,36 @@ class GitPanesTest {
         rule.onNodeWithText("Pop").performClick()
         rule.waitUntil(5_000) { "stash pop stash@{0}" in g.calls }
         assertTrue(true)
+    }
+
+    @Test fun fixAPageThatRepeatsACommitDoesNotCrash() {
+        val g = FakeGit()
+        val c = g.commits
+        g.pages = mapOf(null to LogReply(c.take(2), next = "2"), "2" to LogReply(c.drop(1)))
+        open(g, "History")
+        waitFor("Merge side")
+        rule.onNodeWithTag("history").performScrollToIndex(3)
+        waitFor("init")
+        assertEquals(1, rule.onAllNodesWithText("fix(cart): compute totals in integer cents").fetchSemanticsNodes().size)
+    }
+
+    @Test fun fixHistoryReloadsAfterARevert() {
+        val g = FakeGit()
+        open(g, "History")
+        waitFor("integer cents")
+        rule.onNodeWithText("fix(cart): compute totals in integer cents").performTouchInput { longClick() }
+        rule.onNodeWithText("Revert commit").performClick()
+        rule.waitUntil(5_000) { g.calls.count { it == "log null" } >= 2 }
+    }
+
+    @Test fun fixCreatePrIsOfferedForABranchNeverPushed() {
+        open(FakeGit(RepoStatus(branch = "feat/new", hasRemote = true)), "History")
+        waitFor("Create PR")
+    }
+
+    @Test fun fixNoCreatePrOnTheDefaultBranch() {
+        open(FakeGit(RepoStatus(branch = "main", upstream = "origin/main", ahead = 2, hasRemote = true)), "History")
+        waitFor("init")
+        assertTrue(rule.onAllNodesWithText("Create PR").fetchSemanticsNodes().isEmpty())
     }
 }

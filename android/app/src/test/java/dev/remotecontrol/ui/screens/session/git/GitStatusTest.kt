@@ -15,6 +15,9 @@ import dev.remotecontrol.model.RepoFile
 import dev.remotecontrol.model.RepoStatus
 import dev.remotecontrol.ui.components.smallPhone
 import org.junit.Assert.assertEquals
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -29,7 +32,7 @@ class GitStatusTest {
 
     @Test fun stagingAFileCallsStageAndReloads() {
         val g = FakeGit()
-        rule.smallPhone { GitTab("s1", "Claude", onOpenDiff = {}, onAsk = {}, source = g) }
+        rule.smallPhone { GitTab(java.util.UUID.randomUUID().toString(), "Claude", onOpenDiff = {}, onAsk = {}, source = g) }
         waitFor("Staged · 1")
         rule.onNodeWithText("Changes · 1").assertIsDisplayed()
         rule.onNodeWithContentDescription("Stage page.tsx").performScrollTo().performClick()
@@ -39,7 +42,7 @@ class GitStatusTest {
 
     @Test fun writeWithTheAgentFillsTheMessageAndCommitSendsIt() {
         val g = FakeGit()
-        rule.smallPhone(fontScale = 1.3f) { GitTab("s1", "Claude", onOpenDiff = {}, onAsk = {}, source = g) }
+        rule.smallPhone(fontScale = 1.3f) { GitTab(java.util.UUID.randomUUID().toString(), "Claude", onOpenDiff = {}, onAsk = {}, source = g) }
         waitFor("Write with Claude")
         rule.onNodeWithText("Write with Claude").performClick()
         waitFor("integer cents")
@@ -50,7 +53,7 @@ class GitStatusTest {
 
     @Test fun commitIsDisabledWithNothingStaged() {
         val g = FakeGit(RepoStatus(branch = "main", hasRemote = true, files = listOf(RepoFile("a.txt", "M", false, 1, 0))))
-        rule.smallPhone { GitTab("s1", "Claude", onOpenDiff = {}, onAsk = {}, source = g) }
+        rule.smallPhone { GitTab(java.util.UUID.randomUUID().toString(), "Claude", onOpenDiff = {}, onAsk = {}, source = g) }
         waitFor("Changes · 1")
         rule.onNodeWithTag("commit-message").performTextInput("msg")
         rule.onNodeWithText("Commit").assertIsNotEnabled()
@@ -58,8 +61,20 @@ class GitStatusTest {
 
     @Test fun withoutARemoteThereIsNoPushAndTheHeaderSaysSo() {
         val g = FakeGit(RepoStatus(branch = "main", hasRemote = false, hasCommits = false))
-        rule.smallPhone { GitTab("s1", "Claude", onOpenDiff = {}, onAsk = {}, source = g) }
+        rule.smallPhone { GitTab(java.util.UUID.randomUUID().toString(), "Claude", onOpenDiff = {}, onAsk = {}, source = g) }
         waitFor("no remote")
         assertTrue(rule.onAllNodesWithText("Push", substring = true).fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test fun fixTheMessageSurvivesLeavingTheTab() {
+        val g = FakeGit()
+        var shown by mutableStateOf(true)
+        rule.smallPhone { if (shown) GitTab("s-keep", "Claude", onOpenDiff = {}, onAsk = {}, source = g) }
+        waitFor("Staged · 1")
+        rule.onNodeWithTag("commit-message").performTextInput("half-written message")
+        shown = false
+        rule.waitForIdle()
+        shown = true
+        waitFor("half-written message")
     }
 }

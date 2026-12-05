@@ -50,11 +50,12 @@ const val SUBJECT_LIMIT = 72
 
 /** Staged and unstaged files, then the commit box pinned below the list (never inside the scroll). */
 @Composable
-fun GitStatusPane(st: RepoStatus, agent: String, source: GitSource, actions: GitActions, onOpenDiff: (String) -> Unit, modifier: Modifier) {
+fun GitStatusPane(sessionId: String, st: RepoStatus, agent: String, source: GitSource, actions: GitActions, onOpenDiff: (String) -> Unit, modifier: Modifier) {
     val staged = st.files.filter { it.staged }
     val work = st.files.filter { !it.staged }
-    var message by rememberSaveable { mutableStateOf("") }
-    var amend by rememberSaveable { mutableStateOf(false) }
+    val ui = dev.remotecontrol.state.gitUi(sessionId)
+    var message by ui::message
+    var amend by ui::amend
     var canSuggest by rememberSaveable { mutableStateOf(true) }
     var suggesting by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()

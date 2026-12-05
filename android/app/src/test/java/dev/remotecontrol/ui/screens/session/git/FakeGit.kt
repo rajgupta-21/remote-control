@@ -15,6 +15,7 @@ class FakeGit(var st: RepoStatus = RepoStatus(
 )) : GitSource {
     val calls = mutableListOf<String>()
     var prError: Throwable? = null
+    var pages: Map<String?, LogReply>? = null
     val commits = listOf(
         LogCommit("m".repeat(40), listOf("a".repeat(40), "b".repeat(40)), "Claude", 0, "Merge side", listOf("HEAD -> feat/checkout")),
         LogCommit("a".repeat(40), listOf("r".repeat(40)), "Claude", 0, "fix(cart): compute totals in integer cents"),
@@ -32,7 +33,7 @@ class FakeGit(var st: RepoStatus = RepoStatus(
     override suspend fun branches() = BranchesReply("feat/checkout", listOf(BranchInfo("feat/checkout"), BranchInfo("main"), BranchInfo("origin/main", remote = true)))
     override suspend fun createBranch(name: String) { calls += "create $name" }
     override suspend fun switch(name: String) { calls += "switch $name" }
-    override suspend fun log(cursor: String?) = LogReply(commits)
+    override suspend fun log(cursor: String?): LogReply { calls += "log $cursor"; return pages?.get(cursor) ?: LogReply(commits) }
     override suspend fun show(sha: String) = ShowReply(commits.first { it.sha == sha })
     override suspend fun revertCommit(sha: String): String { calls += "revert $sha"; return "x" }
     override suspend fun cherryPick(sha: String): String { calls += "pick $sha"; return "x" }

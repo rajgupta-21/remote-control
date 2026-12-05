@@ -13,7 +13,7 @@ export const run: RunFn = (cmd, args) =>
     });
   });
 
-export function makeKiroAdapter(deps: { spawn?: typeof nodeSpawn; run?: RunFn } = {}): CliAdapter {
+export function makeKiroAdapter(deps: { spawn?: typeof nodeSpawn; run?: RunFn; platform?: string } = {}): CliAdapter {
   const sp = deps.spawn ?? nodeSpawn;
   const rn = deps.run ?? run;
   return {
@@ -30,7 +30,8 @@ export function makeKiroAdapter(deps: { spawn?: typeof nodeSpawn; run?: RunFn } 
         return { ...base, installed: false };
       }
     },
-    oneShot: (prompt, cwd) => oneShot(BIN, ['chat', '--no-interactive', '--trust-tools=', prompt], cwd),
+    // The prompt goes as an argument; on native Windows the shell would split it and could run parts of it.
+    oneShot: (deps.platform ?? process.platform) === 'win32' ? undefined : (prompt, cwd) => oneShot(BIN, ['chat', '--no-interactive', '--trust-tools=', prompt], cwd),
     spawn({ cwd, model, agent }) {
       const args = ['acp'];
       if (model) args.push('--model', model);
