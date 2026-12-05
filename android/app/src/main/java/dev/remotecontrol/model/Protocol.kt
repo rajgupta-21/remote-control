@@ -148,7 +148,7 @@ data class UsageDay(
 @Serializable data class AgentInfoReply(val info: JsonObject? = null)
 
 @Serializable
-data class RcError(val code: String, val message: String = "", val paths: List<String>? = null)
+data class RcError(val code: String, val message: String = "", val paths: List<String>? = null, val compareUrl: String? = null)
 
 // ---- events ----
 

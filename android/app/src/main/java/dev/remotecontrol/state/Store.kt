@@ -155,6 +155,28 @@ object Store {
     suspend fun grep(id: String, q: String) = call("grep", dev.remotecontrol.model.GrepReply.serializer(), obj("sessionId" to id, "query" to q))
     suspend fun blame(id: String, path: String) = call("gitBlame", dev.remotecontrol.model.BlameReply.serializer(), obj("sessionId" to id, "path" to path)).lines
     suspend fun fileLog(id: String, path: String) = call("gitFileLog", dev.remotecontrol.model.FileLogReply.serializer(), obj("sessionId" to id, "path" to path)).commits
+    // ---- git (whole repo, run in the session folder) ----
+    private fun sid(id: String, vararg more: Pair<String, Any?>) = obj("sessionId" to id, *more)
+    suspend fun gitStatus(id: String) = call("gitStatus", dev.remotecontrol.model.RepoStatus.serializer(), sid(id))
+    suspend fun gitStage(id: String, paths: List<String>) = fire("gitStage", sid(id, "paths" to paths))
+    suspend fun gitUnstage(id: String, paths: List<String>) = fire("gitUnstage", sid(id, "paths" to paths))
+    suspend fun gitCommit(id: String, message: String, amend: Boolean, push: Boolean) =
+        call("gitCommit", dev.remotecontrol.model.ShaReply.serializer(), sid(id, "message" to message, "amend" to amend, "push" to push)).sha
+    suspend fun gitPush(id: String) = call("gitPush", dev.remotecontrol.model.PushReply.serializer(), sid(id))
+    suspend fun gitPull(id: String) = call("gitPull", dev.remotecontrol.model.PullReply.serializer(), sid(id))
+    suspend fun gitFetch(id: String) = fire("gitFetch", sid(id))
+    suspend fun gitStash(id: String, action: String, ref: String? = null, message: String? = null) =
+        call("gitStash", dev.remotecontrol.model.StashReply.serializer(), sid(id, "action" to action, "ref" to ref, "message" to message)).stashes
+    suspend fun gitBranches(id: String) = call("gitBranches", dev.remotecontrol.model.BranchesReply.serializer(), sid(id))
+    suspend fun gitBranchCreate(id: String, name: String) = fire("gitBranchCreate", sid(id, "name" to name))
+    suspend fun gitSwitch(id: String, name: String) = fire("gitSwitch", sid(id, "name" to name))
+    suspend fun gitLog(id: String, cursor: String?) = call("gitLog", dev.remotecontrol.model.LogReply.serializer(), sid(id, "cursor" to cursor))
+    suspend fun gitShow(id: String, sha: String) = call("gitShow", dev.remotecontrol.model.ShowReply.serializer(), sid(id, "sha" to sha))
+    suspend fun gitRevertCommit(id: String, sha: String) = call("gitRevertCommit", dev.remotecontrol.model.ShaReply.serializer(), sid(id, "sha" to sha)).sha
+    suspend fun gitCherryPick(id: String, sha: String) = call("gitCherryPick", dev.remotecontrol.model.ShaReply.serializer(), sid(id, "sha" to sha)).sha
+    suspend fun gitCreatePr(id: String) = call("gitCreatePr", dev.remotecontrol.model.UrlReply.serializer(), sid(id)).url
+    suspend fun suggestCommitMessage(id: String) = call("suggestCommitMessage", dev.remotecontrol.model.MessageReply.serializer(), sid(id)).message
+
     suspend fun revertHunk(id: String, path: String, index: Int, hash: String) =
         fire("revertHunk", obj("sessionId" to id, "path" to path, "hunk" to index, "hunkHash" to hash))
 

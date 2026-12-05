@@ -32,7 +32,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
-class RcException(val code: String, message: String, val paths: List<String>? = null) : Exception(message)
+class RcException(val code: String, message: String, val paths: List<String>? = null, val compareUrl: String? = null) : Exception(message)
 
 /**
  * One WebSocket to the daemon. Sends `hello` first, correlates replies by id, reconnects with [Backoff],
@@ -90,7 +90,7 @@ class RcClient(
         } finally {
             waiting.remove(id)
         }
-        if (!r.ok) throw RcException(r.error?.code ?: "internal", r.error?.message ?: "Something went wrong", r.error?.paths)
+        if (!r.ok) throw RcException(r.error?.code ?: "internal", r.error?.message ?: "Something went wrong", r.error?.paths, r.error?.compareUrl)
         return r.body
     }
 
