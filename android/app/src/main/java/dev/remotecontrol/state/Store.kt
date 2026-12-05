@@ -101,7 +101,7 @@ object Store {
     val previewPorts = java.util.concurrent.ConcurrentHashMap<String, Int>()
     /** Every preview request the daemon reports: (previewId, entry). */
     val previewNet = kotlinx.coroutines.flow.MutableSharedFlow<Pair<String, dev.remotecontrol.model.NetSummary>>(extraBufferCapacity = 64)
-    suspend fun previewOpen(port: Int) = RcJson.decodeFromJsonElement(dev.remotecontrol.model.PreviewInfo.serializer(), client.request("previewOpen", obj("port" to port), timeoutMs = 45_000))
+    suspend fun previewOpen(port: Int) = RcJson.decodeFromJsonElement(dev.remotecontrol.model.PreviewInfo.serializer(), client.request("previewOpen", obj("port" to port), timeoutMs = 60_000))
         .also { previewPorts[it.previewId] = it.port }
     suspend fun previewNetDetail(previewId: String, requestId: String) = call("previewNetDetail", dev.remotecontrol.model.NetEntryReply.serializer(), obj("previewId" to previewId, "requestId" to requestId)).entry
     suspend fun previewReplay(previewId: String, requestId: String) = call("previewReplay", dev.remotecontrol.model.NetEntryReply.serializer(), obj("previewId" to previewId, "requestId" to requestId)).entry

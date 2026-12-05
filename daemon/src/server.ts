@@ -31,7 +31,7 @@ import { searchSessions } from './searchsessions.ts';
 import { listScripts } from './scripts.ts';
 import { DevServerPoller, listListeners, cwdOf, parentOf } from './ports.ts';
 import { PORTS_POLL_MS } from './constants/index.ts';
-import { PreviewManager, cloudflaredTunnel, tcpListening } from './preview.ts';
+import { PreviewManager, cloudflaredTunnel, waitForDns, publicResolve, tcpListening } from './preview.ts';
 import { findCloudflared } from './tunnel.ts';
 import { rcHome } from './config.ts';
 import { whichBin } from './tunnel.ts';
@@ -122,7 +122,14 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     termIdOf: (pid) => terms.list().find((t) => t.pid === pid && t.running)?.termId,
     log: (m) => console.error(m),
   });
-  const previews = deps.previews ?? new PreviewManager({ tunnel: cloudflaredTunnel(findCloudflared(rcHome(), whichBin)), isListening: tcpListening });
+  const previews = deps.previews ?? new PreviewManager({
+    tunnel: async (port) => {
+      const t = await cloudflaredTunnel(findCloudflared(rcHome(), whichBin))(port);
+      await waitForDns(new URL(t.url).hostname, publicResolve()); // the phone loads it right away
+      return t;
+    },
+    isListening: tcpListening,
+  });
   const onPreviewNet = (previewId: string, entry: object) => broadcast({ type: 'event', sessionId: null, seq: 0, event: { kind: 'preview_net', previewId, entry } });
   previews.on('net', onPreviewNet);
   const onPorts = () => { void broadcastMachine(); void previews.check(); };

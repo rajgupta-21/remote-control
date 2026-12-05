@@ -203,6 +203,7 @@ export class PreviewProxy extends EventEmitter {
 // ---- previews per dev port ----
 import { spawn as nodeSpawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import { Resolver } from 'node:dns/promises';
 import { BadRequest, NotFound } from './errors.ts';
 import { parseQuickTunnelUrl } from './tunnel.ts';
 
@@ -224,6 +225,24 @@ export function cloudflaredTunnel(bin: string | null, timeoutMs = 30_000, spawn 
     child.on('error', (e) => { clearTimeout(timer); reject(e); });
     child.on('exit', (c) => { clearTimeout(timer); reject(new Error(`cloudflared exited (${c})`)); });
   });
+}
+
+/** Poll until [host] resolves (a new quick tunnel takes a few seconds to reach DNS), so the phone's first lookup
+ * succeeds instead of caching "not found". Returns false after [timeoutMs]. */
+export async function waitForDns(host: string, resolve: (host: string) => Promise<unknown>, timeoutMs = 20_000, intervalMs = 1_000): Promise<boolean> {
+  const end = Date.now() + timeoutMs;
+  for (;;) {
+    try { await resolve(host); return true; } catch { /* not yet */ }
+    if (Date.now() + intervalMs > end) return false;
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+}
+
+/** Looks a host up on public resolvers, not the laptop's (which may cache the miss). */
+export function publicResolve(): (host: string) => Promise<unknown> {
+  const r = new Resolver({ timeout: 2_000, tries: 1 });
+  r.setServers(['1.1.1.1', '8.8.8.8']);
+  return (host) => r.resolve4(host);
 }
 
 export class PreviewManager extends EventEmitter {

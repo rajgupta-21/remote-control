@@ -56,6 +56,16 @@ fun PreviewWeb(p: PreviewInfo, hooks: WebHooks, modifier: Modifier = Modifier) {
             }
             webViewClient = object : WebViewClient() {
                 override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) { if (!hooked) view.evaluateJavascript(script, null) }
+                private var retries = 0
+                // A brand-new tunnel address can take a few seconds to resolve: retry instead of leaving an error page.
+                override fun onReceivedError(view: WebView, req: android.webkit.WebResourceRequest, err: android.webkit.WebResourceError) {
+                    if (!req.isForMainFrame || retries >= 15) return
+                    if (err.errorCode !in setOf(ERROR_HOST_LOOKUP, ERROR_CONNECT, ERROR_TIMEOUT, ERROR_IO)) return
+                    retries++
+                    view.loadData("<body style='background:#111;color:#999;font:15px sans-serif;padding:24px'>Connecting to the preview…</body>", "text/html", "utf-8")
+                    view.postDelayed({ view.loadUrl(p.url) }, 2_000)
+                }
+                override fun onPageFinished(view: WebView, url: String?) { if (url == p.url || url?.startsWith(p.url) == true) retries = 0 }
             }
             CookieManager.getInstance().setCookie(p.url, "rc_preview=${p.cookie}; Path=/; Secure; HttpOnly; SameSite=Lax")
             CookieManager.getInstance().flush()
