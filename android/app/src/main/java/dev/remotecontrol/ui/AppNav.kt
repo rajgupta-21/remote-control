@@ -66,6 +66,8 @@ fun AppNav(startSession: String? = null) {
     val state by Store.state.collectAsState()
     val lastProject by Store.prefs.lastProject.collectAsState(initial = null)
     val lastTool by Store.prefs.lastTool.collectAsState(initial = null)
+    val askDefault by remember { Store.prefs.askBefore.map { v -> runCatching { dev.remotecontrol.model.AskBefore.valueOf(v) }.getOrDefault(dev.remotecontrol.model.AskBefore.risky) } }
+        .collectAsState(initial = dev.remotecontrol.model.AskBefore.risky)
     val error by Store.errors.collectAsState()
     var sheet by remember { mutableStateOf(false) }
     var pickedProject by remember { mutableStateOf<String?>(null) }
@@ -108,6 +110,7 @@ fun AppNav(startSession: String? = null) {
             initialProject = pickedProject ?: lastProject,
             clis = state.machine?.clis.orEmpty(),
             lastTool = lastTool,
+            defaultAsk = askDefault,
             onDismiss = { sheet = false },
             onBrowse = { sheet = false; nav.navigate(Routes.FOLDERS) },
             onStarted = { id -> sheet = false; open(id) },
