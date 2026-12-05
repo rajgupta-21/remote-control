@@ -15,6 +15,7 @@ import { parseAttachments, validateAttachments } from './attachments.ts';
 import { grep, searchFiles } from './search.ts';
 import * as repo from './gitrepo.ts';
 import { TerminalManager } from './terminals.ts';
+import { createWorktree, finishWorktree } from './worktrees.ts';
 import { listScripts } from './scripts.ts';
 import { DevServerPoller, listListeners, cwdOf, parentOf } from './ports.ts';
 import { PORTS_POLL_MS } from './constants/index.ts';
@@ -151,7 +152,14 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
       const askBefore = ['everything', 'risky', 'nothing'].includes(m.askBefore) ? m.askBefore : 'risky';
       const atts = parseAttachments(m.attachments);
       validateAttachments(atts, cwd);
-      const session = await sessions.create({ cwd, cli: String(m.cli ?? 'kiro'), model: m.model, agent: m.agent, askBefore, prompt: m.prompt, attachments: atts });
+      const wt = m.worktree ? await createWorktree(cwd, String(m.prompt ?? '') || 'session') : undefined;
+      let session;
+      try {
+        session = await sessions.create({ cwd: wt?.cwd ?? cwd, cli: String(m.cli ?? 'kiro'), model: m.model, agent: m.agent, askBefore, prompt: m.prompt, attachments: atts, worktree: wt });
+      } catch (e) {
+        if (wt) await finishWorktree(wt, 'delete').catch(() => {});
+        throw e;
+      }
       config.recentProjects = [cwd, ...config.recentProjects.filter((p) => p !== cwd)].slice(0, MAX_RECENT_PROJECTS);
       saveConfig(config);
       return { session };
@@ -168,7 +176,16 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
       else p.catch(() => {}); // a new turn: progress arrives as events
     },
     cancel: async (m) => sessions.cancel(sess(m).id),
-    endSession: async (m) => sessions.end(sess(m).id),
+    endSession: async (m) => {
+      const s = sess(m);
+      const action = m.worktree === undefined ? undefined : String(m.worktree);
+      if (action !== undefined && !['keep', 'merge', 'delete'].includes(action)) throw new BadRequest('worktree must be keep, merge or delete');
+      // merge before ending: if it's refused the session keeps running and nothing is lost;
+      // delete after ending, so the agent isn't working in a folder that disappears
+      if (s.worktree && action === 'merge') await finishWorktree(s.worktree, 'merge');
+      sessions.end(s.id);
+      if (s.worktree && action === 'delete') await finishWorktree(s.worktree, 'delete');
+    },
     permission: async (m) => sessions.answer(sess(m).id, String(m.requestId), String(m.optionId)),
     setModel: async (m) => sessions.setModel(sess(m).id, String(m.value)),
     setAgent: async (m) => sessions.setAgent(sess(m).id, String(m.value)),

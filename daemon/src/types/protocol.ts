@@ -33,6 +33,8 @@ export type SessionSummary = {
   added: number;
   removed: number;
   filesChanged: number;
+  /** Set when the session runs in its own git worktree. */
+  worktree?: { path: string; cwd: string; branch: string; base: string; repo: string };
   /** Follow-up prompts waiting for the current turn to end. */
   queued?: number;
   /** Every approval waiting for an answer, oldest first. */

@@ -131,6 +131,7 @@ export class SessionManager extends EventEmitter {
         added: 0,
         removed: 0,
         filesChanged: 0,
+        ...(o.worktree ? { worktree: o.worktree } : {}),
       },
       adapter,
       agent: null,
