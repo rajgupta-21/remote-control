@@ -85,6 +85,7 @@ data class SessionSummary(
     val queued: Int = 0,
     val pending: List<PermissionRequest>? = null,
     val pendingPermission: PermissionRequest? = null,
+    val worktree: WorktreeInfo? = null,
 ) {
     /** Every approval waiting, oldest first (falls back to the single field older daemons send). */
     val allPending: List<PermissionRequest> get() = pending ?: listOfNotNull(pendingPermission)
@@ -121,6 +122,8 @@ data class UsageDay(
 
 @Serializable data class FileEntry(val name: String, val path: String, val dir: Boolean, val size: Long? = null)
 @Serializable data class DirEntry(val name: String, val path: String)
+@Serializable data class WorktreeInfo(val path: String, val cwd: String, val branch: String, val base: String, val repo: String)
+
 @Serializable data class Project(val path: String, val name: String)
 
 // ---- replies ----

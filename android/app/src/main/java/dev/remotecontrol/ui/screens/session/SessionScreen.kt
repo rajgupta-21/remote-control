@@ -32,6 +32,7 @@ import dev.remotecontrol.model.SessionSummary
 import dev.remotecontrol.model.SessionUi
 import dev.remotecontrol.model.agentOptions
 import dev.remotecontrol.state.Store
+import dev.remotecontrol.ui.screens.EndSessionSheet
 import dev.remotecontrol.ui.components.AttachmentPreview
 import dev.remotecontrol.ui.components.ChatComposer
 import dev.remotecontrol.ui.components.Chip
@@ -86,6 +87,8 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit, onSearch: (St
     val outgoing = remember(id) { Store.outgoing(id) }
     var attaching by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
+    var endChoice by remember { mutableStateOf(false) }
+    sum.worktree?.let { w -> if (endChoice) EndSessionSheet(w, onPick = { pick -> endChoice = false; Store.launch { Store.endSession(id, pick) } }, onDismiss = { endChoice = false }) }
     var options by remember { mutableStateOf(AgentOptions(null, null)) }
     var picking by remember { mutableStateOf<Pair<String, Picker>?>(null) }
     val notifyAsk = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) {}
@@ -145,7 +148,7 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit, onSearch: (St
                         IconBtn(R.drawable.ic_more, "More", { menu = true })
                         DropdownMenu(menu, { menu = false }, containerColor = Rc.raised2) {
                             if (working) DropdownMenuItem({ Text("Stop", style = RcType.body13) }, { menu = false; Store.launch { Store.cancel(id) } })
-                            if (!ended) DropdownMenuItem({ Text("End session", style = RcType.body13.copy(color = Rc.coral)) }, { menu = false; Store.launch { Store.endSession(id) } })
+                            if (!ended) DropdownMenuItem({ Text("End session", style = RcType.body13.copy(color = Rc.coral)) }, { menu = false; if (sum.worktree == null) Store.launch { Store.endSession(id) } else endChoice = true })
                         }
                     }
                 }

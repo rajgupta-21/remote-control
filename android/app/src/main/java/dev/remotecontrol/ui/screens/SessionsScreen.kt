@@ -57,6 +57,7 @@ fun SessionsScreen(state: AppState, onOpen: (String) -> Unit, onNew: () -> Unit,
     fun match(vararg s: String) = q.isEmpty() || s.any { it.contains(q, ignoreCase = true) }
     val live = state.sessions.values.map { it.summary }.filter { it.state != SessionState.ended && match(it.title, it.project) }.sortedByDescending { it.updatedAt }
     val ended = state.sessions.values.map { it.summary }.filter { it.state == SessionState.ended && match(it.title, it.project) }.sortedByDescending { it.updatedAt }
+    val worktrees = state.sessions.values.map { it.summary }.filter { it.worktree != null && match(it.title, it.project) }.sortedByDescending { it.updatedAt }
     val saved = state.saved.filter { match(it.title, it.cwd) }
 
     RcScreen(
@@ -77,7 +78,7 @@ fun SessionsScreen(state: AppState, onOpen: (String) -> Unit, onNew: () -> Unit,
                             modifier = Modifier.fillMaxWidth().testTag("sessions-search"))
                     }
                 }
-                Segmented(listOf("Active ${live.size}".trim(), "History"), tab) { tab = it }
+                Segmented(listOf("Active ${live.size}".trim(), "History", "Worktrees"), tab) { tab = it }
             }
         },
         bottom = { BottomNav(Tab.Sessions, onNavigate) },
@@ -94,6 +95,16 @@ fun SessionsScreen(state: AppState, onOpen: (String) -> Unit, onNew: () -> Unit,
                                     trailing = { if (s.state == SessionState.needs_you) Text("Review", style = RcType.tiny11.copy(color = Rc.accentHi)) },
                                     onClick = { onOpen(s.id) })
                             }
+                        }
+                    }
+                }
+            } else if (tab == 2) {
+                if (worktrees.isEmpty()) item { EmptyState("No worktree sessions. Turn on “Separate worktree” when starting one.") }
+                else item {
+                    Group {
+                        worktrees.forEachIndexed { i, s ->
+                            val w = s.worktree!!
+                            GroupItem(s.title, subtitle = "${w.branch} · from ${w.base} · ${s.project}", divider = i > 0, leading = { StatusDot(s.state) }, onClick = { onOpen(s.id) })
                         }
                     }
                 }

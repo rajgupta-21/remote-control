@@ -148,8 +148,8 @@ object Store {
         }
     }
 
-    suspend fun newSession(cwd: String, prompt: String?, askBefore: AskBefore = AskBefore.risky, model: String? = null, agent: String? = null, cli: String = "kiro", attachments: List<OutAttachment> = emptyList()): SessionSummary {
-        val body = obj("cwd" to cwd, "cli" to cli, "askBefore" to askBefore.name, "prompt" to prompt?.takeIf { it.isNotBlank() }, "model" to model, "agent" to agent)
+    suspend fun newSession(cwd: String, prompt: String?, askBefore: AskBefore = AskBefore.risky, model: String? = null, agent: String? = null, cli: String = "kiro", attachments: List<OutAttachment> = emptyList(), worktree: Boolean = false): SessionSummary {
+        val body = obj("cwd" to cwd, "cli" to cli, "askBefore" to askBefore.name, "prompt" to prompt?.takeIf { it.isNotBlank() }, "model" to model, "agent" to agent, "worktree" to (if (worktree) true else null))
         val r = call("newSession", SessionReply.serializer(), if (attachments.isEmpty()) body else JsonObject(body + ("attachments" to attachmentsJson(attachments))))
         prefs.setLastProject(cwd)
         prefs.setLastTool(cli)
@@ -161,7 +161,7 @@ object Store {
         fire("prompt", if (attachments.isEmpty()) body else JsonObject(body + ("attachments" to attachmentsJson(attachments))))
     }
     suspend fun cancel(id: String) = fire("cancel", obj("sessionId" to id))
-    suspend fun endSession(id: String) = fire("endSession", obj("sessionId" to id))
+    suspend fun endSession(id: String, worktree: String? = null) = fire("endSession", obj("sessionId" to id, "worktree" to worktree))
     suspend fun answer(id: String, requestId: String, optionId: String) {
         try {
             fire("permission", obj("sessionId" to id, "requestId" to requestId, "optionId" to optionId))

@@ -39,10 +39,14 @@ import dev.remotecontrol.ui.components.Chip
 import dev.remotecontrol.ui.components.Field
 import dev.remotecontrol.ui.components.RcButton
 import dev.remotecontrol.ui.components.RcSheet
+import dev.remotecontrol.ui.components.RcSwitch
+import androidx.compose.foundation.selection.toggleable
 import dev.remotecontrol.ui.components.Segmented
 import dev.remotecontrol.ui.theme.Rc
 import dev.remotecontrol.ui.theme.RcType
 import java.io.File
+
+data class NewSessionArgs(val cwd: String, val task: String, val ask: AskBefore, val cli: String, val attachments: List<dev.remotecontrol.model.OutAttachment>, val worktree: Boolean)
 
 private val ASK = listOf(AskBefore.everything to "Everything", AskBefore.risky to "Risky actions", AskBefore.nothing to "Nothing")
 
@@ -59,10 +63,12 @@ fun NewSessionSheet(
     onBrowse: () -> Unit,
     onStarted: (String) -> Unit,
     initialTask: String = "",
+    start: suspend (NewSessionArgs) -> String = { a -> Store.newSession(a.cwd, a.task, a.ask, cli = a.cli, attachments = a.attachments, worktree = a.worktree).id },
 ) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var project by rememberSaveable { mutableStateOf(initialProject) }
     var recent by remember { mutableStateOf<List<Project>>(emptyList()) }
+    var worktree by rememberSaveable { mutableStateOf(false) }
     var ask by rememberSaveable { mutableIntStateOf(ASK.indexOfFirst { it.first == defaultAsk }.coerceAtLeast(0)) }
     var task by rememberSaveable { mutableStateOf(initialTask) }
     var busy by remember { mutableStateOf(false) }
@@ -86,7 +92,7 @@ fun NewSessionSheet(
                 busy = true
                 Store.launch {
                     try {
-                        onStarted(Store.newSession(project!!, task, ASK[ask].first, cli = tool!!.id, attachments = photos.map { it.second }).id)
+                        onStarted(start(NewSessionArgs(project!!, task, ASK[ask].first, tool!!.id, photos.map { it.second }, worktree)))
                         photos.clear()
                     } finally { busy = false }
                 }
@@ -113,6 +119,13 @@ fun NewSessionSheet(
                     if (tool.id == "claude") "Run claude auth login on your computer" else "Run ${tool.name} login on your computer",
                     style = RcType.small11_5.copy(color = Rc.amber), modifier = Modifier.padding(top = 6.dp),
                 )
+            }
+            Row(Modifier.testTag("worktree-switch").toggleable(worktree) { worktree = it }, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Separate worktree", style = RcType.body13)
+                    Text("Work on its own branch; merge or delete when you end it", style = RcType.small11_5)
+                }
+                RcSwitch(worktree) { worktree = it }
             }
             Column {
                 Label("Ask before")
