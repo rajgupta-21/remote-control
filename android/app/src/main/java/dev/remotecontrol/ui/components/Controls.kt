@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,50 +32,70 @@ import dev.remotecontrol.ui.theme.RcType
 enum class ButtonKind { Primary, Ghost, Danger }
 
 @Composable
-fun RcButton(text: String, kind: ButtonKind = ButtonKind.Primary, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
-    val bg = when (kind) { ButtonKind.Primary -> Rc.accent; ButtonKind.Ghost -> Rc.sunken; ButtonKind.Danger -> Rc.coralWash }
-    val fg = when (kind) { ButtonKind.Primary -> Rc.text; ButtonKind.Ghost -> Rc.text; ButtonKind.Danger -> Rc.coral }
-    Box(
-        modifier.clip(RoundedCornerShape(Rc.controlRadius)).background(bg).alpha(if (enabled) 1f else 0.45f)
-            .clickable(enabled = enabled, onClick = onClick).padding(vertical = 11.dp, horizontal = 14.dp),
-        contentAlignment = Alignment.Center,
-    ) { Text(text, style = RcType.label13.copy(color = fg, fontWeight = androidx.compose.ui.text.font.FontWeight(600)), textAlign = TextAlign.Center) }
+fun RcButton(
+    text: String,
+    kind: ButtonKind = ButtonKind.Primary,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    @androidx.annotation.DrawableRes icon: Int? = null,
+    onClick: () -> Unit,
+) {
+    val bg = when (kind) { ButtonKind.Primary -> Rc.accent; ButtonKind.Ghost -> Rc.raised2; ButtonKind.Danger -> Rc.coralWash }
+    val fg = when (kind) { ButtonKind.Primary -> Rc.onAccent; ButtonKind.Ghost -> Rc.text; ButtonKind.Danger -> Rc.coral }
+    Row(
+        modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(Rc.controlRadius)).background(bg).alpha(if (enabled) 1f else 0.45f)
+            .clickable(enabled = enabled, onClick = onClick).padding(vertical = 10.dp, horizontal = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        icon?.let { RcIcon(it, tint = fg, size = 14.dp) }
+        Text(text, style = RcType.label13.copy(color = fg), textAlign = TextAlign.Center, maxLines = 1)
+    }
 }
 
 @Composable
-fun Chip(text: String, modifier: Modifier = Modifier, dropdown: Boolean = false, onClick: (() -> Unit)? = null) {
+fun Chip(
+    text: String,
+    modifier: Modifier = Modifier,
+    @androidx.annotation.DrawableRes icon: Int? = null,
+    selected: Boolean = false,
+    dropdown: Boolean = false,
+    onClick: (() -> Unit)? = null,
+) {
+    val fg = if (selected) Rc.accentHi else Rc.soft
     Row(
-        modifier.clip(RoundedCornerShape(8.dp)).background(Rc.sunken)
+        modifier.clip(RoundedCornerShape(999.dp)).background(if (selected) Rc.accentWash else Rc.raised)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = 9.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(text, style = RcType.tiny11)
-        if (dropdown) RcIcon(R.drawable.ic_down, size = 11.dp)
+        icon?.let { RcIcon(it, tint = fg, size = 12.dp) }
+        Text(text, style = RcType.tiny11.copy(color = fg), maxLines = 1)
+        if (dropdown) RcIcon(R.drawable.ic_down, tint = fg, size = 11.dp)
     }
 }
 
 @Composable
 fun Segmented(options: List<String>, selected: Int, modifier: Modifier = Modifier, onSelect: (Int) -> Unit) {
-    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp)).background(Rc.sunken).padding(3.dp)) {
+    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Rc.sunken).padding(2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         options.forEachIndexed { i, o ->
             val on = i == selected
             Box(
-                Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(if (on) Rc.raised else Rc.sunken)
-                    .clickable { onSelect(i) }.padding(vertical = 7.dp),
+                Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(if (on) Rc.raised2 else Rc.sunken)
+                    .clickable { onSelect(i) }.padding(vertical = 6.dp, horizontal = 6.dp),
                 contentAlignment = Alignment.Center,
-            ) { Text(o, style = RcType.body12_5.copy(color = if (on) Rc.text else Rc.soft)) }
+            ) { Text(o, style = RcType.body12_5.copy(color = if (on) Rc.text else Rc.soft, fontWeight = androidx.compose.ui.text.font.FontWeight(if (on) 500 else 400)), maxLines = 1) }
         }
     }
 }
 
 @Composable
 fun RcSwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
-    val track by animateColorAsState(if (checked) Rc.accent else Rc.hair, label = "track")
+    val track by animateColorAsState(if (checked) Rc.accent else Rc.raised2, label = "track")
     val x by animateDpAsState(if (checked) 15.dp else 2.dp, label = "knob")
     Box(Modifier.width(32.dp).height(19.dp).clip(CircleShape).background(track).clickable { onChange(!checked) }) {
-        Box(Modifier.offset(x = x, y = 2.dp).size(15.dp).clip(CircleShape).background(if (checked) Rc.text else Rc.soft))
+        Box(Modifier.offset(x = x, y = 2.dp).size(15.dp).clip(CircleShape).background(if (checked) Rc.onAccent else Rc.soft))
     }
 }
 

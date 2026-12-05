@@ -31,6 +31,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.remotecontrol.R
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import dev.remotecontrol.model.SessionState
 import dev.remotecontrol.ui.theme.Rc
 import dev.remotecontrol.ui.theme.RcType
@@ -40,9 +44,9 @@ fun RcIcon(@DrawableRes res: Int, tint: Color = Rc.soft, size: Dp = Rc.icon, mod
     Icon(painterResource(res), contentDescription = null, tint = tint, modifier = modifier.size(size))
 }
 
-/** The one status language: indigo + halo working, amber + halo needs you, mint done, faint idle, coral failed. */
+/** The one status language: accent + halo working, amber + halo needs you, mint done, faint idle, coral failed. Live ones pulse. */
 @Composable
-fun StatusDot(state: SessionState, modifier: Modifier = Modifier) {
+fun StatusDot(state: SessionState, modifier: Modifier = Modifier, pulse: Boolean = state == SessionState.working || state == SessionState.starting) {
     val (color, halo) = when (state) {
         SessionState.working, SessionState.starting -> Rc.accent to Rc.accentWash
         SessionState.needs_you -> Rc.amber to Rc.amberWash
@@ -50,10 +54,25 @@ fun StatusDot(state: SessionState, modifier: Modifier = Modifier) {
         SessionState.error -> Rc.coral to null
         SessionState.idle, SessionState.ended -> Rc.faint to null
     }
+    val animate = pulse && halo != null && !animationsOff()
+    val scale = if (animate) {
+        val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "pulse")
+        t.animateFloat(0.7f, 1.15f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(900), androidx.compose.animation.core.RepeatMode.Reverse), label = "s").value
+    } else 1f
     Box(modifier.size(12.dp), contentAlignment = Alignment.Center) {
-        if (halo != null) Box(Modifier.size(12.dp).clip(CircleShape).background(halo))
+        if (halo != null) Box(Modifier.size(12.dp).graphicsLayer { scaleX = scale; scaleY = scale }.clip(CircleShape).background(halo))
         Box(Modifier.size(6.dp).clip(CircleShape).background(color))
     }
+}
+
+/** 34 dp icon button (touch target), used in headers and toolbars. */
+@Composable
+fun IconBtn(@DrawableRes res: Int, contentDescription: String?, onClick: () -> Unit, modifier: Modifier = Modifier, tint: Color = Rc.soft) {
+    Box(
+        modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick)
+            .then(if (contentDescription != null) Modifier.semantics { this.contentDescription = contentDescription } else Modifier),
+        contentAlignment = Alignment.Center,
+    ) { RcIcon(res, tint) }
 }
 
 @Composable
@@ -133,11 +152,7 @@ fun TopBar(title: String, subtitle: String? = null, onBack: (() -> Unit)? = null
 }
 
 @Composable
-fun IconBox(@DrawableRes res: Int, onClick: () -> Unit, tint: Color = Rc.soft) {
-    Box(Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
-        RcIcon(res, tint)
-    }
-}
+fun IconBox(@DrawableRes res: Int, onClick: () -> Unit, tint: Color = Rc.soft) = IconBtn(res, null, onClick, tint = tint)
 
 @Composable
 fun ScreenTitle(text: String, modifier: Modifier = Modifier) {
