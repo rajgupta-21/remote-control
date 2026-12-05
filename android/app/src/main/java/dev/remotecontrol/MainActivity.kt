@@ -3,6 +3,8 @@ package dev.remotecontrol
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -20,7 +22,14 @@ class MainActivity : ComponentActivity() {
         val first = kotlinx.coroutines.runBlocking { Store.prefs.appearance.first() }
         setContent {
             val look by Store.prefs.appearance.collectAsState(initial = first)
-            RcTheme(look.theme, look.textSize, look.codeSp) { AppNav(startSession = openSession) }
+            val voice = androidx.compose.runtime.remember {
+                var current = dev.remotecontrol.voice.VoiceSettings()
+                lifecycleScope.launch { Store.prefs.voice.collect { current = it } }
+                dev.remotecontrol.voice.AndroidVoice(applicationContext) { current }
+            }
+            RcTheme(look.theme, look.textSize, look.codeSp) {
+                androidx.compose.runtime.CompositionLocalProvider(dev.remotecontrol.voice.LocalVoice provides voice) { AppNav(startSession = openSession) }
+            }
         }
     }
 

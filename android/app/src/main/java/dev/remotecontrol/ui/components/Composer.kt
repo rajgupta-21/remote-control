@@ -131,8 +131,12 @@ fun ChatComposer(
     above: (@Composable () -> Unit)? = null,
     chips: (@Composable androidx.compose.foundation.layout.RowScope.() -> Unit)? = null,
 ) {
+    val engine = dev.remotecontrol.voice.LocalVoice.current?.takeIf { it.available }
+    val voice = androidx.compose.runtime.remember { VoiceSession() }
+    val latest = androidx.compose.runtime.rememberUpdatedState(value)
     androidx.compose.foundation.layout.Column(modifier.fillMaxWidth().background(Rc.base).padding(horizontal = 12.dp).padding(top = 6.dp, bottom = 8.dp)) {
         above?.invoke()
+        if (engine != null) VoiceStrip(engine, voice, { latest.value }, onValueChange)
         if (chips != null) Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 2.dp, bottom = 7.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -165,6 +169,7 @@ fun ChatComposer(
                 if (value.isEmpty()) Text(placeholder, style = RcType.body13.copy(color = Rc.faint), maxLines = 1)
                 BasicTextField(value, onValueChange, textStyle = RcType.body13, cursorBrush = SolidColor(Rc.accent), maxLines = 6, modifier = Modifier.fillMaxWidth())
             }
+            if (engine != null) VoiceMic(engine, voice, { latest.value }, onValueChange, onSend)
             Box(
                 Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(if (sendEnabled) Rc.accent else Rc.raised2)
                     .clickable(enabled = sendEnabled, onClick = onSend)

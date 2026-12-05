@@ -95,6 +95,7 @@ fun AppNav(startSession: String? = null) {
                 composable(Routes.SESSIONS) { SessionsScreen(state, onOpen = open, onNew = { sheet = true }, onNavigate = go) }
                 composable(Routes.SETTINGS) {
                     val notify by Store.prefs.notify.collectAsState(initial = dev.remotecontrol.model.NotifyPrefs())
+                    val voiceSettings by Store.prefs.voice.collectAsState(initial = dev.remotecontrol.voice.VoiceSettings())
                     val look by Store.prefs.appearance.collectAsState(initial = dev.remotecontrol.data.Appearance())
                     SettingsScreen(
                         state, notify, look, askDefault,
@@ -102,6 +103,8 @@ fun AppNav(startSession: String? = null) {
                         onNotify = { n -> Store.launch { Store.prefs.setNotify(n) } },
                         onAppearance = { a -> Store.launch { Store.prefs.setTheme(a.theme); Store.prefs.setTextSize(a.textSize); Store.prefs.setCodeSize(a.codeSp); Store.prefs.setHaptics(a.haptics) } },
                         onAskDefault = { v -> Store.launch { Store.prefs.setAskBefore(v.name) } },
+                        voice = voiceSettings,
+                        onVoice = { v -> Store.launch { Store.prefs.setVoice(v) } },
                     )
                 }
                 composable(Routes.SESSION) { e -> SessionScreen(state, e.arguments?.getString("id") ?: "", onBack = { nav.popBackStack() }) }

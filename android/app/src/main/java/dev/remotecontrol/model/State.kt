@@ -102,4 +102,4 @@ data class AgentNode(
 
 data class SlashCommand(val name: String, val description: String)
 
-data class NotifyPrefs(val approval: Boolean = true, val done: Boolean = true, val fail: Boolean = false)
+data class NotifyPrefs(val approval: Boolean = true, val done: Boolean = true, val fail: Boolean = false, val previewErrors: Boolean = false)

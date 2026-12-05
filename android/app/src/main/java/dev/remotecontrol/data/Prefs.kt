@@ -27,6 +27,9 @@ class Prefs(private val ctx: Context) {
         val notifyApproval = booleanPreferencesKey("notify_approval")
         val notifyDone = booleanPreferencesKey("notify_done")
         val notifyFail = booleanPreferencesKey("notify_fail")
+        val notifyPreview = booleanPreferencesKey("notify_preview_errors")
+        val voiceLang = stringPreferencesKey("voice_lang")
+        val voiceOnDevice = booleanPreferencesKey("voice_on_device")
         val askedBattery = booleanPreferencesKey("asked_battery")
         val lastTool = stringPreferencesKey("last_tool")
         val theme = stringPreferencesKey("theme")
@@ -40,8 +43,10 @@ class Prefs(private val ctx: Context) {
         p[K.pairing]?.let { TokenCipher.decrypt(it) }?.let { runCatching { RcJson.decodeFromString(Pairing.serializer(), it) }.getOrNull() }
     }
     val notify: Flow<NotifyPrefs> = ctx.store.data.map { p ->
-        NotifyPrefs(p[K.notifyApproval] ?: true, p[K.notifyDone] ?: true, p[K.notifyFail] ?: false)
+        NotifyPrefs(p[K.notifyApproval] ?: true, p[K.notifyDone] ?: true, p[K.notifyFail] ?: false, p[K.notifyPreview] ?: false)
     }
+    val voice: Flow<dev.remotecontrol.voice.VoiceSettings> = ctx.store.data.map { p -> dev.remotecontrol.voice.VoiceSettings(p[K.voiceLang], p[K.voiceOnDevice] ?: false) }
+    suspend fun setVoice(v: dev.remotecontrol.voice.VoiceSettings) = ctx.store.edit { if (v.language == null) it.remove(K.voiceLang) else it[K.voiceLang] = v.language; it[K.voiceOnDevice] = v.onDeviceOnly }
     val lastProject: Flow<String?> = ctx.store.data.map { it[K.lastProject] }
     val lastTool: Flow<String?> = ctx.store.data.map { it[K.lastTool] }
     val askedBattery: Flow<Boolean> = ctx.store.data.map { it[K.askedBattery] ?: false }
@@ -65,7 +70,7 @@ class Prefs(private val ctx: Context) {
     suspend fun clearPairing() = ctx.store.edit { it.remove(K.pairing) }
     suspend fun setLastProject(path: String) = ctx.store.edit { it[K.lastProject] = path }
     suspend fun setNotify(n: NotifyPrefs) = ctx.store.edit {
-        it[K.notifyApproval] = n.approval; it[K.notifyDone] = n.done; it[K.notifyFail] = n.fail
+        it[K.notifyApproval] = n.approval; it[K.notifyDone] = n.done; it[K.notifyFail] = n.fail; it[K.notifyPreview] = n.previewErrors
     }
     suspend fun setLastTool(id: String) = ctx.store.edit { it[K.lastTool] = id }
     suspend fun setAskedBattery() = ctx.store.edit { it[K.askedBattery] = true }

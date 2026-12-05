@@ -56,6 +56,8 @@ private val OS_NAMES = mapOf("mac" to "macOS", "linux" to "Linux", "wsl" to "Win
 private val LID_METHOD = mapOf("pmset" to "pmset", "systemd-inhibit" to "systemd-inhibit", "powercfg" to "powercfg")
 
 @SuppressLint("BatteryLife")
+private val VOICE_LANGS = listOf<Pair<String?, String>>(null to "System", "en-US" to "English (US)", "en-GB" to "English (UK)", "en-IN" to "English (India)", "hi-IN" to "Hindi", "es-ES" to "Spanish", "fr-FR" to "French", "de-DE" to "German")
+
 @Composable
 fun SettingsScreen(
     state: AppState,
@@ -67,6 +69,8 @@ fun SettingsScreen(
     onNotify: (NotifyPrefs) -> Unit,
     onAppearance: (Appearance) -> Unit,
     onAskDefault: (AskBefore) -> Unit,
+    voice: dev.remotecontrol.voice.VoiceSettings = dev.remotecontrol.voice.VoiceSettings(),
+    onVoice: (dev.remotecontrol.voice.VoiceSettings) -> Unit = {},
 ) {
     val ctx = LocalContext.current
     var confirmReplace by remember { mutableStateOf(false) }
@@ -109,6 +113,7 @@ fun SettingsScreen(
                 GroupItem("A session needs approval", trailing = { RcSwitch(notify.approval) { onNotify(notify.copy(approval = it)) } })
                 GroupItem("A task finishes", divider = true, trailing = { RcSwitch(notify.done) { onNotify(notify.copy(done = it)) } })
                 GroupItem("Something fails", divider = true, trailing = { RcSwitch(notify.fail) { onNotify(notify.copy(fail = it)) } })
+                GroupItem("Preview errors", subtitle = "A previewed page's request fails (5xx)", divider = true, trailing = { RcSwitch(notify.previewErrors) { onNotify(notify.copy(previewErrors = it)) } })
                 if (!exempt) GroupItem(
                     "Keep notifications working when your phone is idle", divider = true, titleColor = Rc.accentHi,
                     subtitle = "Lets the app stay connected while tasks run",
@@ -137,6 +142,14 @@ fun SettingsScreen(
                         trailing = { StatusDot(if (c.installed && c.loggedIn != false) SessionState.done else SessionState.needs_you) },
                     )
                 }
+            }
+            SectionTitle("Voice")
+            Group {
+                GroupItem("Language", trailing = { Value(VOICE_LANGS.firstOrNull { it.first == voice.language }?.second ?: voice.language ?: "System") }, onClick = {
+                    val i = VOICE_LANGS.indexOfFirst { it.first == voice.language }
+                    onVoice(voice.copy(language = VOICE_LANGS[(i + 1).mod(VOICE_LANGS.size)].first))
+                })
+                GroupItem("On-device only", subtitle = "Nothing you say leaves the phone (needs a downloaded language)", divider = true, trailing = { RcSwitch(voice.onDeviceOnly) { onVoice(voice.copy(onDeviceOnly = it)) } })
             }
             SectionTitle("Defaults")
             Group {
