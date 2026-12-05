@@ -16,6 +16,8 @@ import { grep, searchFiles } from './search.ts';
 import * as repo from './gitrepo.ts';
 import { TerminalManager } from './terminals.ts';
 import { listScripts } from './scripts.ts';
+import { DevServerPoller, listListeners, cwdOf } from './ports.ts';
+import { PORTS_POLL_MS } from './constants/index.ts';
 import { whichBin } from './tunnel.ts';
 import type { CliAdapter, CliInfo, Config, Machine, OsKind, TunnelStatus } from './types/index.ts';
 import { AuthGuard, clientIp } from './authguard.ts';
@@ -35,7 +37,7 @@ import {
 } from './constants/index.ts';
 
 export { RcError };
-export type ServerDeps = { config: Config; sessions: SessionManager; awake: Awake; adapters: CliAdapter[]; os: OsKind; tunnel: () => TunnelStatus; terminals?: TerminalManager };
+export type ServerDeps = { config: Config; sessions: SessionManager; awake: Awake; adapters: CliAdapter[]; os: OsKind; tunnel: () => TunnelStatus; terminals?: TerminalManager; ports?: DevServerPoller };
 export type Handler = (msg: any, ctx: ServerDeps) => Promise<object | void>;
 
 function codeOf(e: any): string {
@@ -72,7 +74,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
       cliCache = { at: Date.now(), list: await Promise.all(adapters.map((a) => a.detect())) };
     }
     const alarm = guard.alarm();
-    return { id: config.machineId, name: config.name, os: deps.os, clis: cliCache.list, awake: awake.status(), tunnel: deps.tunnel(), ...(alarm ? { alarm } : {}) };
+    return { id: config.machineId, name: config.name, os: deps.os, clis: cliCache.list, awake: awake.status(), tunnel: deps.tunnel(), devServers: ports.current, ...(alarm ? { alarm } : {}) };
   }
 
   const send = (ws: WebSocket, obj: object) => {
@@ -97,6 +99,15 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     if (!known.some((k) => cwd === k || cwd.startsWith(k + pathSep))) throw new BadRequest('terminals can only open in a known project folder');
     return cwd;
   };
+  const ports = deps.ports ?? new DevServerPoller({
+    list: () => listListeners(deps.os), cwdOf: (pid) => cwdOf(pid, deps.os),
+    projects: () => [...config.recentProjects, ...sessions.list().map((x) => x.cwd)],
+    terminalCwds: () => terms.list().filter((t) => t.running).map((t) => t.cwd),
+    log: (m) => console.error(m),
+  });
+  const onPorts = () => { void broadcastMachine(); };
+  ports.on('change', onPorts);
+  ports.start(PORTS_POLL_MS, () => clients.size > 0);
   const broadcastMachine = async () => broadcast({ type: 'event', sessionId: null, seq: 0, event: { kind: 'machine', machine: await machine() } });
   const onActivity = async (active: boolean) => {
     await awake.set(active).catch(() => {});
@@ -289,6 +300,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
         clearTimeout(helloTimer);
         const m = await machine();
         send(ws, { replyTo: id, ok: true, machine: m, sessions: sessions.list(), terminals: terms.list() });
+        void ports.poll().catch(() => {});
         const last = (msg.lastSeq ?? {}) as Record<string, number>;
         for (const s of sessions.list()) {
           for (const e of sessions.log(s.id).since(Number(last[s.id] ?? 0))) {
@@ -339,6 +351,8 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
       terms.off('data', onTermData);
       terms.off('exit', onTermExit);
       clearInterval(sweeper);
+      ports.stop();
+      ports.off('change', onPorts);
       terms.killAll();
       sessions.off('activity', onActivity);
       wss.clients.forEach((ws) => ws.terminate());
