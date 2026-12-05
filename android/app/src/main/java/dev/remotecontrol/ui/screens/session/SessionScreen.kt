@@ -60,6 +60,7 @@ fun sessionTabs(u: SessionUi): List<TabSpec> = listOf(
     TabSpec("chat", "Chat"),
     TabSpec("changes", "Changes", count = u.changes.count { it.fromSession }),
     TabSpec("git", "Git"),
+    TabSpec("terminal", "Terminal"),
     TabSpec("files", "Files"),
     TabSpec("agents", "Agents", count = u.agents.size),
 )
@@ -177,6 +178,7 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit) {
                     val uri = androidx.compose.ui.platform.LocalUriHandler.current
                     dev.remotecontrol.ui.screens.session.git.GitTab(id, agentName(sum.cli), onOpenDiff = { diffAt = it }, onAsk = toChat, onOpenCommit = { commitAt = it }, onOpenUrl = { runCatching { uri.openUri(it) } })
                 }
+                "terminal" -> dev.remotecontrol.ui.screens.session.term.TerminalTab(id, onAsk = toChat, onOpenFile = { p, n -> fileAt = p; fileLine = n })
                 "files" -> FilesTab(id, s.changes, onOpenFile = { p, l -> fileAt = p; fileLine = l }, onAsk = toChat, onAttach = mention)
                 "agents" -> AgentsTab(s)
             }
