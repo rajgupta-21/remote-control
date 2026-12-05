@@ -12,6 +12,8 @@ import { BadRequest, RcError } from './errors.ts';
 import { listDirs, listFiles, readText, safeResolve } from './files.ts';
 import { usageDays } from './usage.ts';
 import { parseAttachments, validateAttachments } from './attachments.ts';
+import { grep, searchFiles } from './search.ts';
+import { whichBin } from './tunnel.ts';
 import type { CliAdapter, CliInfo, Config, Machine, OsKind, TunnelStatus } from './types/index.ts';
 import { AuthGuard, clientIp } from './authguard.ts';
 import {
@@ -52,6 +54,9 @@ function tokenOk(given: unknown, expected: string): boolean {
 }
 
 export type RunningServer = { port: number; address: string; guard: AuthGuard; broadcastMachine(): Promise<void>; close(): Promise<void> };
+
+let rgCached: string | null | undefined;
+const rgPath = () => (rgCached === undefined ? (rgCached = whichBin('rg')) : rgCached);
 
 export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Promise<RunningServer> {
   const { config, sessions, awake, adapters } = deps;
@@ -138,6 +143,8 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
       const message = String(m.message ?? '').trim() || s.title;
       return { commit: await git.commit(s.cwd, paths, message) };
     },
+    searchFiles: async (m) => ({ files: await searchFiles(sess(m).cwd, String(m.query ?? '')) }),
+    grep: async (m) => grep(sess(m).cwd, String(m.query ?? ''), { regex: !!m.regex, caseSensitive: !!m.caseSensitive }, rgPath()),
     revertHunk: async (m) => {
       const s = sess(m);
       const rel = String(m.path ?? '');

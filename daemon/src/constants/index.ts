@@ -54,6 +54,15 @@ export const DIFF_CAP = 256 * 1024;
 export const BINARY_SNIFF_BYTES = 8192;
 export const HIDDEN_ENTRIES = new Set(['.git', 'node_modules', '.DS_Store']);
 
+// Search
+export const SEARCH_MAX_RESULTS = 50;
+export const FILE_LIST_CAP = 20_000;
+export const FILE_LIST_TTL_MS = 30_000;
+export const GREP_MAX_MATCHES = 200;
+export const GREP_TIMEOUT_MS = 5_000;
+export const GREP_MAX_FILE_BYTES = 1024 * 1024;
+export const GREP_TEXT_CHARS = 300;
+
 // Usage
 export const USAGE_DEFAULT_DAYS = 7;
 export const USAGE_MAX_DAYS = 90;
