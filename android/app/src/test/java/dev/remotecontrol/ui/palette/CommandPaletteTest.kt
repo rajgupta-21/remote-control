@@ -21,7 +21,7 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 
 private class FakePalette(override val online: Boolean = true) : PaletteSource {
-    override suspend fun sessions(q: String) = listOf(SessionHit("old1", "Refactor cart store", "/p/shop", "…the cart store is messy"))
+    override suspend fun sessions(q: String) = listOf(SessionHit("old1", "Refactor cart store", "/p/shop", "…the cart store is messy", savedId = "acp-9"))
     override suspend fun files(sessionId: String, q: String) = listOf("src/lib/cart.ts")
 }
 
@@ -51,6 +51,15 @@ class CommandPaletteTest {
         assertEquals(PaletteAction.OpenSession("s1"), got)
         rule.onNodeWithTag("palette-input").performTextInput(" cart")
         waitFor("Refactor cart store")
+    }
+
+    @Test fun aPastSessionHitCarriesItsAgentIdSoItCanBeResumed() {
+        var got: PaletteAction? = null
+        open(null, onAction = { got = it })
+        rule.onNodeWithTag("palette-input").performTextInput("cart")
+        waitFor("Refactor cart store")
+        rule.onNodeWithText("Refactor cart store").performClick()
+        assertEquals(PaletteAction.OpenSession("old1", savedId = "acp-9"), got)
     }
 
     @Test fun filesInTheCurrentSession() {

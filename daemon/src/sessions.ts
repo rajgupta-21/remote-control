@@ -132,6 +132,7 @@ export class SessionManager extends EventEmitter {
         removed: 0,
         filesChanged: 0,
         ...(o.worktree ? { worktree: o.worktree } : {}),
+        savedId: acpId,
       },
       adapter,
       agent: null,
@@ -172,7 +173,7 @@ export class SessionManager extends EventEmitter {
       const s: Sess = {
         summary: {
           id, title: hit.title, cwd: hit.cwd, project: basename(hit.cwd), branch: await git.branch(hit.cwd), cli: adapter.id,
-          askBefore: 'risky', state: 'starting', createdAt: now, updatedAt: now, lastSeq: 0, added: 0, removed: 0, filesChanged: 0,
+          askBefore: 'risky', state: 'starting', createdAt: now, updatedAt: now, lastSeq: 0, added: 0, removed: 0, filesChanged: 0, savedId,
         },
         adapter, agent: null, acpId: savedId, log: new EventLog(id, this.dir), touched: new Set(),
         prior: await git.snapshot(hit.cwd), rules: [], pending: new Map(), tools: new Map(), turn: false, queue: [], refreshing: Promise.resolve(), realCwd: realCwd(hit.cwd),

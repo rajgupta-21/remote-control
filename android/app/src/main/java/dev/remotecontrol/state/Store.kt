@@ -166,6 +166,8 @@ object Store {
         fire("prompt", if (attachments.isEmpty()) body else JsonObject(body + ("attachments" to attachmentsJson(attachments))))
     }
     suspend fun cancel(id: String) = fire("cancel", obj("sessionId" to id))
+    suspend fun listWorktrees() = call("listWorktrees", dev.remotecontrol.model.WorktreesReply.serializer(), obj()).worktrees
+    suspend fun finishWorktree(path: String, action: String) = fire("finishWorktree", obj("path" to path, "action" to action))
     suspend fun endSession(id: String, worktree: String? = null) = fire("endSession", obj("sessionId" to id, "worktree" to worktree))
     suspend fun answer(id: String, requestId: String, optionId: String) {
         try {

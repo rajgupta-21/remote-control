@@ -46,18 +46,34 @@ import dev.remotecontrol.ui.components.Tab
 import dev.remotecontrol.ui.sessionMeta
 import dev.remotecontrol.ui.theme.Rc
 import dev.remotecontrol.ui.theme.RcType
+import androidx.compose.runtime.remember
 import java.io.File
+import kotlinx.coroutines.launch
 
 @Composable
-fun SessionsScreen(state: AppState, onOpen: (String) -> Unit, onNew: () -> Unit, onNavigate: (Tab) -> Unit) {
+fun SessionsScreen(state: AppState, onOpen: (String) -> Unit, onNew: () -> Unit, onNavigate: (Tab) -> Unit, worktrees: WorktreeSource = StoreWorktrees) {
+    var kept by remember { mutableStateOf<List<dev.remotecontrol.model.KeptWorktree>>(emptyList()) }
+    var finishing by remember { mutableStateOf<dev.remotecontrol.model.KeptWorktree?>(null) }
+    var reload by remember { mutableIntStateOf(0) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var query by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(tab) { if (tab == 1) Store.launch { Store.listSaved() } }
+    LaunchedEffect(tab, reload) { if (tab == 2) kept = runCatching { worktrees.list() }.getOrDefault(kept) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    finishing?.let { k ->
+        EndSessionSheet(k.info, title = "Finish worktree", onDismiss = { finishing = null }, onPick = { pick ->
+            finishing = null
+            if (pick != "keep") scope.launch {
+                try { worktrees.finish(k.path, pick) } catch (e: Exception) { Store.errors.value = e.message ?: "Couldn't finish the worktree" }
+                reload++
+            }
+        })
+    }
     val q = query.trim()
     fun match(vararg s: String) = q.isEmpty() || s.any { it.contains(q, ignoreCase = true) }
     val live = state.sessions.values.map { it.summary }.filter { it.state != SessionState.ended && match(it.title, it.project) }.sortedByDescending { it.updatedAt }
     val ended = state.sessions.values.map { it.summary }.filter { it.state == SessionState.ended && match(it.title, it.project) }.sortedByDescending { it.updatedAt }
-    val worktrees = state.sessions.values.map { it.summary }.filter { it.worktree != null && match(it.title, it.project) }.sortedByDescending { it.updatedAt }
+    val wtSessions = state.sessions.values.map { it.summary }.filter { it.worktree != null && match(it.title, it.project) }.sortedByDescending { it.updatedAt }
     val saved = state.saved.filter { match(it.title, it.cwd) }
 
     RcScreen(
@@ -99,12 +115,24 @@ fun SessionsScreen(state: AppState, onOpen: (String) -> Unit, onNew: () -> Unit,
                     }
                 }
             } else if (tab == 2) {
-                if (worktrees.isEmpty()) item { EmptyState("No worktree sessions. Turn on “Separate worktree” when starting one.") }
-                else item {
+                val livePaths = wtSessions.filter { it.state != SessionState.ended }.map { it.worktree!!.path }.toSet()
+                val orphans = kept.filter { it.path !in livePaths && match(it.title, it.repo) }
+                if (wtSessions.isEmpty() && orphans.isEmpty()) item { EmptyState("No worktree sessions. Turn on “Separate worktree” when starting one.") }
+                if (wtSessions.isNotEmpty()) item {
                     Group {
-                        worktrees.forEachIndexed { i, s ->
+                        wtSessions.forEachIndexed { i, s ->
                             val w = s.worktree!!
                             GroupItem(s.title, subtitle = "${w.branch} · from ${w.base} · ${s.project}", divider = i > 0, leading = { StatusDot(s.state) }, onClick = { onOpen(s.id) })
+                        }
+                    }
+                }
+                if (orphans.isNotEmpty()) {
+                    item { SectionTitle("Kept on your computer") }
+                    item {
+                        Group {
+                            orphans.forEachIndexed { i, k ->
+                                GroupItem(k.title.ifEmpty { k.branch }, subtitle = "${k.branch} · from ${k.base} · ${File(k.repo).name}", divider = i > 0, onClick = { finishing = k })
+                            }
                         }
                     }
                 }

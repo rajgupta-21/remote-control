@@ -33,14 +33,13 @@ test('the same prompt twice gets distinct worktrees', async () => {
   assert.notEqual(a.path, b.path); assert.equal(b.branch, 'rc/same-task-2');
 });
 
-test('merge brings the work into the base and cleans up', async () => {
+test('merge brings the work into the base and leaves removal to the caller', async () => {
   const d = repo();
   const wt = await createWorktree(d, 'feature');
   writeFileSync(join(wt.path, 'a.txt'), 'changed\n'); sh(wt.path, 'commit', '-qam', 'work');
   await finishWorktree(wt, 'merge');
   assert.equal(readFileSync(join(d, 'a.txt'), 'utf8'), 'changed\n');
-  assert.equal(existsSync(wt.path), false);
-  assert.equal(sh(d, 'branch', '--list', wt.branch), '');
+  assert.equal(existsSync(wt.path), true); // the agent may still be using it; the server removes it after ending
 });
 
 test('merge is refused when the main checkout is dirty or the merge conflicts, and nothing changes', async () => {

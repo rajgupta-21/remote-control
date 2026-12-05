@@ -136,7 +136,11 @@ fun AppNav(startSession: String? = null) {
                     dev.remotecontrol.ui.palette.PaletteAction.NewSession -> sheet = true
                     dev.remotecontrol.ui.palette.PaletteAction.Sessions -> go(Tab.Sessions)
                     dev.remotecontrol.ui.palette.PaletteAction.Settings -> go(Tab.Settings)
-                    is dev.remotecontrol.ui.palette.PaletteAction.OpenSession -> if (a.id != from) open(a.id)
+                    is dev.remotecontrol.ui.palette.PaletteAction.OpenSession -> when {
+                        a.id == from -> Unit
+                        a.id in state.sessions || a.savedId == null -> open(a.id)
+                        else -> Store.launch { open(Store.resume(a.savedId).id) } // gone from the computer: resume it
+                    }
                     else -> Store.paletteRequest.value = a
                 }
             })

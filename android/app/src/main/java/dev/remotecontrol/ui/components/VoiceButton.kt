@@ -37,18 +37,24 @@ class VoiceSession {
     var text by mutableStateOf("")
     var error by mutableStateOf<String?>(null)
     var sendWhenDone by mutableStateOf(false)
+    /** A spoken message was inserted and should be sent once the composer has seen the new text. */
+    var sendPending by mutableStateOf(false)
 }
 
 /** Tap = listen, then ✓ inserts; long-press = speak and send on release. */
 @Composable
 fun VoiceMic(engine: VoiceEngine, v: VoiceSession, current: () -> String, onValueChange: (String) -> Unit, onSend: () -> Unit) {
-    fun insert(t: String) { if (t.isNotBlank()) onValueChange(listOf(current().trimEnd(), t.trim()).filter { it.isNotEmpty() }.joinToString(" ")) }
+    /** Inserts [t] after the draft; returns the resulting text. */
+    fun insert(t: String): String {
+        if (t.isBlank()) return current()
+        return listOf(current().trimEnd(), t.trim()).filter { it.isNotEmpty() }.joinToString(" ").also(onValueChange)
+    }
     val listener = remember(engine) {
         object : VoiceListener {
             override fun partial(text: String) { v.text = text }
             override fun final(text: String) {
                 if (text.isNotBlank()) v.text = text
-                if (v.sendWhenDone) { insert(v.text); v.listening = false; v.text = ""; v.sendWhenDone = false; onSend() }
+                if (v.sendWhenDone) { val after = insert(v.text); v.listening = false; v.text = ""; v.sendWhenDone = false; v.sendPending = after.isNotBlank() }
             }
             override fun error(message: String) { v.error = message; v.listening = false; v.sendWhenDone = false }
         }

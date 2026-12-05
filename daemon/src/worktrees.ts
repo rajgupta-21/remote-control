@@ -1,5 +1,6 @@
 // Sessions in their own git worktree: created next to the repo, finished by keeping, merging or deleting.
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { rcHome } from './config.ts';
 import { basename, dirname, join, relative } from 'node:path';
 import { BadRequest, ConflictError } from './errors.ts';
 import { git } from './git.ts';
@@ -31,7 +32,7 @@ export async function createWorktree(cwd: string, seed: string): Promise<Worktre
   throw new ConflictError('too many worktrees with this name');
 }
 
-async function removeWorktree(w: WorktreeInfo, force: boolean): Promise<void> {
+export async function removeWorktree(w: WorktreeInfo, force: boolean): Promise<void> {
   await git(w.repo, ['worktree', 'remove', ...(force ? ['--force'] : []), w.path]);
   await git(w.repo, ['branch', force ? '-D' : '-d', w.branch]);
 }
@@ -49,5 +50,22 @@ export async function finishWorktree(w: WorktreeInfo, action: WorktreeAction): P
     await git(w.repo, ['merge', '--abort'], [0, 128]).catch(() => {});
     throw new ConflictError(`merging ${w.branch} into ${w.base} conflicts — nothing was changed`);
   }
-  await removeWorktree(w, false);
+  // the caller removes the worktree once the agent using it has stopped
+}
+
+// Worktrees outlive sessions (Keep, daemon restarts): remember them so the phone can finish them later.
+export type KeptWorktree = WorktreeInfo & { title: string };
+const registryFile = () => join(rcHome(), 'worktrees.json');
+function readRegistry(): KeptWorktree[] {
+  try { return JSON.parse(readFileSync(registryFile(), 'utf8')); } catch { return []; }
+}
+export function rememberWorktree(w: WorktreeInfo, title: string): void {
+  writeFileSync(registryFile(), JSON.stringify([...readRegistry().filter((x) => x.path !== w.path), { ...w, title }], null, 2));
+}
+export function forgetWorktree(path: string): void {
+  writeFileSync(registryFile(), JSON.stringify(readRegistry().filter((x) => x.path !== path), null, 2));
+}
+/** Remembered worktrees whose folder still exists. */
+export function listWorktrees(): KeptWorktree[] {
+  return readRegistry().filter((w) => existsSync(w.path));
 }

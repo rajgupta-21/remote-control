@@ -37,12 +37,13 @@ sealed interface PaletteAction {
     data object NewSession : PaletteAction
     data object Sessions : PaletteAction
     data object Settings : PaletteAction
-    data class OpenSession(val id: String) : PaletteAction
+    /** [savedId]: the agent's session id, to resume a session this computer no longer has open. */
+    data class OpenSession(val id: String, val savedId: String? = null) : PaletteAction
     data class OpenTab(val sessionId: String, val tab: String) : PaletteAction
     data class OpenFile(val sessionId: String, val path: String) : PaletteAction
 }
 
-@Serializable data class SessionHit(val sessionId: String, val title: String, val cwd: String = "", val snippet: String = "")
+@Serializable data class SessionHit(val sessionId: String, val title: String, val cwd: String = "", val snippet: String = "", val savedId: String? = null)
 @Serializable data class SessionHitsReply(val hits: List<SessionHit> = emptyList())
 
 /** What the palette searches on the computer. Tests pass a fake. */
@@ -106,7 +107,7 @@ fun CommandPalette(state: AppState, sessionId: String?, onDismiss: () -> Unit, o
                 if (local.isNotEmpty() || remoteHits.isNotEmpty()) Group(Modifier.padding(horizontal = 0.dp)) {
                     local.forEachIndexed { i, s -> GroupItem(s.title, subtitle = s.project, divider = i > 0, onClick = { pick(PaletteAction.OpenSession(s.id)) }) }
                     remoteHits.forEachIndexed { i, h ->
-                        GroupItem(h.title, subtitle = h.snippet.ifEmpty { h.cwd.substringAfterLast('/') }, divider = local.isNotEmpty() || i > 0, onClick = { pick(PaletteAction.OpenSession(h.sessionId)) })
+                        GroupItem(h.title, subtitle = h.snippet.ifEmpty { h.cwd.substringAfterLast('/') }, divider = local.isNotEmpty() || i > 0, onClick = { pick(PaletteAction.OpenSession(h.sessionId, h.savedId)) })
                     }
                 }
                 if (sessionId != null) {

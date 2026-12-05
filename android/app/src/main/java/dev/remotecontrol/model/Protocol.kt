@@ -124,6 +124,12 @@ data class UsageDay(
 @Serializable data class DirEntry(val name: String, val path: String)
 @Serializable data class WorktreeInfo(val path: String, val cwd: String, val branch: String, val base: String, val repo: String)
 
+/** A worktree the computer remembers (kept, or its session is gone); [sessionId] when a live session runs in it. */
+@Serializable data class KeptWorktree(val path: String, val cwd: String, val branch: String, val base: String, val repo: String, val title: String = "", val sessionId: String? = null) {
+    val info get() = WorktreeInfo(path, cwd, branch, base, repo)
+}
+@Serializable data class WorktreesReply(val worktrees: List<KeptWorktree> = emptyList())
+
 @Serializable data class Project(val path: String, val name: String)
 
 // ---- replies ----

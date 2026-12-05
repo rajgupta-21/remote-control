@@ -134,6 +134,16 @@ fun ChatComposer(
     val engine = dev.remotecontrol.voice.LocalVoice.current?.takeIf { it.available }
     val voice = androidx.compose.runtime.remember { VoiceSession() }
     val latest = androidx.compose.runtime.rememberUpdatedState(value)
+    val canSend = androidx.compose.runtime.rememberUpdatedState(sendEnabled)
+    val send = androidx.compose.runtime.rememberUpdatedState(onSend)
+    // a long-press voice message: send after the inserted text has been composed, and only if sending is allowed
+    androidx.compose.runtime.LaunchedEffect(voice.sendPending) {
+        if (!voice.sendPending) return@LaunchedEffect
+        androidx.compose.runtime.withFrameNanos { }
+        voice.sendPending = false
+        if (canSend.value) send.value()
+    }
+    if (engine != null) androidx.compose.runtime.DisposableEffect(engine) { onDispose { engine.cancel() } }
     androidx.compose.foundation.layout.Column(modifier.fillMaxWidth().background(Rc.base).padding(horizontal = 12.dp).padding(top = 6.dp, bottom = 8.dp)) {
         above?.invoke()
         if (engine != null) VoiceStrip(engine, voice, { latest.value }, onValueChange)

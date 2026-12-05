@@ -35,6 +35,8 @@ export type SessionSummary = {
   filesChanged: number;
   /** Set when the session runs in its own git worktree. */
   worktree?: { path: string; cwd: string; branch: string; base: string; repo: string };
+  /** The agent's own session id: pass to `resume` once this daemon session is gone. */
+  savedId?: string;
   /** Follow-up prompts waiting for the current turn to end. */
   queued?: number;
   /** Every approval waiting for an answer, oldest first. */

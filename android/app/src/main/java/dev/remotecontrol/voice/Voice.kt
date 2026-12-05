@@ -47,8 +47,9 @@ class AndroidVoice(private val ctx: Context, private val settings: () -> VoiceSe
         r.setRecognitionListener(object : RecognitionListener {
             private fun first(b: Bundle?) = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
             override fun onPartialResults(b: Bundle?) { first(b).takeIf { it.isNotBlank() }?.let(l::partial) }
-            override fun onResults(b: Bundle?) { l.final(first(b)) }
+            override fun onResults(b: Bundle?) { l.final(first(b)); release(r) }
             override fun onError(code: Int) {
+                release(r)
                 l.error(when (code) {
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech heard"
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission is off"
@@ -70,6 +71,9 @@ class AndroidVoice(private val ctx: Context, private val settings: () -> VoiceSe
             s.language?.let { putExtra(RecognizerIntent.EXTRA_LANGUAGE, it) }
         })
     }
+
+    /** Free the recognizer (and the mic) as soon as it has delivered its result or error. */
+    private fun release(r: SpeechRecognizer) { if (rec === r) { r.destroy(); rec = null } }
 
     override fun stop() { rec?.stopListening() }
     override fun cancel() { rec?.destroy(); rec = null }

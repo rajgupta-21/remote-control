@@ -2,6 +2,7 @@ package dev.remotecontrol.ui.screens
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -12,6 +13,7 @@ import dev.remotecontrol.model.CliInfo
 import dev.remotecontrol.model.SessionState
 import dev.remotecontrol.model.SessionSummary
 import dev.remotecontrol.model.WorktreeInfo
+import dev.remotecontrol.model.KeptWorktree
 import dev.remotecontrol.model.AppState
 import dev.remotecontrol.model.SessionUi
 import dev.remotecontrol.ui.components.smallPhone
@@ -65,5 +67,22 @@ class WorktreeUiTest {
         rule.onNodeWithText("Fix cart").assertIsDisplayed()
         rule.onNodeWithText("rc/fix · from main", substring = true).assertIsDisplayed()
         rule.onNodeWithText("Plain one").assertDoesNotExist()
+    }
+
+    @Test fun keptWorktreesFromTheComputerCanBeFinishedWithoutTheirSession() {
+        val calls = mutableListOf<Pair<String, String>>()
+        val src = object : WorktreeSource {
+            var kept = listOf(KeptWorktree("/p/.rc-worktrees/shop-old", "/p/.rc-worktrees/shop-old", "rc/old", "main", "/p/shop", "Old cart work"))
+            override suspend fun list() = kept
+            override suspend fun finish(path: String, action: String) { calls += path to action; kept = emptyList() }
+        }
+        rule.smallPhone { SessionsScreen(AppState(), onOpen = {}, onNew = {}, onNavigate = {}, worktrees = src) }
+        rule.onNodeWithText("Worktrees").performClick()
+        rule.waitUntil(3000) { rule.onAllNodesWithText("Old cart work").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Old cart work").performClick()
+        rule.onNodeWithText("Delete worktree").performClick()
+        rule.waitUntil(3000) { calls.isNotEmpty() }
+        assertEquals(listOf("/p/.rc-worktrees/shop-old" to "delete"), calls)
+        rule.waitUntil(3000) { rule.onAllNodesWithText("Old cart work").fetchSemanticsNodes().isEmpty() }
     }
 }

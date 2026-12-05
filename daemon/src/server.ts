@@ -8,14 +8,25 @@ import { saveConfig } from './config.ts';
 import type { SessionManager } from './sessions.ts';
 import type { Awake } from './awake.ts';
 import * as git from './git.ts';
-import { BadRequest, RcError } from './errors.ts';
+import { BadRequest, ConflictError, NotFound, RcError } from './errors.ts';
 import { listDirs, listFiles, readText, safeResolve } from './files.ts';
 import { usageDays } from './usage.ts';
 import { parseAttachments, validateAttachments } from './attachments.ts';
 import { grep, searchFiles } from './search.ts';
 import * as repo from './gitrepo.ts';
 import { TerminalManager } from './terminals.ts';
-import { createWorktree, finishWorktree } from './worktrees.ts';
+import { createWorktree, finishWorktree, forgetWorktree, listWorktrees, rememberWorktree, removeWorktree, type WorktreeInfo } from './worktrees.ts';
+
+/** Remove a finished worktree and its branch, then forget it. After a merge, say the merge itself landed. */
+async function dropWorktree(w: WorktreeInfo, action: 'merge' | 'delete'): Promise<void> {
+  try {
+    await removeWorktree(w, true);
+  } catch (e) {
+    if (action === 'merge') throw new ConflictError(`merged into ${w.base}, but the worktree folder couldn't be removed: ${(e as Error).message}`);
+    throw e;
+  }
+  forgetWorktree(w.path);
+}
 import { searchSessions } from './searchsessions.ts';
 import { listScripts } from './scripts.ts';
 import { DevServerPoller, listListeners, cwdOf, parentOf } from './ports.ts';
@@ -161,6 +172,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
         if (wt) await finishWorktree(wt, 'delete').catch(() => {});
         throw e;
       }
+      if (wt) rememberWorktree(wt, session.title);
       config.recentProjects = [cwd, ...config.recentProjects.filter((p) => p !== cwd)].slice(0, MAX_RECENT_PROJECTS);
       saveConfig(config);
       return { session };
@@ -182,10 +194,27 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
       const action = m.worktree === undefined ? undefined : String(m.worktree);
       if (action !== undefined && !['keep', 'merge', 'delete'].includes(action)) throw new BadRequest('worktree must be keep, merge or delete');
       // merge before ending: if it's refused the session keeps running and nothing is lost;
-      // delete after ending, so the agent isn't working in a folder that disappears
-      if (s.worktree && action === 'merge') await finishWorktree(s.worktree, 'merge');
+      // remove the folder only after ending, so the agent isn't working in a folder that disappears
+      const w = s.worktree;
+      if (w && action === 'merge') {
+        if (['working', 'needs_you', 'starting'].includes(s.state)) throw new ConflictError('the agent is busy — wait for it to finish or stop it, then merge');
+        await finishWorktree(w, 'merge');
+      }
       sessions.end(s.id);
-      if (s.worktree && action === 'delete') await finishWorktree(s.worktree, 'delete');
+      if (w && (action === 'merge' || action === 'delete')) await dropWorktree(w, action);
+    },
+    listWorktrees: async () => {
+      const live = sessions.list().filter((x) => x.state !== 'ended' && x.worktree);
+      return { worktrees: listWorktrees().map((w) => ({ ...w, sessionId: live.find((x) => x.worktree!.path === w.path)?.id })) };
+    },
+    finishWorktree: async (m) => {
+      const w = listWorktrees().find((x) => x.path === String(m.path));
+      if (!w) throw new NotFound('worktree not found');
+      const action = String(m.action);
+      if (!['merge', 'delete'].includes(action)) throw new BadRequest('action must be merge or delete');
+      if (sessions.list().some((x) => x.state !== 'ended' && x.worktree?.path === w.path)) throw new ConflictError('a session is still running in this worktree — end it first');
+      if (action === 'merge') await finishWorktree(w, 'merge');
+      await dropWorktree(w, action as 'merge' | 'delete');
     },
     permission: async (m) => sessions.answer(sess(m).id, String(m.requestId), String(m.optionId)),
     setModel: async (m) => sessions.setModel(sess(m).id, String(m.value)),
@@ -250,7 +279,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     previewClose: async (m) => previews.close(String(m.previewId)),
     previewNetDetail: async (m) => ({ entry: previews.netDetail(String(m.previewId), String(m.requestId)) }),
     previewReplay: async (m) => ({ entry: await previews.replay(String(m.previewId), String(m.requestId)) }),
-    searchSessions: async (m) => ({ hits: searchSessions(sessions.dir, String(m.query ?? '')) }),
+    searchSessions: async (m) => ({ hits: await searchSessions(sessions.dir, String(m.query ?? '')) }),
     listScripts: async (m) => listScripts(projectCwd(m)),
     termOpen: async (m) => ({ terminal: terms.open({ cwd: projectCwd(m), cmd: m.cmd ? String(m.cmd) : undefined, cols: Number(m.cols) || 80, rows: Number(m.rows) || 24, sessionId: m.sessionId ? String(m.sessionId) : undefined }) }),
     termInput: async (m) => terms.input(String(m.termId), String(m.data ?? '')),

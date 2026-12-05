@@ -27,7 +27,8 @@ class FakeVoice(override val available: Boolean = true, private val finalOnStop:
     override fun needsPermission() = false
     override fun start(l: VoiceListener) { listener = l }
     override fun stop() { listener?.final(finalOnStop) }
-    override fun cancel() { listener = null }
+    var cancelled = false
+    override fun cancel() { listener = null; cancelled = true }
 }
 
 @RunWith(AndroidJUnit4::class)
@@ -37,10 +38,34 @@ class VoiceComposerTest {
     private var value by mutableStateOf("")
     private var sent = 0
 
-    private fun show(engine: VoiceEngine) = rule.smallPhone {
+    private var shown by mutableStateOf(true)
+    private fun show(engine: VoiceEngine, canSend: Boolean = true) = rule.smallPhone {
         CompositionLocalProvider(LocalVoice provides engine) {
-            ChatComposer(value, { value = it }, "Message", value.isNotBlank(), { sent++ }, emptyList(), {}, {})
+            if (shown) ChatComposer(value, { value = it }, "Message", canSend && value.isNotBlank(), { sent++ }, emptyList(), {}, {})
         }
+    }
+
+    @Test fun longPressWithNothingHeardSendsNothing() {
+        show(FakeVoice(finalOnStop = ""))
+        rule.onNodeWithContentDescription("Voice input").performTouchInput { longClick() }
+        rule.waitForIdle()
+        assertEquals("", value); assertEquals(0, sent)
+    }
+
+    @Test fun longPressWhenSendingIsNotAllowedKeepsTheTextUnsent() {
+        show(FakeVoice(finalOnStop = "ship it"), canSend = false)
+        rule.onNodeWithContentDescription("Voice input").performTouchInput { longClick() }
+        rule.waitForIdle()
+        assertEquals("ship it", value); assertEquals(0, sent)
+    }
+
+    @Test fun leavingTheScreenWhileListeningStopsTheMic() {
+        val f = FakeVoice()
+        show(f)
+        rule.onNodeWithContentDescription("Voice input").performClick()
+        rule.runOnIdle { shown = false }
+        rule.waitForIdle()
+        assertTrue(f.cancelled)
     }
 
     @Test fun partialsShowAndCheckInsertsAfterWhatWasTyped() {
