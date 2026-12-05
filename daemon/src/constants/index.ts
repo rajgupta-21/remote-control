@@ -98,3 +98,7 @@ export const SUDOERS_FILE = '/etc/sudoers.d/remote-control';
 export const CLIENT_INFO = { name: 'remote-control', version: '0.1.0' };
 export const GIT_NET_TIMEOUT_MS = 60_000;
 export const GIT_LOG_PAGE = 50;
+export const TERM_MAX = 8;
+export const TERM_RING_BYTES = 256 * 1024;
+export const TERM_IDLE_MS = 24 * 3600_000;
+export const PORTS_POLL_MS = 10_000;
