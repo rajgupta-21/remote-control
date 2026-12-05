@@ -76,6 +76,11 @@ Images go to the agent as ACP image blocks when it supports them; otherwise they
 | `readFile` | sessionId, path | `text: string, truncated: bool` (capped 256 KB; binary → `binary: true`) |
 | `commit` | sessionId, message | `commit: "<short sha>"` |
 | `discard` | sessionId, paths, confirmPrior: bool | — ; error `conflict` listing paths with prior changes if `confirmPrior` is false and any has `hadPriorChanges` |
+| `revertHunk` | sessionId, path, hunk: int (0-based index in `getDiff`), hunkHash: string (sha1 of the hunk text from its `@@` line, lines joined with `\n`) | — ; error `conflict` "the file changed — reload the diff" when the hash no longer matches |
+| `searchFiles` | sessionId, query | `files: {path}[]` — fuzzy match over tracked + untracked (not ignored) files, best first, max 50 |
+| `grep` | sessionId, query, regex?: bool, caseSensitive?: bool | `matches: {path, line, text}[]`, `truncated: bool` — ripgrep when available, else built in; max 200 matches, 5 s, skips files over 1 MB, `text` capped at 300 chars; invalid regex → `bad_request` |
+| `gitBlame` | sessionId, path | `lines: {line, sha, author, time, summary}[]` — `time` in unix seconds; uncommitted lines have author "Not committed yet" |
+| `gitFileLog` | sessionId, path | `commits: {sha, author, time, subject}[]` — follows renames, newest first, max 30 |
 | `getUsage` | days (default 7) | `days: UsageDay[]` |
 
 All `path` fields in file/diff requests are relative to the session cwd; anything resolving outside it (`..`, absolute, symlink escape) → `bad_request`.
