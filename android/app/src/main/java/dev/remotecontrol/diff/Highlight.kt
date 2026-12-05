@@ -46,7 +46,14 @@ fun tokens(line: String, ext: String): List<Tok> {
         if (c.isLetter() || c == '_') {
             var j = i
             while (j < line.length && (line[j].isLetterOrDigit() || line[j] == '_')) j++
-            if (line.substring(i, j) in kw) out += Tok(TokKind.Keyword, i, j)
+            val word = line.substring(i, j)
+            var k = j
+            while (k < line.length && line[k] == ' ') k++
+            when {
+                word in kw -> out += Tok(TokKind.Keyword, i, j)
+                e in C_LIKE && k < line.length && line[k] == '(' -> out += Tok(TokKind.Function, i, j)
+                e in C_LIKE && word[0].isUpperCase() && word.any { it.isLowerCase() } -> out += Tok(TokKind.Type, i, j)
+            }
             i = j; continue
         }
         i++
@@ -57,7 +64,10 @@ fun tokens(line: String, ext: String): List<Tok> {
 fun highlight(line: String, ext: String): AnnotatedString = buildAnnotatedString {
     append(line)
     tokens(line, ext).forEach { t ->
-        val color = when (t.kind) { TokKind.Keyword -> Rc.keyword; TokKind.Number -> Rc.synNumber; TokKind.Str -> Rc.synString; TokKind.Comment -> Rc.faint }
-        addStyle(SpanStyle(color = color), t.start, t.end)
+        val color = when (t.kind) {
+            TokKind.Keyword -> Rc.keyword; TokKind.Number -> Rc.synNumber; TokKind.Str -> Rc.synString
+            TokKind.Comment -> Rc.faint; TokKind.Function -> Rc.synFunction; TokKind.Type -> Rc.synType
+        }
+        addStyle(SpanStyle(color = color, fontStyle = if (t.kind == TokKind.Comment) androidx.compose.ui.text.font.FontStyle.Italic else null), t.start, t.end)
     }
 }
