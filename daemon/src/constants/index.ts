@@ -3,13 +3,30 @@
 // Network
 export const DEFAULT_PORT = 7420;
 export const WS_PATH = '/v1';
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 export const WS_MAX_PAYLOAD = 1024 * 1024;
 export const CLOSE_UNAUTHORIZED = 4401;
 export const CLOSE_BAD_JSON = 4400;
 export const LOCALHOST = '127.0.0.1';
-export const HELLO_TIMEOUT_MS = 10_000;
-export const TAILSCALE_RETRY_MS = 30_000;
+export const HELLO_TIMEOUT_MS = 5_000;
+export const WS_PING_MS = 25_000; // Cloudflare drops idle WebSockets after ~100 s
+
+// Public-URL protection
+export const AUTH_FAIL_LIMIT = 5;
+export const AUTH_FAIL_WINDOW_MS = 10 * 60 * 1000;
+export const AUTH_BLOCK_MS = 60 * 60 * 1000;
+export const AUTH_ALARM_LIMIT = 50;
+export const AUTH_ALARM_WINDOW_MS = 60 * 60 * 1000;
+
+// Cloudflare tunnel
+export const TUNNEL_METRICS_PORT = 7421;
+export const TUNNEL_STATE_FILE = 'tunnel.json';
+export const TUNNEL_HEALTH_MS = 60_000;
+export const TUNNEL_FAILS_BEFORE_RESTART = 3;
+export const TUNNEL_FETCH_TIMEOUT_MS = 5_000;
+export const CLOUDFLARED_BIN = 'cloudflared';
+export const CLOUDFLARED_RELEASES = 'https://github.com/cloudflare/cloudflared/releases/latest/download/';
+export const RC_BIN_DIRNAME = 'bin';
 
 // Storage
 export const RC_HOME_DIRNAME = '.remote-control';
@@ -48,13 +65,21 @@ export const CLAUDE_BIN = 'claude';
 export const CLAUDE_NAME = 'Claude Code';
 export const CLAUDE_ACP_PACKAGE = '@agentclientprotocol/claude-agent-acp';
 
-// Keep-awake (macOS)
+// Keep-awake
+export const LID_STATE_FILE = 'lid.json';
+// macOS
 export const CAFFEINATE_ARGS = ['-i', '-s'];
 export const PMSET_PATH = '/usr/bin/pmset';
 export const PMSET_DISABLESLEEP = ['-n', PMSET_PATH, '-a', 'disablesleep'];
 
 // LaunchAgent / sudoers
 export const LAUNCHD_LABEL = 'dev.remote-control.daemon';
+export const LAUNCHD_TUNNEL_LABEL = 'dev.remote-control.tunnel';
+export const SYSTEMD_DAEMON_UNIT = 'remote-control.service';
+export const SYSTEMD_TUNNEL_UNIT = 'remote-control-tunnel.service';
+export const WIN_RUN_VALUE = 'RemoteControl';
+export const SUPERVISE_BACKOFF_MS = [1_000, 5_000, 30_000];
+export const SUPERVISE_STABLE_MS = 60_000;
 export const SUDOERS_FILE = '/etc/sudoers.d/remote-control';
 
 export const CLIENT_INFO = { name: 'remote-control', version: '0.1.0' };

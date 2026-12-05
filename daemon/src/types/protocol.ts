@@ -52,8 +52,11 @@ export type DiffResult = { diff: string; truncated: boolean };
 
 export type UsageDay = { date: string; credits?: number; costUsd?: number; tokens?: number; prompts: number; toolCalls: number; filesChanged: number; activeMinutes: number };
 
-export type Machine = { id: string; name: string; clis: CliInfo[]; awake: AwakeStatus };
-export type AwakeStatus = { holding: boolean; lidSleepDisabled: boolean };
+export type OsKind = 'mac' | 'linux' | 'wsl' | 'windows';
+export type AwakeMethod = 'pmset' | 'systemd-inhibit' | 'powercfg';
+export type AwakeStatus = { holding: boolean; lidProtected: boolean; method: AwakeMethod | null };
+export type TunnelStatus = { url: string | null; healthy: boolean };
+export type Machine = { id: string; name: string; os: OsKind; clis: CliInfo[]; awake: AwakeStatus; tunnel: TunnelStatus; alarm?: boolean };
 
-/** Contents of the QR code shown by `rc pair`. */
-export type PairPayload = { v: 1; host: string; port: number; token: string; name: string; id: string };
+/** Contents of the QR code shown by `rc pair`. `url` is the WebSocket address, e.g. wss://x.trycloudflare.com/v1. */
+export type PairPayload = { v: 2; url: string; token: string; name: string; id: string };
