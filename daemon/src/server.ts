@@ -1,7 +1,7 @@
 import { createServer, type Server } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
-import { statSync } from 'node:fs';
-import { basename } from 'node:path';
+import { realpathSync, statSync } from 'node:fs';
+import { basename, resolve as resolvePath, sep as pathSep } from 'node:path';
 import { homedir } from 'node:os';
 import { WebSocketServer, WebSocket } from 'ws';
 import { saveConfig } from './config.ts';
@@ -14,6 +14,8 @@ import { usageDays } from './usage.ts';
 import { parseAttachments, validateAttachments } from './attachments.ts';
 import { grep, searchFiles } from './search.ts';
 import * as repo from './gitrepo.ts';
+import { TerminalManager } from './terminals.ts';
+import { listScripts } from './scripts.ts';
 import { whichBin } from './tunnel.ts';
 import type { CliAdapter, CliInfo, Config, Machine, OsKind, TunnelStatus } from './types/index.ts';
 import { AuthGuard, clientIp } from './authguard.ts';
@@ -33,7 +35,7 @@ import {
 } from './constants/index.ts';
 
 export { RcError };
-export type ServerDeps = { config: Config; sessions: SessionManager; awake: Awake; adapters: CliAdapter[]; os: OsKind; tunnel: () => TunnelStatus };
+export type ServerDeps = { config: Config; sessions: SessionManager; awake: Awake; adapters: CliAdapter[]; os: OsKind; tunnel: () => TunnelStatus; terminals?: TerminalManager };
 export type Handler = (msg: any, ctx: ServerDeps) => Promise<object | void>;
 
 function codeOf(e: any): string {
@@ -79,6 +81,22 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
   const broadcast = (obj: object) => clients.forEach((ws) => send(ws, obj));
 
   const onEvent = (sessionId: string, seq: number, event: object) => broadcast({ type: 'event', sessionId, seq, event });
+  const terms = deps.terminals ?? new TerminalManager();
+  const onTermData = (termId: string, offset: number, data: string) => broadcast({ type: 'event', sessionId: null, seq: 0, event: { kind: 'term', termId, offset, data } });
+  const onTermExit = (termId: string, code: number) => broadcast({ type: 'event', sessionId: null, seq: 0, event: { kind: 'term_exit', termId, code } });
+  terms.on('data', onTermData);
+  terms.on('exit', onTermExit);
+  const sweeper = setInterval(() => terms.sweep(), 10 * 60_000);
+  sweeper.unref();
+  /** A folder the phone may open terminals in: a session's folder, or inside a known project. */
+  const projectCwd = (m: any): string => {
+    if (m.sessionId) return sess(m).cwd;
+    let cwd: string;
+    try { cwd = realpathSync(resolvePath(String(m.cwd ?? ''))); } catch { throw new BadRequest('project folder not found'); }
+    const known = [...config.recentProjects, ...sessions.list().map((x) => x.cwd)].flatMap((k) => { try { return [realpathSync(k)]; } catch { return []; } });
+    if (!known.some((k) => cwd === k || cwd.startsWith(k + pathSep))) throw new BadRequest('terminals can only open in a known project folder');
+    return cwd;
+  };
   const broadcastMachine = async () => broadcast({ type: 'event', sessionId: null, seq: 0, event: { kind: 'machine', machine: await machine() } });
   const onActivity = async (active: boolean) => {
     await awake.set(active).catch(() => {});
@@ -192,6 +210,13 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
       return { message: await repo.suggestMessage(s.cwd, (p) => a.oneShot!(p, s.cwd)) };
     },
     gitSwitch: async (m) => { const s = sess(m); await repo.switchBranch(s.cwd, String(m.name ?? '')); await sessions.refresh(s.id); },
+    listScripts: async (m) => listScripts(projectCwd(m)),
+    termOpen: async (m) => ({ terminal: terms.open({ cwd: projectCwd(m), cmd: m.cmd ? String(m.cmd) : undefined, cols: Number(m.cols) || 80, rows: Number(m.rows) || 24, sessionId: m.sessionId ? String(m.sessionId) : undefined }) }),
+    termInput: async (m) => terms.input(String(m.termId), String(m.data ?? '')),
+    termResize: async (m) => terms.resize(String(m.termId), Number(m.cols), Number(m.rows)),
+    termKill: async (m) => terms.kill(String(m.termId)),
+    termList: async () => ({ terminals: terms.list() }),
+    termReplay: async (m) => terms.replay(String(m.termId), Number(m.fromOffset) || 0),
     revertHunk: async (m) => {
       const s = sess(m);
       const rel = String(m.path ?? '');
@@ -263,7 +288,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
         authed = true;
         clearTimeout(helloTimer);
         const m = await machine();
-        send(ws, { replyTo: id, ok: true, machine: m, sessions: sessions.list() });
+        send(ws, { replyTo: id, ok: true, machine: m, sessions: sessions.list(), terminals: terms.list() });
         const last = (msg.lastSeq ?? {}) as Record<string, number>;
         for (const s of sessions.list()) {
           for (const e of sessions.log(s.id).since(Number(last[s.id] ?? 0))) {
@@ -311,6 +336,10 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     broadcastMachine,
     async close() {
       sessions.off('event', onEvent);
+      terms.off('data', onTermData);
+      terms.off('exit', onTermExit);
+      clearInterval(sweeper);
+      terms.killAll();
       sessions.off('activity', onActivity);
       wss.clients.forEach((ws) => ws.terminate());
       clients.clear();
