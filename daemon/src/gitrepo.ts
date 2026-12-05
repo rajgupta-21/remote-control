@@ -125,3 +125,82 @@ export async function fetch(cwd: string): Promise<void> {
   await requireRemote(cwd);
   await gitNet(cwd, ['fetch', '--prune']);
 }
+
+// ---- stash ----
+const STASH_REF = /^stash@\{\d+\}$/;
+
+export async function stashes(cwd: string): Promise<{ ref: string; message: string; time: number }[]> {
+  const out = await git(cwd, ['stash', 'list', '--format=%gd%x00%s%x00%ct']);
+  return out.split('\n').filter(Boolean).map((l) => { const [ref, message, t] = l.split('\0'); return { ref, message, time: Number(t) }; });
+}
+
+export async function stash(cwd: string, action: 'push' | 'pop' | 'drop', ref?: string, message?: string): Promise<void> {
+  if (action === 'push') {
+    await git(cwd, ['stash', 'push', '-u', ...(message?.trim() ? ['-m', message.trim()] : [])]);
+    return;
+  }
+  const r = ref ?? 'stash@{0}';
+  if (!STASH_REF.test(r)) throw new BadRequest('not a stash entry');
+  try {
+    await git(cwd, ['stash', action, r]);
+  } catch (e: any) {
+    if (action === 'pop') throw new ConflictError(firstLine(e.message) || "the stash doesn't apply cleanly — it was kept");
+    throw e;
+  }
+}
+
+// ---- branches ----
+function firstLine(s: string): string {
+  return s.split('\n').map((l) => l.replace(/^(fatal|error): /, '').trim()).find(Boolean) ?? '';
+}
+
+async function checkBranchName(cwd: string, name: string): Promise<void> {
+  if (!name || name.startsWith('-')) throw new BadRequest('that is not a valid branch name');
+  try { await git(cwd, ['check-ref-format', '--branch', name]); } catch { throw new BadRequest('that is not a valid branch name'); }
+}
+
+export type BranchInfo = { name: string; remote: boolean; upstream?: string; ahead: number; behind: number; time: number };
+
+export async function branches(cwd: string): Promise<{ current?: string; branches: BranchInfo[] }> {
+  const [cur, out] = await Promise.all([
+    git(cwd, ['symbolic-ref', '-q', '--short', 'HEAD'], [0, 1]).then((s) => s.trim() || undefined),
+    git(cwd, ['for-each-ref', '--format=%(refname)%00%(refname:short)%00%(upstream:short)%00%(upstream:track)%00%(committerdate:unix)', 'refs/heads', 'refs/remotes']),
+  ]);
+  const list: BranchInfo[] = [];
+  for (const l of out.split('\n').filter(Boolean)) {
+    const [full, name, up, track, t] = l.split('\0');
+    if (full.endsWith('/HEAD')) continue;
+    list.push({
+      name, remote: full.startsWith('refs/remotes/'), upstream: up || undefined,
+      ahead: Number(track.match(/ahead (\d+)/)?.[1] ?? 0), behind: Number(track.match(/behind (\d+)/)?.[1] ?? 0), time: Number(t),
+    });
+  }
+  list.sort((a, b) => Number(a.remote) - Number(b.remote) || Number(b.name === cur) - Number(a.name === cur) || b.time - a.time);
+  return { current: cur, branches: list };
+}
+
+async function guardedSwitch(cwd: string, args: string[]): Promise<void> {
+  try {
+    await git(cwd, ['switch', '-q', ...args]);
+  } catch (e: any) {
+    if (/overwritten|conflict|uncommitted|local changes/i.test(e.message)) throw new ConflictError(firstLine(e.message));
+    throw e;
+  }
+}
+
+export async function createBranch(cwd: string, name: string, from?: string): Promise<void> {
+  await checkBranchName(cwd, name);
+  if (from !== undefined && (from.startsWith('-') || !from)) throw new BadRequest('not a valid starting point');
+  await guardedSwitch(cwd, ['-c', name, ...(from ? [from] : [])]);
+}
+
+export async function switchBranch(cwd: string, name: string): Promise<void> {
+  if (!name || name.startsWith('-')) throw new BadRequest('that is not a valid branch name');
+  const { branches: all } = await branches(cwd);
+  const b = all.find((x) => x.name === name);
+  if (!b) throw new BadRequest('no such branch');
+  if (!b.remote) return guardedSwitch(cwd, [name]);
+  const local = name.slice(name.indexOf('/') + 1);
+  if (all.some((x) => !x.remote && x.name === local)) return guardedSwitch(cwd, [local]);
+  await guardedSwitch(cwd, ['--track', '-c', local, name]);
+}

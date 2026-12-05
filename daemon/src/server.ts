@@ -168,6 +168,19 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     gitPush: async (m) => repo.push(sess(m).cwd),
     gitPull: async (m) => { const s = sess(m); const r = await repo.pull(s.cwd); await sessions.refresh(s.id); return r; },
     gitFetch: async (m) => { await repo.fetch(sess(m).cwd); },
+    gitStash: async (m) => {
+      const s = sess(m);
+      const action = String(m.action ?? 'list');
+      if (action !== 'list') {
+        if (!['push', 'pop', 'drop'].includes(action)) throw new BadRequest('unknown stash action');
+        await repo.stash(s.cwd, action as 'push' | 'pop' | 'drop', m.ref === undefined ? undefined : String(m.ref), m.message === undefined ? undefined : String(m.message));
+        await sessions.refresh(s.id);
+      }
+      return { stashes: await repo.stashes(s.cwd) };
+    },
+    gitBranches: async (m) => repo.branches(sess(m).cwd),
+    gitBranchCreate: async (m) => { const s = sess(m); await repo.createBranch(s.cwd, String(m.name ?? ''), m.from === undefined ? undefined : String(m.from)); await sessions.refresh(s.id); },
+    gitSwitch: async (m) => { const s = sess(m); await repo.switchBranch(s.cwd, String(m.name ?? '')); await sessions.refresh(s.id); },
     revertHunk: async (m) => {
       const s = sess(m);
       const rel = String(m.path ?? '');

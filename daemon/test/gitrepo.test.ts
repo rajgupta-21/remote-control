@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { repoStatus, stage, unstage, commitStaged, push, pull, fetch } from '../src/gitrepo.ts';
+import { repoStatus, stage, unstage, commitStaged, push, pull, fetch, stashes, stash, branches, createBranch, switchBranch } from '../src/gitrepo.ts';
 
 export const sh = (cwd: string, ...a: string[]) => String(execFileSync('git', a, { cwd, stdio: ['ignore', 'pipe', 'pipe'] }));
 export function fresh(): string {
@@ -125,4 +125,51 @@ test('push without a remote is refused', async () => {
   const d = fresh();
   writeFileSync(join(d, 'x'), 'x'); sh(d, 'add', '.'); sh(d, 'commit', '-qm', 'x');
   await assert.rejects(push(d), /no remote/);
+});
+
+test('stash push (with untracked), list, pop and drop', async () => {
+  const { d } = withRemote();
+  writeFileSync(join(d, 'a.txt'), 'changed\n'); writeFileSync(join(d, 'u.txt'), 'u\n');
+  await stash(d, 'push', undefined, 'wip one');
+  assert.equal((await repoStatus(d)).files.length, 0);
+  const l = await stashes(d);
+  assert.equal(l.length, 1); assert.equal(l[0].ref, 'stash@{0}'); assert.match(l[0].message, /wip one/);
+  await stash(d, 'pop', 'stash@{0}');
+  assert.equal(readFileSync(join(d, 'u.txt'), 'utf8'), 'u\n');
+  await stash(d, 'push'); await stash(d, 'drop', 'stash@{0}');
+  assert.equal((await stashes(d)).length, 0);
+  await assert.rejects(stash(d, 'drop', 'HEAD'), /BadRequest|stash/);
+});
+
+test('branches: create, list, switch, invalid names', async () => {
+  const { d } = withRemote();
+  await createBranch(d, 'feat/x');
+  assert.equal((await repoStatus(d)).branch, 'feat/x');
+  const b = await branches(d);
+  assert.equal(b.current, 'feat/x');
+  assert.ok(b.branches.some((x) => x.name === 'main' && !x.remote));
+  assert.ok(b.branches.some((x) => x.name === 'origin/main' && x.remote));
+  await switchBranch(d, 'main');
+  assert.equal((await repoStatus(d)).branch, 'main');
+  for (const bad of ['-x', 'a..b', 'has space']) await assert.rejects(createBranch(d, bad), (e: any) => e.name === 'BadRequest');
+});
+
+test('switching to a remote branch creates a local tracking branch', async () => {
+  const { d, bare } = withRemote();
+  const c = otherClone(bare);
+  sh(c, 'switch', '-q', '-c', 'theirs'); sh(c, 'push', '-q', '-u', 'origin', 'theirs');
+  await fetch(d);
+  await switchBranch(d, 'origin/theirs');
+  const s = await repoStatus(d);
+  assert.equal(s.branch, 'theirs'); assert.equal(s.upstream, 'origin/theirs');
+});
+
+test('a switch that would overwrite local changes is refused and keeps them', async () => {
+  const { d } = withRemote();
+  await createBranch(d, 'other');
+  writeFileSync(join(d, 'a.txt'), 'other side\n'); sh(d, 'commit', '-qam', 'other');
+  await switchBranch(d, 'main');
+  writeFileSync(join(d, 'a.txt'), 'my edit\n');
+  await assert.rejects(switchBranch(d, 'other'), (e: any) => e.name === 'ConflictError');
+  assert.equal(readFileSync(join(d, 'a.txt'), 'utf8'), 'my edit\n');
 });
