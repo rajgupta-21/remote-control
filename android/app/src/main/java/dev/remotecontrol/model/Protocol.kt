@@ -168,6 +168,7 @@ sealed interface Event {
     @Serializable data class MachineEv(val machine: Machine) : Event
     @Serializable data class Term(val termId: String, val offset: Long, val data: String) : Event
     @Serializable data class TermExit(val termId: String, val code: Int = 0) : Event
+    @Serializable data class PreviewNet(val previewId: String, val entry: NetSummary) : Event
     @Serializable data class Unknown(val kind: String = "") : Event
 }
 
@@ -187,6 +188,7 @@ object EventSerializer : JsonContentPolymorphicSerializer<Event>(Event::class) {
             "machine" -> Event.MachineEv.serializer()
             "term" -> Event.Term.serializer()
             "term_exit" -> Event.TermExit.serializer()
+            "preview_net" -> Event.PreviewNet.serializer()
             else -> Event.Unknown.serializer()
         }
 }

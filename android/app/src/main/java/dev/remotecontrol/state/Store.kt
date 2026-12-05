@@ -76,6 +76,7 @@ object Store {
                 when (val e = f.frame.event) {
                     // the buffers are read by the UI: mutate them on the main thread
                     is dev.remotecontrol.model.Event.Term -> kotlinx.coroutines.withContext(Dispatchers.Main) { terminals.onData(e.termId, e.offset, e.data) }
+                    is dev.remotecontrol.model.Event.PreviewNet -> kotlinx.coroutines.withContext(Dispatchers.Main) { previews.addNet(e.previewId, e.entry) }
                     is dev.remotecontrol.model.Event.TermExit -> kotlinx.coroutines.withContext(Dispatchers.Main) { terminals.onExit(e.termId, e.code) }
                     else -> _state.update { reduce(it, f.frame) }
                 }
@@ -87,6 +88,12 @@ object Store {
         _state.update { mergeHello(it, h) }
         scope.launch(Dispatchers.Main) { terminals.onHello(h.terminals); h.terminals.forEach { t -> terminals.requestReplay(t.termId) } }
     }
+
+    // ---- preview ----
+    val previews = dev.remotecontrol.preview.PreviewState()
+    suspend fun previewOpen(port: Int) = call("previewOpen", dev.remotecontrol.model.PreviewInfo.serializer(), obj("port" to port))
+    suspend fun previewNetDetail(previewId: String, requestId: String) = call("previewNetDetail", dev.remotecontrol.model.NetEntryReply.serializer(), obj("previewId" to previewId, "requestId" to requestId)).entry
+    suspend fun previewReplay(previewId: String, requestId: String) = call("previewReplay", dev.remotecontrol.model.NetEntryReply.serializer(), obj("previewId" to previewId, "requestId" to requestId)).entry
 
     // ---- terminals ----
     val terminals: dev.remotecontrol.term.Terminals = dev.remotecontrol.term.Terminals(onGap = { id, from -> replayTerm(id, from) })

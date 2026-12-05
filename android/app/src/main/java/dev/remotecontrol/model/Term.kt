@@ -13,5 +13,5 @@ import kotlinx.serialization.Serializable
 @Serializable data class ScriptsReply(val manager: String = "npm", val scripts: List<Script> = emptyList())
 @Serializable data class DevServer(
     val port: Int, val pid: Int? = null, val process: String = "", val cwd: String? = null, val project: String? = null,
-    val framework: String? = null, val fromTerminal: Boolean = false,
+    val framework: String? = null, val fromTerminal: Boolean = false, val termId: String? = null,
 )
