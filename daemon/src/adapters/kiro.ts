@@ -1,4 +1,5 @@
 import { spawn as nodeSpawn, execFile } from 'node:child_process';
+import { oneShot } from './oneshot.ts';
 import type { CliAdapter, CliInfo, RunFn, SavedSession } from '../types/index.ts';
 import { CLI_EXEC_TIMEOUT_MS, KIRO_BIN as BIN } from '../constants/index.ts';
 import { cliCommand } from '../platform/spawn.ts';
@@ -29,6 +30,7 @@ export function makeKiroAdapter(deps: { spawn?: typeof nodeSpawn; run?: RunFn } 
         return { ...base, installed: false };
       }
     },
+    oneShot: (prompt, cwd) => oneShot(BIN, ['chat', '--no-interactive', '--trust-tools=', prompt], cwd),
     spawn({ cwd, model, agent }) {
       const args = ['acp'];
       if (model) args.push('--model', model);

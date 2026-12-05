@@ -180,6 +180,17 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     },
     gitBranches: async (m) => repo.branches(sess(m).cwd),
     gitBranchCreate: async (m) => { const s = sess(m); await repo.createBranch(s.cwd, String(m.name ?? ''), m.from === undefined ? undefined : String(m.from)); await sessions.refresh(s.id); },
+    gitLog: async (m) => repo.log(sess(m).cwd, m.cursor === undefined ? undefined : String(m.cursor)),
+    gitShow: async (m) => repo.show(sess(m).cwd, String(m.sha ?? '')),
+    gitRevertCommit: async (m) => { const s = sess(m); const sha = await repo.revertCommit(s.cwd, String(m.sha ?? '')); await sessions.refresh(s.id); return { sha }; },
+    gitCherryPick: async (m) => { const s = sess(m); const sha = await repo.cherryPick(s.cwd, String(m.sha ?? '')); await sessions.refresh(s.id); return { sha }; },
+    gitCreatePr: async (m) => repo.createPr(sess(m).cwd, { title: m.title ? String(m.title) : undefined, body: m.body ? String(m.body) : undefined }),
+    suggestCommitMessage: async (m) => {
+      const s = sess(m);
+      const a = sessions.adapterOf(s.id);
+      if (!a.oneShot) throw new RcError('unsupported', `${a.name} can't write commit messages`);
+      return { message: await repo.suggestMessage(s.cwd, (p) => a.oneShot!(p, s.cwd)) };
+    },
     gitSwitch: async (m) => { const s = sess(m); await repo.switchBranch(s.cwd, String(m.name ?? '')); await sessions.refresh(s.id); },
     revertHunk: async (m) => {
       const s = sess(m);

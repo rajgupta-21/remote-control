@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { repoStatus, stage, unstage, commitStaged, push, pull, fetch, stashes, stash, branches, createBranch, switchBranch } from '../src/gitrepo.ts';
+import { repoStatus, stage, unstage, commitStaged, push, pull, fetch, stashes, stash, branches, createBranch, switchBranch, log, show, revertCommit, cherryPick, compareUrl, createPr, suggestMessage } from '../src/gitrepo.ts';
 
 export const sh = (cwd: string, ...a: string[]) => String(execFileSync('git', a, { cwd, stdio: ['ignore', 'pipe', 'pipe'] }));
 export function fresh(): string {
@@ -172,4 +172,75 @@ test('a switch that would overwrite local changes is refused and keeps them', as
   writeFileSync(join(d, 'a.txt'), 'my edit\n');
   await assert.rejects(switchBranch(d, 'other'), (e: any) => e.name === 'ConflictError');
   assert.equal(readFileSync(join(d, 'a.txt'), 'utf8'), 'my edit\n');
+});
+
+test('log: parents for merges, ref labels, paging; fresh repo is empty', async () => {
+  const { d } = withRemote();
+  await createBranch(d, 'side');
+  writeFileSync(join(d, 's.txt'), 's\n'); sh(d, 'add', '.'); sh(d, 'commit', '-qm', 'side work');
+  await switchBranch(d, 'main');
+  writeFileSync(join(d, 'm.txt'), 'm\n'); sh(d, 'add', '.'); sh(d, 'commit', '-qm', 'main work');
+  sh(d, 'merge', '-q', '--no-edit', '--no-ff', 'side');
+  const { commits, next } = await log(d);
+  assert.equal(next, undefined);
+  assert.equal(commits[0].parents.length, 2);
+  assert.ok(commits[0].refs.some((r) => r.includes('main')));
+  assert.ok(commits.some((c) => c.refs.includes('origin/main')));
+  assert.match(commits[0].sha, /^[0-9a-f]{40}$/);
+  for (let i = 0; i < 55; i++) sh(d, 'commit', '-q', '--allow-empty', '-m', `e${i}`);
+  const p1 = await log(d);
+  assert.equal(p1.commits.length, 50); assert.equal(p1.next, '50');
+  const p2 = await log(d, p1.next);
+  assert.ok(p2.commits.length > 0 && p2.commits[0].sha !== p1.commits[0].sha);
+  assert.deepEqual(await log(fresh()), { commits: [] });
+});
+
+test('show returns the commit, its files and diff; bad shas are refused', async () => {
+  const { d } = withRemote();
+  writeFileSync(join(d, 'a.txt'), 'one\ntwo\n'); sh(d, 'commit', '-qam', 'subject line', '-m', 'body text');
+  const sha = sh(d, 'rev-parse', 'HEAD').trim();
+  const r = await show(d, sha);
+  assert.equal(r.commit.subject, 'subject line'); assert.match(r.commit.body, /body text/);
+  assert.deepEqual(r.files, [{ path: 'a.txt', status: 'M', added: 1, removed: 0 }]);
+  assert.match(r.diff, /\+two/);
+  const root = sh(d, 'rev-list', '--max-parents=0', 'HEAD').trim();
+  assert.equal((await show(d, root)).files[0].status, 'A');
+  await assert.rejects(show(d, '--all'), (e: any) => e.name === 'BadRequest');
+});
+
+test('revert makes a new commit; a conflicting cherry-pick is aborted', async () => {
+  const { d } = withRemote();
+  writeFileSync(join(d, 'a.txt'), 'two\n'); sh(d, 'commit', '-qam', 'two');
+  const two = sh(d, 'rev-parse', 'HEAD').trim();
+  await revertCommit(d, two);
+  assert.equal(readFileSync(join(d, 'a.txt'), 'utf8'), 'one\n');
+  await createBranch(d, 'x', 'HEAD~2');
+  writeFileSync(join(d, 'a.txt'), 'x side\n'); sh(d, 'commit', '-qam', 'x');
+  const head = sh(d, 'rev-parse', 'HEAD').trim();
+  await assert.rejects(cherryPick(d, two), (e: any) => e.name === 'ConflictError' && /nothing was changed/.test(e.message));
+  assert.equal(sh(d, 'rev-parse', 'HEAD').trim(), head);
+  assert.equal(sh(d, 'status', '--porcelain').trim(), '');
+});
+
+test('compareUrl understands GitHub ssh and https remotes only', () => {
+  assert.equal(compareUrl('git@github.com:o/r.git', 'feat/x'), 'https://github.com/o/r/compare/feat/x?expand=1');
+  assert.equal(compareUrl('https://github.com/o/r', 'b'), 'https://github.com/o/r/compare/b?expand=1');
+  assert.equal(compareUrl('https://gitlab.com/o/r.git', 'b'), undefined);
+});
+
+test('createPr without gh is unsupported and carries the compare url', async () => {
+  const { d } = withRemote();
+  sh(d, 'remote', 'set-url', '--push', 'origin', sh(d, 'remote', 'get-url', 'origin').trim());
+  sh(d, 'config', 'remote.origin.url', 'git@github.com:o/r.git');
+  await assert.rejects(createPr(d, {}, '/nonexistent/gh'), (e: any) => e.code === 'unsupported' && e.extra.compareUrl === 'https://github.com/o/r/compare/main?expand=1');
+});
+
+test('suggestMessage sends the staged diff and cleans the reply', async () => {
+  const { d } = withRemote();
+  await assert.rejects(suggestMessage(d, async () => 'x'), /stage/);
+  writeFileSync(join(d, 'a.txt'), 'one\nTWO\n'); sh(d, 'add', '.');
+  let seen = '';
+  const msg = await suggestMessage(d, async (p) => { seen = p; return '\x1b[32m```\nfix: add two\n\nBody.\n```\x1b[0m\n'; });
+  assert.match(seen, /\+TWO/);
+  assert.equal(msg, 'fix: add two\n\nBody.');
 });

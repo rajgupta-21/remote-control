@@ -1,6 +1,7 @@
 import { spawn as nodeSpawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
+import { oneShot } from './oneshot.ts';
 import type { CliAdapter, CliInfo, RunFn } from '../types/index.ts';
 import { CLAUDE_ACP_PACKAGE, CLAUDE_BIN, CLAUDE_NAME } from '../constants/index.ts';
 import { run as defaultRun } from './kiro.ts';
@@ -34,6 +35,7 @@ export function makeClaudeAdapter(deps: { spawn?: typeof nodeSpawn; run?: RunFn;
         return { ...base, installed: false };
       }
     },
+    oneShot: (prompt, cwd) => oneShot(CLAUDE_BIN, ['-p', '--output-format', 'text'], cwd, prompt),
     spawn({ cwd }) {
       return sp(process.execPath, [deps.entry ?? bundledEntry()], { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
     },

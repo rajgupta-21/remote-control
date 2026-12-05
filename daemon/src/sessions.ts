@@ -90,6 +90,9 @@ export class SessionManager extends EventEmitter {
   log(id: string): EventLog {
     return this.must(id).log;
   }
+  adapterOf(id: string): CliAdapter {
+    return this.must(id).adapter;
+  }
   touched(id: string): Set<string> {
     return this.must(id).touched;
   }
