@@ -80,6 +80,7 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit) {
     var diffAt by rememberSaveable { mutableStateOf<String?>(null) }
     var fileAt by rememberSaveable { mutableStateOf<String?>(null) }
     var fileLine by rememberSaveable { mutableStateOf<Int?>(null) }
+    var commitAt by rememberSaveable { mutableStateOf<String?>(null) }
     val outgoing = remember(id) { Store.outgoing(id) }
     var attaching by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
@@ -110,6 +111,11 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit) {
     diffAt?.let { path ->
         androidx.activity.compose.BackHandler { diffAt = null }
         DiffScreen(id, if (s.changes.any { it.path == path }) s.changes else listOf(dev.remotecontrol.model.ChangeFile(path, "M")), path, onClose = { diffAt = null }, onAsk = toChat, dock = dock)
+        return
+    }
+    commitAt?.let { sha ->
+        androidx.activity.compose.BackHandler { commitAt = null }
+        dev.remotecontrol.ui.screens.session.git.CommitScreen(id, sha, onClose = { commitAt = null }, onAsk = { commitAt = null; toChat(it) }, dock = dock)
         return
     }
     fileAt?.let { path ->
@@ -169,7 +175,7 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit) {
                 )
                 "git" -> {
                     val uri = androidx.compose.ui.platform.LocalUriHandler.current
-                    dev.remotecontrol.ui.screens.session.git.GitTab(id, agentName(sum.cli), onOpenDiff = { diffAt = it }, onAsk = toChat, onOpenUrl = { runCatching { uri.openUri(it) } })
+                    dev.remotecontrol.ui.screens.session.git.GitTab(id, agentName(sum.cli), onOpenDiff = { diffAt = it }, onAsk = toChat, onOpenCommit = { commitAt = it }, onOpenUrl = { runCatching { uri.openUri(it) } })
                 }
                 "files" -> FilesTab(id, s.changes, onOpenFile = { p, l -> fileAt = p; fileLine = l }, onAsk = toChat, onAttach = mention)
                 "agents" -> AgentsTab(s)
