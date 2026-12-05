@@ -238,3 +238,29 @@ test('the queue holds at most 5 follow-ups', async () => {
   await assert.rejects(m.prompt(s.id, 'echo 6'), ConflictError);
   m.end(s.id);
 });
+
+test('attachments reach the agent as content blocks and show on the user event without image data', async () => {
+  process.env.FAKE_IMAGE = '1';
+  try {
+    const { m, events, cwd } = setup();
+    const s = await m.create({ cwd, cli: 'fake', askBefore: 'risky' });
+    await m.prompt(s.id, 'blocks please', [{ kind: 'image', mime: 'image/png', dataB64: 'iVBORw0KGgo=', name: 'shot.png' }]);
+    await until(() => events.some((e) => e.event.kind === 'turn_end'));
+    assert.ok(events.some((e) => e.event.update?.content?.text === 'text,image'));
+    const user = events.find((e) => e.event.kind === 'user')!.event;
+    assert.deepEqual(user.attachments, [{ kind: 'image', name: 'shot.png' }]);
+    assert.ok(!JSON.stringify(user).includes('iVBOR'));
+    m.end(s.id);
+  } finally {
+    delete process.env.FAKE_IMAGE;
+  }
+});
+
+test('an agent without image support gets the saved path in the text instead', async () => {
+  const { m, events, cwd } = setup();
+  const s = await m.create({ cwd, cli: 'fake', askBefore: 'risky' });
+  await m.prompt(s.id, 'blocks please', [{ kind: 'image', mime: 'image/png', dataB64: 'iVBORw0KGgo=' }]);
+  await until(() => events.some((e) => e.event.kind === 'turn_end'));
+  assert.ok(events.some((e) => e.event.update?.content?.text === 'text'));
+  m.end(s.id);
+});

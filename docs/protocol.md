@@ -47,6 +47,12 @@ SavedSession   { id, cwd, title, updatedAt }
 UsageDay       { date: "YYYY-MM-DD", credits?: number, costUsd?: number, tokens?: int, prompts: int, toolCalls: int, filesChanged: int, activeMinutes: int }
 ```
 
+## Attachments
+
+`attachments: Attachment[]` on `prompt` / `newSession`:
+`{"kind":"image","mime":"image/png","dataB64":"…","name"?:"shot.png"}` (≤ 5 MB, `image/*` only) or `{"kind":"file","path":"src/a.ts"}` (relative to the session folder).
+Images go to the agent as ACP image blocks when it supports them; otherwise they are saved under `<project>/.remote-control/attachments/` (git-excluded via `.git/info/exclude`) and the path is appended to the prompt text. Files become ACP resource links. Bad attachments → `bad_request`. Frames may be up to 8 MB.
+
 ## Requests
 
 | type | fields | ok result |
@@ -56,7 +62,7 @@ UsageDay       { date: "YYYY-MM-DD", credits?: number, costUsd?: number, tokens?
 | `listDirs` | path (absolute; empty = home) | `dirs: {name, path}[]` (folder browser for New session) |
 | `listSessions` | — | `sessions: SessionSummary[]` |
 | `listSaved` | — | `saved: SavedSession[]` (kiro history) |
-| `newSession` | cwd, cli, model?, agent?, askBefore, prompt? | `session: SessionSummary` |
+| `newSession` | cwd, cli, model?, agent?, askBefore, prompt?, attachments? | `session: SessionSummary` |
 | `resume` | savedSessionId | `session` or error `unsupported` |
 | `prompt` | sessionId, text, attachments? | — (progress arrives as events). If a turn is running the prompt is **queued** (max 5, else `conflict`) and runs when the turn ends; `cancel`, errors and `endSession` clear the queue. |
 | `cancel` | sessionId | — |
@@ -79,7 +85,7 @@ All `path` fields in file/diff requests are relative to the session cwd; anythin
 | kind | payload |
 |---|---|
 | `state` | `state: SessionState, summary: SessionSummary` |
-| `user` | `text` (echo of a prompt, so other views see it) |
+| `user` | `text`, `attachments?: {kind, name?, path?}[]` (echo of a prompt, so other views see it; no image data) |
 | `queued` | `text, position` — a follow-up is waiting; a later `user` event with the same text means it started |
 | `queue_cleared` | `count` — waiting follow-ups were dropped (cancel, error, end) |
 | `acp` | `update`: the ACP `session/update` `update` object, verbatim (`agent_message_chunk`, `agent_thought_chunk`, `tool_call`, `tool_call_update`, `plan`, `available_commands_update`, `current_mode_update`, …) |

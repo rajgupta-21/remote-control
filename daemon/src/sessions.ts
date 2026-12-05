@@ -15,6 +15,7 @@ import type {
   SessionState,
   SessionSummary,
 } from './types/index.ts';
+import { attachmentChips, toContentBlocks, type Attachment } from './attachments.ts';
 import { PROMPT_QUEUE_MAX, ACTIVE_STATES, EDIT_TOOL_KINDS as EDIT_KINDS, ENDED_SESSION_TTL_MS, IDLE_TIMEOUT_MS, TITLE_MAX_CHARS } from './constants/index.ts';
 
 export { ConflictError, NotFound };
@@ -61,7 +62,7 @@ type Sess = {
   realCwd: string;
 };
 
-type QueuedPrompt = { text: string; attachments?: unknown[] };
+type QueuedPrompt = { text: string; attachments?: Attachment[] };
 
 export class SessionManager extends EventEmitter {
   private readonly adapters: CliAdapter[];
@@ -145,7 +146,7 @@ export class SessionManager extends EventEmitter {
     this.sessions.set(id, s);
     this.attach(s, agent);
     this.setState(s, 'starting');
-    if (o.prompt) this.prompt(id, o.prompt).catch(() => {});
+    if (o.prompt) this.prompt(id, o.prompt, o.attachments ?? []).catch(() => {});
     else this.setState(s, 'idle');
     return this.view(s);
   }
@@ -180,10 +181,10 @@ export class SessionManager extends EventEmitter {
     throw new NotFound('saved session not found');
   }
 
-  async prompt(id: string, text: string): Promise<void> {
+  async prompt(id: string, text: string, attachments: Attachment[] = []): Promise<void> {
     const s = this.must(id);
     if (s.summary.state === 'ended') throw new Error('session ended');
-    if (s.turn) return this.enqueue(s, { text });
+    if (s.turn) return this.enqueue(s, { text, attachments });
     s.turn = true; // claim the turn before any await so a second prompt can't race a revive
     if (!s.agent) {
       try {
@@ -194,10 +195,17 @@ export class SessionManager extends EventEmitter {
       }
     }
     const agent = s.agent!;
-    this.append(s, { kind: 'user', text });
+    let blocks;
+    try {
+      blocks = toContentBlocks(text, attachments, { cwd: s.summary.cwd, imageOk: agent.imageOk });
+    } catch (e) {
+      s.turn = false;
+      throw e;
+    }
+    this.append(s, attachments.length ? { kind: 'user', text, attachments: attachmentChips(attachments) } : { kind: 'user', text });
     this.setState(s, 'working');
     try {
-      const r = await agent.prompt(s.acpId, text);
+      const r = await agent.prompt(s.acpId, blocks);
       await s.refreshing; // report this turn's file changes before saying it ended
       s.turn = false;
       this.append(s, { kind: 'turn_end', stopReason: r.stopReason });
@@ -214,6 +222,11 @@ export class SessionManager extends EventEmitter {
       }
       throw e;
     }
+  }
+
+  /** True while a turn is running (a new prompt would be queued). */
+  busy(id: string): boolean {
+    return this.must(id).turn;
   }
 
   cancel(id: string): void {
@@ -236,7 +249,7 @@ export class SessionManager extends EventEmitter {
     const next = s.queue.shift();
     s.summary.queued = s.queue.length;
     if (!next) return;
-    this.prompt(s.summary.id, next.text).catch(() => {});
+    this.prompt(s.summary.id, next.text, next.attachments).catch(() => {});
   }
 
   private clearQueue(s: Sess): void {

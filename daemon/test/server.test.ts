@@ -260,3 +260,17 @@ test('a follow-up queued by a phone that then disconnects still runs, and replay
   await until(() => events(c2).some((f) => f.event.kind === 'turn_end' && f.seq === sessions.get(session.id)!.lastSeq - 1) || events(c2).length >= sessions.get(session.id)!.lastSeq);
   assert.equal(events(c2).filter((f) => f.event.kind === 'user' && f.event.text === 'echo later').length, 1);
 });
+
+test('prompt: a full queue and a bad attachment come back as errors', async () => {
+  const { config, sessions, srv } = await boot();
+  const c = await connect(srv.port);
+  await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
+  const { session } = await c.req('newSession', { cwd: repo(), cli: 'fake', askBefore: 'risky', prompt: 'slow' });
+  await until(() => sessions.get(session.id)!.state === 'working');
+  for (let i = 0; i < 5; i++) assert.equal((await c.req('prompt', { sessionId: session.id, text: `echo ${i}` })).ok, true);
+  const full = await c.req('prompt', { sessionId: session.id, text: 'echo 6' });
+  assert.equal(full.error.code, 'conflict');
+  const bad = await c.req('prompt', { sessionId: session.id, text: 'x', attachments: [{ kind: 'file', path: '../../etc/passwd' }] });
+  assert.equal(bad.error.code, 'bad_request');
+  sessions.end(session.id);
+});

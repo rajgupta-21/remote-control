@@ -4,7 +4,7 @@
 export const DEFAULT_PORT = 7420;
 export const WS_PATH = '/v1';
 export const PROTOCOL_VERSION = 2;
-export const WS_MAX_PAYLOAD = 1024 * 1024;
+export const WS_MAX_PAYLOAD = 8 * 1024 * 1024; // room for an image attachment
 export const CLOSE_UNAUTHORIZED = 4401;
 export const CLOSE_BAD_JSON = 4400;
 export const LOCALHOST = '127.0.0.1';
@@ -47,6 +47,8 @@ export const EDIT_TOOL_KINDS = new Set(['edit', 'delete', 'move']);
 export const SAFE_TOOL_KINDS = new Set(['read', 'search', 'fetch', 'think']);
 
 // Payload caps
+export const ATTACHMENT_MAX_BYTES = 5 * 1024 * 1024;
+export const ATTACH_DIR = '.remote-control/attachments';
 export const FILE_READ_CAP = 256 * 1024;
 export const DIFF_CAP = 256 * 1024;
 export const BINARY_SNIFF_BYTES = 8192;

@@ -11,6 +11,7 @@ import * as git from './git.ts';
 import { BadRequest, RcError } from './errors.ts';
 import { listDirs, listFiles, readText, safeResolve } from './files.ts';
 import { usageDays } from './usage.ts';
+import { parseAttachments, validateAttachments } from './attachments.ts';
 import type { CliAdapter, CliInfo, Config, Machine, OsKind, TunnelStatus } from './types/index.ts';
 import { AuthGuard, clientIp } from './authguard.ts';
 import {
@@ -101,7 +102,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
         throw new BadRequest('project folder not found');
       }
       const askBefore = ['everything', 'risky', 'nothing'].includes(m.askBefore) ? m.askBefore : 'risky';
-      const session = await sessions.create({ cwd, cli: String(m.cli ?? 'kiro'), model: m.model, agent: m.agent, askBefore, prompt: m.prompt });
+      const session = await sessions.create({ cwd, cli: String(m.cli ?? 'kiro'), model: m.model, agent: m.agent, askBefore, prompt: m.prompt, attachments: parseAttachments(m.attachments) });
       config.recentProjects = [cwd, ...config.recentProjects.filter((p) => p !== cwd)].slice(0, MAX_RECENT_PROJECTS);
       saveConfig(config);
       return { session };
@@ -110,7 +111,12 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     prompt: async (m) => {
       const s = sess(m);
       if (s.state === 'ended') throw new RcError('conflict', 'session ended');
-      sessions.prompt(s.id, String(m.text ?? '')).catch(() => {});
+      const atts = parseAttachments(m.attachments);
+      validateAttachments(atts, s.cwd);
+      const queued = sessions.busy(s.id);
+      const p = sessions.prompt(s.id, String(m.text ?? ''), atts);
+      if (queued) await p; // queued: resolves at once, or conflict when the queue is full
+      else p.catch(() => {}); // a new turn: progress arrives as events
     },
     cancel: async (m) => sessions.cancel(sess(m).id),
     endSession: async (m) => sessions.end(sess(m).id),

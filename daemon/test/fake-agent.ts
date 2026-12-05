@@ -4,6 +4,7 @@
 //   "run C"    -> asks permission (execute) and replies with the chosen optionId
 //   "crash"    -> exits with code 1 mid-turn
 //   "slow"     -> waits until session/cancel, then stopReason cancelled
+//   "blocks…"  -> replies with the prompt's content block types, e.g. "text,image"
 //   "two"      -> asks two permissions at once (like two sub-agents), replies with both choices
 import { agent, ndJsonStream, methods } from '@agentclientprotocol/sdk/unstable';
 import { Readable, Writable } from 'node:stream';
@@ -16,7 +17,7 @@ let n = 0;
 const app = agent({ name: 'fake' })
   .onRequest(methods.agent.initialize, () => ({
     protocolVersion: 1,
-    agentCapabilities: { loadSession: process.env.FAKE_LOAD === '1' },
+    agentCapabilities: { loadSession: process.env.FAKE_LOAD === '1', promptCapabilities: { image: process.env.FAKE_IMAGE === '1' } },
     agentInfo: { name: 'fake', version: '0.0.1' },
   }))
   .onRequest(methods.agent.session.new, ({ params }) => {
@@ -70,6 +71,10 @@ const app = agent({ name: 'fake' })
       });
       const o = res.outcome as any;
       await say(o.outcome === 'selected' ? `chose:${o.optionId}` : 'chose:cancelled');
+      return { stopReason: 'end_turn' };
+    }
+    if (text.startsWith('blocks')) {
+      await say(params.prompt.map((b: any) => b.type).join(','));
       return { stopReason: 'end_turn' };
     }
     if (text === 'two') {
