@@ -48,6 +48,7 @@ data class Machine(
     val awake: AwakeStatus = AwakeStatus(),
     val tunnel: TunnelStatus = TunnelStatus(),
     val alarm: Boolean = false,
+    val devServers: List<DevServer> = emptyList(),
 )
 
 @Serializable
@@ -124,7 +125,7 @@ data class UsageDay(
 
 // ---- replies ----
 
-@Serializable data class HelloOk(val machine: Machine, val sessions: List<SessionSummary> = emptyList())
+@Serializable data class HelloOk(val machine: Machine, val sessions: List<SessionSummary> = emptyList(), val terminals: List<TermInfo> = emptyList())
 @Serializable data class SessionReply(val session: SessionSummary)
 @Serializable data class SessionsReply(val sessions: List<SessionSummary> = emptyList())
 @Serializable data class SavedReply(val saved: List<SavedSession> = emptyList())
@@ -165,6 +166,8 @@ sealed interface Event {
     @Serializable data class Changes(val files: List<ChangeFile> = emptyList()) : Event
     @Serializable data class Error(val message: String) : Event
     @Serializable data class MachineEv(val machine: Machine) : Event
+    @Serializable data class Term(val termId: String, val offset: Long, val data: String) : Event
+    @Serializable data class TermExit(val termId: String, val code: Int = 0) : Event
     @Serializable data class Unknown(val kind: String = "") : Event
 }
 
@@ -182,6 +185,8 @@ object EventSerializer : JsonContentPolymorphicSerializer<Event>(Event::class) {
             "changes" -> Event.Changes.serializer()
             "error" -> Event.Error.serializer()
             "machine" -> Event.MachineEv.serializer()
+            "term" -> Event.Term.serializer()
+            "term_exit" -> Event.TermExit.serializer()
             else -> Event.Unknown.serializer()
         }
 }

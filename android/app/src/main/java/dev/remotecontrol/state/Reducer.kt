@@ -50,7 +50,7 @@ private fun applyEvent(u: SessionUi, ev: Event, seq: Long, now: Long): SessionUi
     is Event.TurnEnd -> u.copy(activeToolId = null)
     is Event.Changes -> u.copy(changes = ev.files)
     is Event.Error -> u.copy(timeline = u.timeline + Item.Notice("e$seq", ev.message, error = true), lastError = ev.message, activeToolId = null)
-    is Event.MachineEv, is Event.Unknown -> u
+    is Event.MachineEv, is Event.Term, is Event.TermExit, is Event.Unknown -> u
 }
 
 private fun JsonObject.str(k: String): String? = (this[k] as? JsonPrimitive)?.contentOrNull

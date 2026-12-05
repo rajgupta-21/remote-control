@@ -71,11 +71,37 @@ object Store {
         scope.launch { client.status.collect { c -> _state.update { it.copy(conn = c) } } }
         scope.launch { client.hellos.collect { h -> onHello(h); refreshUsage() } }
         scope.launch {
-            client.inbound.collect { f -> if (f is Inbound.EventIn) _state.update { reduce(it, f.frame) } }
+            client.inbound.collect { f ->
+                if (f !is Inbound.EventIn) return@collect
+                when (val e = f.frame.event) {
+                    // the buffers are read by the UI: mutate them on the main thread
+                    is dev.remotecontrol.model.Event.Term -> kotlinx.coroutines.withContext(Dispatchers.Main) { terminals.onData(e.termId, e.offset, e.data) }
+                    is dev.remotecontrol.model.Event.TermExit -> kotlinx.coroutines.withContext(Dispatchers.Main) { terminals.onExit(e.termId, e.code) }
+                    else -> _state.update { reduce(it, f.frame) }
+                }
+            }
         }
     }
 
-    private fun onHello(h: HelloOk) = _state.update { mergeHello(it, h) }
+    private fun onHello(h: HelloOk) {
+        _state.update { mergeHello(it, h) }
+        scope.launch(Dispatchers.Main) { terminals.onHello(h.terminals); h.terminals.forEach { t -> replayTerm(t.termId) } }
+    }
+
+    // ---- terminals ----
+    val terminals: dev.remotecontrol.term.Terminals = dev.remotecontrol.term.Terminals(onGap = { id, _ -> replayTerm(id) })
+    private fun replayTerm(id: String): kotlinx.coroutines.Job = scope.launch {
+        val from = terminals.get(id)?.offset ?: 0
+        runCatching { call("termReplay", dev.remotecontrol.model.TermReplayReply.serializer(), obj("termId" to id, "fromOffset" to from)) }
+            .onSuccess { r -> kotlinx.coroutines.withContext(Dispatchers.Main) { terminals.applyReplay(id, r) } }
+    }
+    suspend fun termOpen(cwd: String?, sessionId: String?, cmd: String?, cols: Int, rows: Int) =
+        call("termOpen", dev.remotecontrol.model.TermOpenReply.serializer(), obj("cwd" to cwd, "sessionId" to sessionId, "cmd" to cmd, "cols" to cols, "rows" to rows)).terminal
+            .also { kotlinx.coroutines.withContext(Dispatchers.Main) { terminals.opened(it) } }
+    suspend fun termInput(id: String, data: String) = fire("termInput", obj("termId" to id, "data" to data))
+    suspend fun termResize(id: String, cols: Int, rows: Int) = fire("termResize", obj("termId" to id, "cols" to cols, "rows" to rows))
+    suspend fun termKill(id: String) { fire("termKill", obj("termId" to id)); terminals.get(id)?.let { if (!it.running) terminals.remove(id) } }
+    suspend fun listScripts(sessionId: String) = call("listScripts", dev.remotecontrol.model.ScriptsReply.serializer(), obj("sessionId" to sessionId))
 
     /** Attachments picked but not sent yet, per session, and for the new-session sheet. Kept here so rotation can't drop them. */
     private val outgoingBySession = mutableMapOf<String, androidx.compose.runtime.snapshots.SnapshotStateList<Pair<dev.remotecontrol.ui.components.AttachmentPreview, OutAttachment>>>()
