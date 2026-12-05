@@ -36,7 +36,19 @@ fun approvalTitle(kind: String) = when (kind) {
 
 /** Docks over the composer with an amber edge. Same choices as the notification. */
 @Composable
-fun ApprovalDock(req: PermissionRequest, onAnswer: (String) -> Unit) {
+fun ApprovalDock(
+    pending: List<PermissionRequest>,
+    project: String,
+    agent: String,
+    onAnswer: (requestId: String, optionId: String) -> Unit,
+    onReplyInstead: (requestId: String, rejectOptionId: String, text: String) -> Unit,
+) {
+    val req = pending.first()
+    LegacyDock(req) { onAnswer(req.requestId, it) }
+}
+
+@Composable
+private fun LegacyDock(req: PermissionRequest, onAnswer: (String) -> Unit) {
     val deny = req.options.firstOrNull { it.kind == "reject_once" } ?: req.options.firstOrNull { it.kind.startsWith("reject") }
     val allow = req.options.firstOrNull { it.kind == "allow_once" } ?: req.options.firstOrNull { it.kind.startsWith("allow") }
     val always = req.options.firstOrNull { it.kind == "allow_always" }

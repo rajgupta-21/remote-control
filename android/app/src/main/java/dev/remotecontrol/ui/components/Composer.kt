@@ -36,6 +36,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import android.provider.Settings
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import dev.remotecontrol.R
 import dev.remotecontrol.ui.theme.Rc
 import dev.remotecontrol.ui.theme.RcType
@@ -66,7 +70,7 @@ fun Composer(
             Modifier.size(32.dp).clip(RoundedCornerShape(11.dp)).background(Rc.accent).alpha(if (sendEnabled) 1f else 0.4f)
                 .clickable(enabled = sendEnabled, onClick = onSend),
             contentAlignment = Alignment.Center,
-        ) { RcIcon(R.drawable.ic_up, tint = Rc.text) }
+        ) { RcIcon(R.drawable.ic_up, tint = Rc.onAccent) }
     }
 }
 
@@ -92,4 +96,81 @@ fun Modifier.shimmer(enabled: Boolean): Modifier = composed {
                 blendMode = BlendMode.SrcAtop,
             )
         }
+}
+
+/** An attachment waiting to be sent, as the composer shows it. */
+data class AttachmentPreview(val label: String, val image: Boolean)
+
+/** Context-window use as a tiny ring (accent fill on a hairline track). */
+@Composable
+fun ContextRing(fraction: Float, modifier: Modifier = Modifier) {
+    val track = Rc.hair
+    val fill = if (fraction > 0.85f) Rc.amber else Rc.soft
+    androidx.compose.foundation.Canvas(modifier.size(12.dp)) {
+        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx())
+        drawArc(track, 0f, 360f, false, style = stroke)
+        drawArc(fill, -90f, 360f * fraction.coerceIn(0f, 1f), false, style = stroke)
+    }
+}
+
+/**
+ * The session composer: chips row (model, mode, context, stop), attachment chips, and the input row
+ * (attach · text up to 6 lines, then it scrolls · send). It always sits in the screen's bottom slot.
+ */
+@Composable
+fun ChatComposer(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    sendEnabled: Boolean,
+    onSend: () -> Unit,
+    attachments: List<AttachmentPreview>,
+    onRemoveAttachment: (Int) -> Unit,
+    onAttach: () -> Unit,
+    modifier: Modifier = Modifier,
+    above: (@Composable () -> Unit)? = null,
+    chips: (@Composable androidx.compose.foundation.layout.RowScope.() -> Unit)? = null,
+) {
+    androidx.compose.foundation.layout.Column(modifier.fillMaxWidth().background(Rc.base).padding(horizontal = 12.dp).padding(top = 6.dp, bottom = 8.dp)) {
+        above?.invoke()
+        if (chips != null) Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 2.dp, bottom = 7.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            content = chips,
+        )
+        if (attachments.isNotEmpty()) Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 7.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            attachments.forEachIndexed { i, a ->
+                Row(
+                    Modifier.clip(RoundedCornerShape(9.dp)).background(Rc.raised2).padding(start = 8.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    RcIcon(if (a.image) R.drawable.ic_image else R.drawable.ic_file, size = 13.dp)
+                    Text(a.label, style = if (a.image) RcType.tiny11 else RcType.mono10.copy(color = Rc.soft), maxLines = 1)
+                    IconBtn(R.drawable.ic_x, "Remove ${a.label}", { onRemoveAttachment(i) }, modifier = Modifier.size(28.dp), tint = Rc.faint)
+                }
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Rc.raised).padding(5.dp),
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            IconBtn(R.drawable.ic_plus, "Attach", onAttach)
+            Box(Modifier.weight(1f).heightIn(min = 36.dp).padding(horizontal = 4.dp, vertical = 9.dp), contentAlignment = Alignment.CenterStart) {
+                if (value.isEmpty()) Text(placeholder, style = RcType.body13.copy(color = Rc.faint), maxLines = 1)
+                BasicTextField(value, onValueChange, textStyle = RcType.body13, cursorBrush = SolidColor(Rc.accent), maxLines = 6, modifier = Modifier.fillMaxWidth())
+            }
+            Box(
+                Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(if (sendEnabled) Rc.accent else Rc.raised2)
+                    .clickable(enabled = sendEnabled, onClick = onSend)
+                    .semantics { contentDescription = "Send" },
+                contentAlignment = Alignment.Center,
+            ) { RcIcon(R.drawable.ic_up, tint = if (sendEnabled) Rc.onAccent else Rc.faint) }
+        }
+    }
 }
