@@ -29,6 +29,7 @@ export function loadConfig(): Config {
       token: c.token ?? randomBytes(32).toString('hex'),
       port: c.port ?? DEFAULT_PORT,
       recentProjects: c.recentProjects ?? [],
+      ...(typeof c.lidProtection === 'boolean' ? { lidProtection: c.lidProtection } : {}),
     };
   }
   const c: Config = {

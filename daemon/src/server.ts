@@ -157,6 +157,13 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
   const handlers: Record<string, Handler> = {
     listProjects: async () => ({ projects: config.recentProjects.map((p) => ({ path: p, name: basename(p) })) }),
     listSessions: async () => ({ sessions: sessions.list() }),
+    setLidProtection: async (m) => {
+      if (typeof m.on !== 'boolean') throw new BadRequest('on must be true or false');
+      config.lidProtection = m.on;
+      saveConfig(config);
+      await awake.setLid(m.on);
+      await broadcastMachine();
+    },
     listSaved: async () => {
       const all = await Promise.all(adapters.map((a) => a.listSaved?.().catch(() => []) ?? []));
       return { saved: all.flat() };

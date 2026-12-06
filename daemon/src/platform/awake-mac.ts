@@ -13,9 +13,9 @@ export function macAwake(run: ExecFn, spawn: typeof nodeSpawn): AwakeBackend {
     async recover() {
       await pmset('0');
     },
-    async engage() {
+    async engage(wantLid = true) {
       child = spawn('caffeinate', [...CAFFEINATE_ARGS, '-w', String(process.pid)], { stdio: 'ignore' });
-      lid = (await pmset('1')).code === 0;
+      lid = wantLid && (await pmset('1')).code === 0;
       return { holding: true, lidProtected: lid };
     },
     async release() {

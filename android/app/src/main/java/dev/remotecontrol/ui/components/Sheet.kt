@@ -110,11 +110,9 @@ fun RcSheet(
                     Text(title, style = RcType.sheet16, modifier = Modifier.weight(1f))
                     IconBtn(R.drawable.ic_close, "Close", onDismiss)
                 }
-                // Body and buttons scroll together, so every field and the action buttons can always be reached.
-                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                    Column(Modifier.padding(horizontal = Rc.gutter).padding(bottom = 14.dp)) { content() }
-                    if (actions != null) ActionBar(content = actions)
-                }
+                // The body scrolls; the action buttons stay pinned underneath, always visible above the bars and keyboard.
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = Rc.gutter).padding(bottom = 14.dp)) { content() }
+                if (actions != null) ActionBar(content = actions)
             }
         }
     }

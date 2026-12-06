@@ -63,7 +63,7 @@ export type UsageDay = { date: string; credits?: number; costUsd?: number; token
 
 export type OsKind = 'mac' | 'linux' | 'wsl' | 'windows';
 export type AwakeMethod = 'pmset' | 'systemd-inhibit' | 'powercfg';
-export type AwakeStatus = { holding: boolean; lidProtected: boolean; method: AwakeMethod | null };
+export type AwakeStatus = { holding: boolean; lidProtected: boolean; method: AwakeMethod | null; /** the user's choice: protect with the lid closed */ lidWanted?: boolean };
 export type TunnelStatus = { url: string | null; healthy: boolean };
 export type DevServer = { port: number; pid?: number; process: string; cwd?: string; project?: string; framework?: string; fromTerminal: boolean; termId?: string };
 export type Machine = { id: string; name: string; os: OsKind; clis: CliInfo[]; awake: AwakeStatus; tunnel: TunnelStatus; alarm?: boolean; devServers?: DevServer[] };

@@ -68,6 +68,7 @@ Images go to the agent as ACP image blocks when it supports them; otherwise they
 | `cancel` | sessionId | — |
 | `endSession` | sessionId, worktree?: `keep`\|`merge`\|`delete` | — . `merge` = `git merge --no-ff` into the base in the main checkout, then the session ends and the worktree is removed; refused with `conflict` while the agent is busy, if either checkout is dirty, the main checkout is off the base, or the merge conflicts (aborted). `delete` removes the worktree and branch. |
 | `searchSessions` | query | `hits: {sessionId?, savedId?, title, snippet, cwd}[]` — case-insensitive over titles and user prompts, max 30 |
+| `setLidProtection` | on: boolean | — . Saves the choice (config `lidProtection`, default on) and applies it now; `machine.awake.lidWanted` reports it. Off = keep awake only while the lid is open. |
 | `listWorktrees` | — | `worktrees: {path, cwd, branch, base, repo, title, sessionId?}[]` — worktrees the computer remembers (kept, or from before a restart) whose folder still exists |
 | `finishWorktree` | path, action: `merge`\|`delete` | — . For a worktree with no running session (else `conflict`); same merge rules as `endSession`. |
 | `permission` | sessionId, requestId, optionId | — ; error `conflict` if already answered |

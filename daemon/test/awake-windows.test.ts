@@ -95,3 +95,9 @@ test('recover with nothing saved does nothing', async () => {
   await b.recover();
   assert.deepEqual(runs, []);
 });
+
+test('open-lid only: holds awake, never changes the lid action', async () => {
+  const { runs, b } = fakes();
+  assert.deepEqual(await b.engage(false), { holding: true, lidProtected: false });
+  assert.ok(!runs.some((r) => r.includes('/setacvalueindex') || r.includes('/q')));
+});

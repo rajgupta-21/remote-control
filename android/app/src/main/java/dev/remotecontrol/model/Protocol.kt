@@ -34,7 +34,8 @@ enum class AskBefore { everything, risky, nothing }
 data class CliInfo(val id: String, val name: String, val installed: Boolean, val version: String? = null, val loggedIn: Boolean? = null)
 
 @Serializable
-data class AwakeStatus(val holding: Boolean = false, val lidProtected: Boolean = false, val method: String? = null)
+/** [lidWanted]: the user's choice — keep running with the lid closed (true) or only while it's open. */
+data class AwakeStatus(val holding: Boolean = false, val lidProtected: Boolean = false, val method: String? = null, val lidWanted: Boolean = true)
 
 @Serializable
 data class TunnelStatus(val url: String? = null, val healthy: Boolean = false)
