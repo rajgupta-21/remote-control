@@ -192,20 +192,10 @@ fun PreviewTab(
                 Segmented(listOf("Console ${consoles.size}", "Network ${nets.size}", "Server"), drawer, Modifier.weight(1f)) { drawer = it; drawerOpen = true }
                 IconBtn(if (drawerOpen) R.drawable.ic_down else R.drawable.ic_chev_up, if (drawerOpen) "Hide tools" else "Show tools", { drawerOpen = !drawerOpen })
             }
-            if (drawerOpen) Box(Modifier.fillMaxWidth().height(220.dp)) {
+            if (drawerOpen) Box(Modifier.fillMaxWidth().height(300.dp)) {
                 when (drawer) {
-                    0 -> ConsolePane(consoles, agent, onAsk)
-                    1 -> LazyColumn(Modifier.fillMaxSize()) {
-                        if (nets.isEmpty()) item { EmptyState("No requests yet.") }
-                        items(nets.reversed(), key = { it.id }) { n ->
-                            Row(Modifier.fillMaxWidth().clickable { scope.launch { detail = runCatching { source.detail(p.previewId, n.id) }.getOrElse { Store.errors.value = it.message; null } } }.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(n.method, style = RcType.mono10.copy(color = Rc.faint), modifier = Modifier.padding(end = 6.dp))
-                                Text(n.url, style = RcType.mono10.copy(color = Rc.text), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                Text(n.error?.let { "failed" } ?: "${n.status}", style = RcType.mono10.copy(color = if (n.status >= 400 || n.error != null) Rc.coral else Rc.mint), modifier = Modifier.padding(horizontal = 6.dp))
-                                Text("${n.ms} ms", style = RcType.mono10.copy(color = Rc.faint))
-                            }
-                        }
-                    }
+                    0 -> ConsolePane(consoles, agent, onAsk, onClear = { consoles.clear() }, onEval = { code, done -> hooks.eval(code, done) })
+                    1 -> NetworkPane(nets, onOpen = { n -> scope.launch { detail = runCatching { source.detail(p.previewId, n.id) }.getOrElse { Store.errors.value = it.message; null } } }, onClear = { nets.clear() })
                     else -> {
                         val tid = server?.termId
                         if (tid == null) EmptyState("Started outside Remote Control — output not available.")
@@ -221,13 +211,7 @@ fun PreviewTab(
             RcButton("Replay", dev.remotecontrol.ui.components.ButtonKind.Ghost, Modifier.weight(1f)) { scope.launch { runCatching { source.replay(p.previewId, r.id) }.onSuccess { detail = it }.onFailure { Store.errors.value = it.message } } }
             RcButton("Ask $agent", modifier = Modifier.weight(1f)) { detail = null; onAsk(askNetwork(r)) }
         }) {
-            run {
-                Text(r.error?.let { "Failed: $it" } ?: "${r.status} · ${r.type.ifEmpty { "—" }} · ${r.resSize} bytes · ${r.end - r.start} ms (first byte ${r.ttfb - r.start} ms)", style = RcType.small11_5)
-                Section("Request headers", r.reqHeaders.entries.joinToString("\n") { "${it.key}: ${it.value.toString().trim('"')}" })
-                r.reqBody?.let { Section("Request body", it) }
-                Section("Response headers", r.resHeaders.entries.joinToString("\n") { "${it.key}: ${it.value.toString().trim('"')}" })
-                Section("Response body", r.resBody ?: if (r.resSize > 0) "(binary or not captured — ${r.resSize} bytes)" else "(empty)")
-            }
+            NetDetailBody(r)
         }
     }
     inspected?.let { i ->
@@ -243,21 +227,4 @@ fun PreviewTab(
 private fun Section(title: String, body: String) {
     Text(title, style = RcType.small11_5.copy(color = Rc.faint), modifier = Modifier.padding(top = 10.dp, bottom = 2.dp))
     Text(body, style = RcType.mono10.copy(color = Rc.soft))
-}
-
-@Composable
-private fun ConsolePane(list: List<ConsoleEntry>, agent: String, onAsk: (String) -> Unit) {
-    LazyColumn(Modifier.fillMaxSize()) {
-        if (list.isEmpty()) item { EmptyState("Nothing logged yet.") }
-        items(list.reversed()) { e ->
-            val color = when (e.level) { "error" -> Rc.coral; "warn" -> Rc.amber; "info" -> Rc.sky; else -> Rc.soft }
-            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(e.text, style = RcType.mono10.copy(color = color), maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    if (e.level == "error" || e.level == "warn") Text("Ask $agent", style = RcType.small11_5.copy(color = Rc.accent), modifier = Modifier.clickable { onAsk(askConsole(e)) }.padding(start = 8.dp))
-                }
-                e.stack?.let { Text(it.lines().take(2).joinToString("\n"), style = RcType.mono10.copy(color = Rc.faint), maxLines = 2, overflow = TextOverflow.Ellipsis) }
-            }
-        }
-    }
 }

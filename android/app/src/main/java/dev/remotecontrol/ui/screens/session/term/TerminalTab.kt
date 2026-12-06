@@ -1,5 +1,9 @@
 package dev.remotecontrol.ui.screens.session.term
 
+import androidx.compose.foundation.clickable
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -97,7 +101,14 @@ fun TerminalTab(
     var ctrl by remember { mutableStateOf(false) }
     LaunchedEffect(sessionId) { scripts = runCatching { source.scripts() }.getOrNull() }
     fun act(block: suspend () -> Unit) = scope.launch { try { block() } catch (e: Exception) { Store.errors.value = e.message } }
-    fun send(data: String) { val t = selected ?: return; act { source.input(t.info.termId, data) } }
+    var searching by remember { mutableStateOf(false) }
+    var find by remember { mutableStateOf("") }
+    var hit by remember { mutableIntStateOf(0) }
+    var jump by remember { mutableStateOf<Int?>(null) }
+    var scale by rememberSaveable { mutableFloatStateOf(1f) }
+    val clipAll = LocalClipboardManager.current
+    val sent = remember { mutableStateListOf<String>() }
+    fun send(data: String) { val t = selected ?: return; if (data.endsWith("\r") && data.length > 1) sent += data.dropLast(1); act { source.input(t.info.termId, data) } }
     fun open(cmd: String?) = act { selectedId = source.open(cmd).termId }
 
     Column(Modifier.fillMaxSize()) {
@@ -114,9 +125,23 @@ fun TerminalTab(
                     listOfNotNull(if (selected.running) "running" else "exited ${selected.exitCode ?: ""}".trim(), if (selected.info.basic) "basic terminal (no PTY)" else null).joinToString(" · "),
                     style = RcType.small11_5, modifier = Modifier.weight(1f).padding(start = 6.dp),
                 )
+                IconBtn(R.drawable.ic_search, "Search output", { searching = !searching; if (!searching) find = "" })
+                Text("A−", style = RcType.small11_5.copy(color = Rc.soft), modifier = Modifier.clickable { scale = (scale - 0.1f).coerceAtLeast(0.7f) }.padding(6.dp))
+                Text("A+", style = RcType.small11_5.copy(color = Rc.soft), modifier = Modifier.clickable { scale = (scale + 0.1f).coerceAtMost(1.6f) }.padding(6.dp))
+                IconBtn(R.drawable.ic_copy, "Copy all output", { clipAll.setText(AnnotatedString((0 until selected.buffer.size).joinToString("\n") { selected.buffer.line(it).text })) })
                 IconBtn(R.drawable.ic_x, "Close terminal", { val id = selected.info.termId; act { source.kill(id) } })
             }
-            Output(selected, Modifier.weight(1f), onAsk, onOpenFile)
+            if (searching) Row(Modifier.fillMaxWidth().padding(horizontal = Rc.gutter, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f).background(Rc.sunken, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 6.dp)) {
+                    if (find.isEmpty()) Text("Find in output", style = RcType.mono10.copy(color = Rc.faint))
+                    BasicTextField(find, { find = it; hit = 0 }, singleLine = true, textStyle = RcType.mono10, cursorBrush = SolidColor(Rc.accent), modifier = Modifier.fillMaxWidth())
+                }
+                val matches = remember(find, selected.version) { if (find.isBlank()) emptyList() else (0 until selected.buffer.size).filter { selected.buffer.line(it).text.contains(find, true) } }
+                Text(if (matches.isEmpty()) "0" else "${hit + 1}/${matches.size}", style = RcType.small11_5, modifier = Modifier.padding(horizontal = 6.dp))
+                IconBtn(R.drawable.ic_chev_up, "Previous match", { if (matches.isNotEmpty()) { hit = (hit - 1 + matches.size) % matches.size; jump = matches[hit] } })
+                IconBtn(R.drawable.ic_down, "Next match", { if (matches.isNotEmpty()) { hit = (hit + 1) % matches.size; jump = matches[hit] } })
+            }
+            Output(selected, Modifier.weight(1f), onAsk, onOpenFile, scale, find, jump)
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Rc.gutter, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Chip("Ctrl", selected = ctrl) { ctrl = !ctrl }
@@ -140,39 +165,45 @@ fun TerminalTab(
                     modifier = Modifier.fillMaxWidth().testTag("term-input"),
                 )
             }
+            if (sent.isNotEmpty() && line.isEmpty()) IconBtn(R.drawable.ic_history, "Last command", { line = sent.last() }, tint = Rc.faint)
             IconBtn(R.drawable.ic_send, "Send to terminal", { send(line + "\r"); line = "" }, tint = Rc.accent)
         }
     }
 }
 
 @Composable
-private fun Output(t: TermUi, modifier: Modifier, onAsk: (String) -> Unit, onOpenFile: (String, Int) -> Unit) {
+private fun Output(t: TermUi, modifier: Modifier, onAsk: (String) -> Unit, onOpenFile: (String, Int) -> Unit, scale: Float = 1f, find: String = "", jump: Int? = null) {
     val v = t.version
     val count = remember(v) { t.buffer.size }
     val list = rememberLazyListState()
     val atEnd = !list.canScrollForward
-    LaunchedEffect(v) { if (atEnd && count > 0) list.scrollToItem(count - 1) }
+    LaunchedEffect(v) { if (atEnd && count > 0 && jump == null) list.scrollToItem(count - 1) }
+    LaunchedEffect(jump) { jump?.let { list.animateScrollToItem(it.coerceIn(0, (count - 1).coerceAtLeast(0))) } }
     LazyColumn(modifier.fillMaxWidth().background(Rc.sunken).padding(horizontal = 8.dp), state = list) {
         items(count) { i ->
             val l = remember(v, i) { t.buffer.line(i) }
-            TermRow(l, t.info.title, onAsk, onOpenFile)
+            TermRow(l, t.info.title, onAsk, onOpenFile, scale, find.isNotBlank() && l.text.contains(find, true))
         }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun TermRow(l: TermLine, title: String, onAsk: (String) -> Unit, onOpenFile: (String, Int) -> Unit) {
+private fun TermRow(l: TermLine, title: String, onAsk: (String) -> Unit, onOpenFile: (String, Int) -> Unit, scale: Float = 1f, match: Boolean = false) {
+    val uri = androidx.compose.ui.platform.LocalUriHandler.current
+    val link = remember(l) { Regex("https?://[^\\s'\")>]+").find(l.text)?.value }
     var menu by remember { mutableStateOf(false) }
     val clip = LocalClipboardManager.current
     val text = remember(l) {
         buildAnnotatedString { l.spans.forEach { s -> withStyle(SpanStyle(color = s.fg?.let { Color(it) } ?: Color.Unspecified, fontWeight = if (s.bold) FontWeight.Bold else null)) { append(s.text) } } }
     }
     Box {
-        Text(text, style = RcType.mono10.copy(color = Rc.soft), modifier = Modifier.fillMaxWidth().combinedClickable(onClick = {}, onLongClick = { menu = true }))
+        Text(text, style = RcType.mono10.copy(color = Rc.soft, fontSize = RcType.mono10.fontSize * scale, lineHeight = RcType.mono10.lineHeight * scale),
+            modifier = Modifier.fillMaxWidth().background(if (match) Rc.accentWash else Color.Transparent).combinedClickable(onClick = { link?.let { runCatching { uri.openUri(it) } } }, onLongClick = { menu = true }))
         DropdownMenu(menu, { menu = false }, containerColor = Rc.raised2) {
             DropdownMenuItem({ Text("Ask", style = RcType.body13) }, { menu = false; onAsk("In the terminal ($title):\n```\n${l.text}\n```\n") })
             DropdownMenuItem({ Text("Copy", style = RcType.body13) }, { menu = false; clip.setText(AnnotatedString(l.text)) })
+            link?.let { u -> DropdownMenuItem({ Text("Open link", style = RcType.body13) }, { menu = false; runCatching { uri.openUri(u) } }) }
             fileRef(l.text)?.let { (p, n) -> DropdownMenuItem({ Text("Open $p:$n", style = RcType.body13) }, { menu = false; onOpenFile(p, n) }) }
         }
     }
