@@ -1,0 +1,12 @@
+<resources>
+    <style name="Theme.RemoteControl" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/base</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <!-- Android 12+ splash: the mark on azure, on the flat Graphite background. -->
+        <item name="android:windowSplashScreenBackground">@color/base</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/accent</item>
+    </style>
+</resources>

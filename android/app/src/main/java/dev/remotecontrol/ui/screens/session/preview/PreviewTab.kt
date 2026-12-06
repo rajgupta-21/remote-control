@@ -190,7 +190,7 @@ fun PreviewTab(
         if (!full) Column(Modifier.fillMaxWidth().background(Rc.raised)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Segmented(listOf("Console ${consoles.size}", "Network ${nets.size}", "Server"), drawer, Modifier.weight(1f)) { drawer = it; drawerOpen = true }
-                IconBtn(if (drawerOpen) R.drawable.ic_down else R.drawable.ic_up, if (drawerOpen) "Hide tools" else "Show tools", { drawerOpen = !drawerOpen })
+                IconBtn(if (drawerOpen) R.drawable.ic_down else R.drawable.ic_chev_up, if (drawerOpen) "Hide tools" else "Show tools", { drawerOpen = !drawerOpen })
             }
             if (drawerOpen) Box(Modifier.fillMaxWidth().height(220.dp)) {
                 when (drawer) {
