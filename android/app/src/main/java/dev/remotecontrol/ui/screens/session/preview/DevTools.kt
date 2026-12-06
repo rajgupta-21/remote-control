@@ -141,7 +141,8 @@ fun curlOf(r: NetRecord): String = buildString {
 /** Request detail body, tabbed like DevTools: Headers · Payload · Response · Timing, with copy actions. */
 @Composable
 fun NetDetailBody(r: NetRecord) {
-    var tab by rememberSaveable(r.id) { mutableIntStateOf(0) }
+    // failed requests open on the response (what went wrong); others on headers
+    var tab by rememberSaveable(r.id) { mutableIntStateOf(if (r.status >= 400 || r.error != null) 2 else 0) }
     val clip = LocalClipboardManager.current
     Text(r.error?.let { "Failed: $it" } ?: "${r.status} · ${r.type.ifEmpty { "—" }} · ${size(r.resSize)} · ${r.end - r.start} ms", style = RcType.small11_5)
     Row(Modifier.padding(vertical = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
