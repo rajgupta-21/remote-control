@@ -55,6 +55,7 @@ import java.util.Optional
 object Routes {
     const val HOME = "home"
     const val SESSIONS = "sessions"
+    const val DESIGN = "design"
     const val SETTINGS = "settings"
     const val SESSION = "session/{id}"
     const val PAIR = "pair"
@@ -92,7 +93,7 @@ fun AppNav(startSession: String? = null) {
     val start = Routes.HOME
     val open: (String) -> Unit = { id -> scope.launch { nav.navigate(Routes.session(id)) } }
     val go: (Tab) -> Unit = { t ->
-        val r = when (t) { Tab.Home -> Routes.HOME; Tab.Sessions -> Routes.SESSIONS; Tab.Settings -> Routes.SETTINGS }
+        val r = when (t) { Tab.Home -> Routes.HOME; Tab.Sessions -> Routes.SESSIONS; Tab.Design -> Routes.DESIGN; Tab.Settings -> Routes.SETTINGS }
         nav.navigate(r) { popUpTo(Routes.HOME) { saveState = true }; launchSingleTop = true; restoreState = true }
     }
 
@@ -115,6 +116,7 @@ fun AppNav(startSession: String? = null) {
                 popExitTransition = { androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(dev.remotecontrol.ui.theme.Motion.FAST)) + androidx.compose.animation.slideOutVertically(androidx.compose.animation.core.tween(dev.remotecontrol.ui.theme.Motion.MED)) { it / 24 } },
             ) {
                 composable(Routes.HOME) { HomeScreen(state, pickedProject ?: lastProject, lastTool, onOpen = open, onNewSession = { if (state.conn is Conn.Unpaired) nav.navigate(Routes.PAIR) else sheet = true }, onNavigate = go, onSearch = { palette = "" }) }
+                composable(Routes.DESIGN) { dev.remotecontrol.ui.screens.design.DesignScreen(state, pickedProject ?: lastProject, onNavigate = go, onOpenSession = open) }
                 composable(Routes.SESSIONS) { SessionsScreen(state, onOpen = open, onNew = { if (state.conn is Conn.Unpaired) nav.navigate(Routes.PAIR) else sheet = true }, onNavigate = go) }
                 composable(Routes.SETTINGS) {
                     val notify by Store.prefs.notify.collectAsState(initial = dev.remotecontrol.model.NotifyPrefs())

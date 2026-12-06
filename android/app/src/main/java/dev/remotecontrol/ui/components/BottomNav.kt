@@ -18,7 +18,7 @@ import dev.remotecontrol.R
 import dev.remotecontrol.ui.theme.Rc
 import dev.remotecontrol.ui.theme.RcType
 
-enum class Tab(val label: String, val icon: Int) { Home("Home", R.drawable.ic_home), Sessions("Sessions", R.drawable.ic_list), Settings("Settings", R.drawable.ic_sliders) }
+enum class Tab(val label: String, val icon: Int) { Home("Home", R.drawable.ic_home), Sessions("Sessions", R.drawable.ic_list), Design("Design", R.drawable.ic_spark), Settings("Settings", R.drawable.ic_sliders) }
 
 /** Home · Sessions · Settings. Lives in each tab screen's bottom slot; hidden while the keyboard is up. */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
@@ -32,7 +32,7 @@ fun BottomNav(selected: Tab, onSelect: (Tab) -> Unit) {
     ) {
         Tab.entries.forEach { t ->
             val on = t == selected
-            Column(Modifier.clickable { onSelect(t) }.padding(horizontal = 18.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.clickable { onSelect(t) }.padding(horizontal = 14.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 RcIcon(t.icon, tint = if (on) Rc.accentHi else Rc.faint, size = 18.dp)
                 Text(t.label, style = RcType.nav10_5.copy(color = if (on) Rc.text else Rc.faint), modifier = Modifier.padding(top = 3.dp))
             }

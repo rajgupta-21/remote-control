@@ -68,7 +68,15 @@ Images go to the agent as ACP image blocks when it supports them; otherwise they
 | `cancel` | sessionId | — |
 | `endSession` | sessionId, worktree?: `keep`\|`merge`\|`delete` | — . `merge` = `git merge --no-ff` into the base in the main checkout, then the session ends and the worktree is removed; refused with `conflict` while the agent is busy, if either checkout is dirty, the main checkout is off the base, or the merge conflicts (aborted). `delete` removes the worktree and branch. |
 | `searchSessions` | query | `hits: {sessionId?, savedId?, title, snippet, cwd}[]` — case-insensitive over titles and user prompts, max 30 |
-| `setLidProtection` | on: boolean | — . Saves the choice (config `lidProtection`, default on) and applies it now; `machine.awake.lidWanted` reports it. Off = keep awake only while the lid is open. |
+| `listAllSessions` | cursor?, limit? (50, max 200), cli?, project?, state? | `sessions: {sessionId?, savedId?, cli, title, cwd, project, branch?, state, updatedAt, needsYou}[]`, `next?`, `total` — live + ended + saved (kiro-cli and Claude Code) newest first, needs-you on top; a saved session that is live shows once |
+| `renameSession` | sessionId, title | `session: SessionSummary` |
+| `designList` | cwd | `artifacts: {id, title, kind, createdAt, updatedAt, versions[], ready[], agent?, sessionId?}[]` from `<cwd>/.rc/artifacts` |
+| `designStart` | cwd, request, kind (screen·flow·component·landing·logo·table), cli, device, theme, variations (1–4, default 1), artifactId? (next version), notes?[] | `{artifactId, version, sessionId}` — the agent writes `.rc/artifacts/<id>/v<N>/index.html`; reuses the design's live session |
+| `designGet` | cwd, artifactId, version | `{files: {path: base64}, sizeBytes}` (≤ 5 MB) |
+| `designDelete` | cwd, artifactId | — |
+| `designShare` | cwd, artifactId, version, hours? (24, max 168) | `{shareId, url, expiresAt}` — read-only link through its own tunnel, works while the computer is on |
+| `designUnshare` | shareId | — |
+| `setLidProtection` | on: boolean | — . Saves the choice (config `lidProtection`, default on) and applies it now; `machine.awake.lidWanted` reports it. `machine.stats` = `{cpu, mem, battery?, charging?, uptimeS}`, re-sent every 15 s while a phone is connected. Off = keep awake only while the lid is open. |
 | `listWorktrees` | — | `worktrees: {path, cwd, branch, base, repo, title, sessionId?}[]` — worktrees the computer remembers (kept, or from before a restart) whose folder still exists |
 | `finishWorktree` | path, action: `merge`\|`delete` | — . For a worktree with no running session (else `conflict`); same merge rules as `endSession`. |
 | `permission` | sessionId, requestId, optionId | — ; error `conflict` if already answered |

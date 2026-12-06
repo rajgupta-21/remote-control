@@ -135,8 +135,8 @@ object Store {
     suspend fun currentPairing(): Pairing? = prefs.pairing.first()
 
     // ---- requests ----
-    private suspend fun <T> call(type: String, s: KSerializer<T>, body: JsonObject = JsonObject(emptyMap())): T =
-        RcJson.decodeFromJsonElement(s, client.request(type, body))
+    private suspend fun <T> call(type: String, s: KSerializer<T>, body: JsonObject = JsonObject(emptyMap()), timeoutMs: Long? = null): T =
+        RcJson.decodeFromJsonElement(s, if (timeoutMs == null) client.request(type, body) else client.request(type, body, timeoutMs = timeoutMs))
 
     private suspend fun fire(type: String, body: JsonObject) { client.request(type, body) }
 
@@ -175,6 +175,14 @@ object Store {
     fun touchRecent(id: String) { recent.value = (listOf(id) + recent.value.filter { it != id }).take(8) }
     /** The tab each session was last on, so switching back lands where you were. */
     val lastTab = mutableMapOf<String, String>()
+    // ---- design studio ----
+    suspend fun designList(cwd: String) = call("designList", dev.remotecontrol.model.ArtifactsReply.serializer(), obj("cwd" to cwd)).artifacts
+    suspend fun designStart(cwd: String, request: String, kind: String, cli: String, device: String, theme: String, variations: Int, artifactId: String? = null, notes: List<String> = emptyList()) =
+        call("designStart", dev.remotecontrol.model.DesignStartReply.serializer(), obj("cwd" to cwd, "request" to request, "kind" to kind, "cli" to cli, "device" to device, "theme" to theme, "variations" to variations, "artifactId" to artifactId, "notes" to notes.ifEmpty { null }))
+    suspend fun designGet(cwd: String, id: String, version: Int) = call("designGet", dev.remotecontrol.model.VersionFilesReply.serializer(), obj("cwd" to cwd, "artifactId" to id, "version" to version), timeoutMs = 60_000)
+    suspend fun designDelete(cwd: String, id: String) = fire("designDelete", obj("cwd" to cwd, "artifactId" to id))
+    suspend fun designShare(cwd: String, id: String, version: Int, hours: Int = 24) = call("designShare", dev.remotecontrol.model.ShareReply.serializer(), obj("cwd" to cwd, "artifactId" to id, "version" to version, "hours" to hours), timeoutMs = 60_000)
+    suspend fun designUnshare(shareId: String) = fire("designUnshare", obj("shareId" to shareId))
     suspend fun setLidProtection(on: Boolean) = fire("setLidProtection", obj("on" to on))
     suspend fun listWorktrees() = call("listWorktrees", dev.remotecontrol.model.WorktreesReply.serializer(), obj()).worktrees
     suspend fun finishWorktree(path: String, action: String) = fire("finishWorktree", obj("path" to path, "action" to action))

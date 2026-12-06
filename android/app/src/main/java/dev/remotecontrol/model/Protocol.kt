@@ -135,6 +135,16 @@ data class UsageDay(
 )
 @Serializable data class AllSessionsReply(val sessions: List<SessionRow> = emptyList(), val next: String? = null, val total: Int = 0)
 
+/** A design on the computer: versions made, versions whose index.html exists (ready), and the session building it. */
+@Serializable data class ArtifactInfo(
+    val id: String, val title: String = "", val kind: String = "screen", val createdAt: String = "", val updatedAt: String = "",
+    val versions: List<Int> = emptyList(), val ready: List<Int> = emptyList(), val agent: String? = null, val sessionId: String? = null,
+)
+@Serializable data class ArtifactsReply(val artifacts: List<ArtifactInfo> = emptyList())
+@Serializable data class DesignStartReply(val artifactId: String, val version: Int, val sessionId: String)
+@Serializable data class VersionFilesReply(val files: Map<String, String> = emptyMap(), val sizeBytes: Long = 0)
+@Serializable data class ShareReply(val shareId: String, val url: String, val expiresAt: String)
+
 @Serializable data class WorktreeInfo(val path: String, val cwd: String, val branch: String, val base: String, val repo: String)
 
 /** A worktree the computer remembers (kept, or its session is gone); [sessionId] when a live session runs in it. */
