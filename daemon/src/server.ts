@@ -28,6 +28,7 @@ async function dropWorktree(w: WorktreeInfo, action: 'merge' | 'delete'): Promis
   forgetWorktree(w.path);
 }
 import { searchSessions } from './searchsessions.ts';
+import { StatsSampler } from './stats.ts';
 import { listScripts } from './scripts.ts';
 import { DevServerPoller, listListeners, cwdOf, parentOf } from './ports.ts';
 import { PORTS_POLL_MS } from './constants/index.ts';
@@ -85,12 +86,13 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
   let alarmLogged = false;
   let cliCache: { at: number; list: CliInfo[] } | null = null;
 
+  const stats = new StatsSampler(deps.os);
   async function machine(): Promise<Machine> {
     if (!cliCache || Date.now() - cliCache.at > CLI_DETECT_CACHE_MS) {
       cliCache = { at: Date.now(), list: await Promise.all(adapters.map((a) => a.detect())) };
     }
     const alarm = guard.alarm();
-    return { id: config.machineId, name: config.name, os: deps.os, clis: cliCache.list, awake: awake.status(), tunnel: deps.tunnel(), devServers: ports.current, ...(alarm ? { alarm } : {}) };
+    return { id: config.machineId, name: config.name, os: deps.os, clis: cliCache.list, awake: awake.status(), tunnel: deps.tunnel(), devServers: ports.current, stats: stats.sample(), ...(alarm ? { alarm } : {}) };
   }
 
   const send = (ws: WebSocket, obj: object) => {
@@ -106,6 +108,9 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
   terms.on('exit', onTermExit);
   const sweeper = setInterval(() => terms.sweep(), 10 * 60_000);
   sweeper.unref();
+  // Dashboard stats (CPU, memory, battery) refresh every 15 s while a phone is connected.
+  const statsTimer = setInterval(() => { if (clients.size > 0) void broadcastMachine(); }, 15_000);
+  statsTimer.unref();
   /** A folder the phone may open terminals in: a session's folder, or inside a known project. */
   const projectCwd = (m: any): string => {
     if (m.sessionId) return sess(m).cwd;
@@ -424,6 +429,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
       terms.off('data', onTermData);
       terms.off('exit', onTermExit);
       clearInterval(sweeper);
+      clearInterval(statsTimer);
       ports.stop();
       ports.off('change', onPorts);
       previews.off('net', onPreviewNet);

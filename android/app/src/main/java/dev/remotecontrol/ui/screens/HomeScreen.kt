@@ -1,5 +1,8 @@
 package dev.remotecontrol.ui.screens
 
+import androidx.compose.runtime.getValue
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.horizontalScroll
 import dev.remotecontrol.state.Store
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -86,6 +89,8 @@ fun HomeScreen(state: AppState, lastProject: String?, lastTool: String?, onOpen:
         },
     ) {
         LazyColumn(Modifier.fillMaxSize()) {
+            item { QuickActions(onNewSession, onSearch, onNavigate) }
+            state.machine?.stats?.let { st -> item { SectionTitle("Computer") }; item { ComputerHealth(st, (state.conn as? dev.remotecontrol.model.Conn.Online)?.latencyMs) } }
             if (m.needsYou.isNotEmpty()) {
                 item { SectionTitle("Needs you") }
                 item {
@@ -126,6 +131,31 @@ fun HomeScreen(state: AppState, lastProject: String?, lastTool: String?, onOpen:
                                 subtitle = listOfNotNull(d.project?.substringAfterLast('/') ?: d.cwd?.substringAfterLast('/') ?: d.process.ifEmpty { null }, if (d.fromTerminal) "from terminal" else null).joinToString(" · ").ifEmpty { null },
                                 leading = { RcIcon(R.drawable.ic_globe) },
                             )
+                        }
+                    }
+                }
+            }
+            val changed = state.sessions.values.map { it.summary }.filter { it.added + it.removed > 0 }.sortedByDescending { it.updatedAt }.take(5)
+            if (changed.isNotEmpty()) {
+                item { SectionTitle("Recent changes") }
+                item {
+                    Group {
+                        changed.forEachIndexed { i, s ->
+                            GroupItem(s.title, subtitle = "${s.project} · ${s.filesChanged} file${if (s.filesChanged == 1) "" else "s"}", divider = i > 0,
+                                leading = { RcIcon(R.drawable.ic_diff, tint = Rc.faint) }, trailing = { DeltaText(s.added, s.removed) }, onClick = { onOpen(s.id) })
+                        }
+                    }
+                }
+            }
+            val projects = state.sessions.values.map { it.summary }.groupBy { it.project }.map { (p, l) -> Triple(p, l.maxByOrNull { it.updatedAt }!!, l.count { it.state != SessionState.ended }) }
+                .sortedByDescending { it.second.updatedAt }.take(5)
+            if (projects.isNotEmpty()) {
+                item { SectionTitle("Projects") }
+                item {
+                    Group {
+                        projects.forEachIndexed { i, (p, last, live) ->
+                            GroupItem(p, subtitle = listOfNotNull(last.branch, if (live > 0) "$live active" else null).joinToString(" · ").ifEmpty { null }, divider = i > 0,
+                                leading = { RcIcon(R.drawable.ic_branch, tint = Rc.faint) }, onClick = { onOpen(last.id) })
                         }
                     }
                 }
@@ -177,3 +207,53 @@ fun activity(s: SessionSummary): String = when (s.state) {
 }
 
 fun verb(kind: String) = when (kind) { "execute" -> "run"; "edit" -> "edit"; "delete" -> "delete"; "move" -> "move"; "fetch" -> "fetch"; else -> "use" }
+
+
+/** Horizontal row of shortcuts at the top of Home. */
+@Composable
+private fun QuickActions(onNew: () -> Unit, onSearch: () -> Unit, onNavigate: (Tab) -> Unit) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = Rc.gutter, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        dev.remotecontrol.ui.components.Chip("New session", icon = R.drawable.ic_plus, onClick = onNew)
+        dev.remotecontrol.ui.components.Chip("Search", icon = R.drawable.ic_search, onClick = onSearch)
+        dev.remotecontrol.ui.components.Chip("Sessions", icon = R.drawable.ic_list) { onNavigate(Tab.Sessions) }
+        dev.remotecontrol.ui.components.Chip("Settings", icon = R.drawable.ic_gear) { onNavigate(Tab.Settings) }
+    }
+}
+
+/** CPU, memory, battery and uptime as small meters — numbers animate when they change. */
+@Composable
+private fun ComputerHealth(st: dev.remotecontrol.model.MachineStats, latency: Int?) {
+    Group {
+        Row(Modifier.fillMaxWidth().padding(horizontal = Rc.itemPadH, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Meter("CPU", st.cpu, Modifier.weight(1f))
+            Meter("Memory", st.mem, Modifier.weight(1f))
+            st.battery?.let { Meter(if (st.charging == true) "Battery ⚡" else "Battery", it, Modifier.weight(1f), warnBelow = 20) }
+        }
+        Row(Modifier.fillMaxWidth().padding(start = Rc.itemPadH, end = Rc.itemPadH, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("up ${uptime(st.uptimeS)}", style = RcType.small11_5)
+            latency?.let { Text("$it ms", style = RcType.small11_5) }
+        }
+    }
+}
+
+@Composable
+private fun Meter(label: String, pct: Int, modifier: Modifier = Modifier, warnBelow: Int? = null) {
+    val v by androidx.compose.animation.core.animateFloatAsState(pct.coerceIn(0, 100) / 100f, dev.remotecontrol.ui.theme.Motion.soft, label = label)
+    val warn = (warnBelow != null && pct < warnBelow) || (warnBelow == null && pct >= 90)
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(verticalAlignment = Alignment.Bottom) {
+            androidx.compose.animation.AnimatedContent(pct, label = "n") { n -> Text("$n%", style = RcType.label13) }
+            Spacer(Modifier.size(5.dp))
+            Text(label, style = RcType.small11_5)
+        }
+        Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(3.dp)).background(Rc.hair)) {
+            Box(Modifier.fillMaxWidth(v).height(3.dp).clip(RoundedCornerShape(3.dp)).background(if (warn) Rc.amber else Rc.accent))
+        }
+    }
+}
+
+private fun uptime(s: Long) = when {
+    s >= 86_400 -> "${s / 86_400}d ${(s % 86_400) / 3600}h"
+    s >= 3600 -> "${s / 3600}h ${(s % 3600) / 60}m"
+    else -> "${s / 60}m"
+}

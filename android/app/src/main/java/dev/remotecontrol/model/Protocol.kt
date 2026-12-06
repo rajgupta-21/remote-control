@@ -50,7 +50,12 @@ data class Machine(
     val tunnel: TunnelStatus = TunnelStatus(),
     val alarm: Boolean = false,
     val devServers: List<DevServer> = emptyList(),
+    val stats: MachineStats? = null,
 )
+
+/** Computer health for the dashboard: CPU % and memory % (0–100), battery % if it has one, uptime in seconds. */
+@Serializable
+data class MachineStats(val cpu: Int = 0, val mem: Int = 0, val battery: Int? = null, val charging: Boolean? = null, val uptimeS: Long = 0)
 
 @Serializable
 data class PermOption(val optionId: String, val name: String, val kind: String)
