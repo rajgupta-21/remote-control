@@ -1,5 +1,6 @@
 package dev.remotecontrol.ui.components
 
+import dev.remotecontrol.ui.theme.pressScale
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -99,10 +100,11 @@ fun GroupItem(
     trailing: (@Composable RowScope.() -> Unit)? = null,
     onClick: (() -> Unit)? = null,
 ) {
+    val press = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Row(
         modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.pressScale(press, 0.985f).clickable(press, androidx.compose.material3.ripple(), onClick = onClick) else Modifier)
             .drawBehind { if (divider) drawLine(Rc.hair, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) }
             .padding(horizontal = Rc.itemPadH, vertical = Rc.itemPadV),
         verticalAlignment = Alignment.CenterVertically,

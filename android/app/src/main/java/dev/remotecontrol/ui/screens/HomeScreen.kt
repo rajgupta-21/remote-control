@@ -1,5 +1,6 @@
 package dev.remotecontrol.ui.screens
 
+import dev.remotecontrol.state.Store
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -55,6 +56,7 @@ fun connDot(c: Conn): SessionState = when (c) {
 fun HomeScreen(state: AppState, lastProject: String?, lastTool: String?, onOpen: (String) -> Unit, onNewSession: () -> Unit, onNavigate: (Tab) -> Unit, onSearch: () -> Unit = {}) {
     val m = homeModel(state)
     RcScreen(
+        onRefresh = { if (state.conn is dev.remotecontrol.model.Conn.Online) runCatching { Store.refreshUsage() } else Store.reconnect() },
         header = {
             Column(Modifier.padding(start = Rc.gutter, end = Rc.gutter, top = 8.dp, bottom = 4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -77,6 +77,7 @@ fun SessionsScreen(state: AppState, onOpen: (String) -> Unit, onNew: () -> Unit,
     val saved = state.saved.filter { match(it.title, it.cwd) }
 
     RcScreen(
+        onRefresh = { runCatching { Store.listSaved() }; if (tab == 2) kept = runCatching { worktrees.list() }.getOrDefault(kept) },
         header = {
             Column(Modifier.padding(horizontal = Rc.gutter).padding(top = 8.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {

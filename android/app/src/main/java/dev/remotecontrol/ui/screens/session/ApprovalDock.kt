@@ -1,5 +1,9 @@
 package dev.remotecontrol.ui.screens.session
 
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -108,11 +112,44 @@ fun ApprovalDock(
     val lineH = (Rc.codeSp * 1.55f)
     val collapsedLines = if (compact) LINES_COMPACT else LINES_COLLAPSED
     val shape = RoundedCornerShape(20.dp)
+    // Swipe right = Allow, left = Deny: the card follows the finger and fills with the answer's colour past the threshold.
+    val view = androidx.compose.ui.platform.LocalView.current
+    val drag = androidx.compose.runtime.remember(req.requestId) { androidx.compose.animation.core.Animatable(0f) }
+    val dragScope = androidx.compose.runtime.rememberCoroutineScope()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val threshold = with(density) { 96.dp.toPx() }
+    val frac = (drag.value / threshold).coerceIn(-1f, 1f)
+    val fill = when {
+        frac > 0f -> Rc.accent.copy(alpha = 0.22f * frac)
+        frac < 0f -> Rc.coral.copy(alpha = 0.22f * -frac)
+        else -> androidx.compose.ui.graphics.Color.Transparent
+    }
 
     Column(
         Modifier.padding(horizontal = 10.dp).padding(top = 6.dp, bottom = 8.dp).fillMaxWidth()
-            .shadow(16.dp, shape, ambientColor = Rc.scrim, spotColor = Rc.scrim)
-            .clip(shape).background(Rc.raised).border(1.dp, Rc.amber.copy(alpha = 0.4f), shape)
+            .graphicsLayer { translationX = drag.value; rotationZ = frac * 1.5f }
+            .pointerInput(req.requestId, armed) {
+                if (!armed) return@pointerInput
+                detectHorizontalDragGestures(
+                    onDragEnd = {
+                        val v = drag.value
+                        dragScope.launch {
+                            when {
+                                v > threshold && allow != null -> { dev.remotecontrol.ui.theme.Haptics.confirm(view); answer(allow.optionId) }
+                                v < -threshold && deny != null -> { dev.remotecontrol.ui.theme.Haptics.reject(view); answer(deny.optionId) }
+                            }
+                            drag.animateTo(0f, dev.remotecontrol.ui.theme.Motion.soft)
+                        }
+                    },
+                    onDragCancel = { dragScope.launch { drag.animateTo(0f, dev.remotecontrol.ui.theme.Motion.soft) } },
+                ) { change, dx ->
+                    change.consume()
+                    val before = drag.value
+                    dragScope.launch { drag.snapTo(before + dx) }
+                    if ((before < threshold && before + dx >= threshold) || (before > -threshold && before + dx <= -threshold)) dev.remotecontrol.ui.theme.Haptics.tick(view)
+                }
+            }
+            .clip(shape).background(Rc.raised).background(fill).border(1.dp, Rc.amber.copy(alpha = 0.4f), shape)
             .padding(start = 12.dp, end = 12.dp, top = 11.dp, bottom = 10.dp),
         verticalArrangement = Arrangement.spacedBy(9.dp),
     ) {
