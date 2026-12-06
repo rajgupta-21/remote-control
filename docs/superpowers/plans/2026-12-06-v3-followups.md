@@ -1,4 +1,4 @@
-# v3 follow-ups — lid protection, responsive designs, richer design studio, UI cleanup — Plan (draft, not started)
+# v3 follow-ups — lid protection, responsive designs, richer design studio, UI cleanup, new logo — Plan (draft, not started)
 
 > Status: draft for later, from feedback on 2026-12-06. Same working mode as v3: build everything, then one test pass (on the Android 15 emulator + the user's phone).
 
@@ -84,6 +84,27 @@
 - The new connection banner + status bar padding on every screen (Home, Sessions, Design, Settings, session) on Android 14 and 15.
 - Sheets on Android 15 (already fixed): re-check every sheet (new session, end worktree, rename, share, delete, design).
 - **One full screenshot pass** on the Android 15 emulator (light + dark, font 1.0 / 1.3) and fix all visual issues found, in one batch.
+
+## 5. Logo: the "rc" monogram (concept E), confirmed 2026-12-06
+
+**The logo is concept E from the icon canvas** (https://claude.ai/artifact/T1AJzh3fvsCEQtFBgojdmN, board "Icon concepts", card "E · rc monogram"): a geometric lowercase **rc** — the command you type — in near-black on a flat azure tile. Flat, no shadows, no gradients.
+
+**Exact mark** (108 × 108 adaptive-icon viewport, round caps):
+- Background: solid `#5B8CFF` (azure, = `Rc.accent`).
+- r: `M32 74V52C32 44 37 40 45 40H48`, stroke `#0E0F12`, width 8 (10 at ≤ 48 dp).
+- c: `M78 46C75 42 71 40 66 40C58 40 52 46 52 57C52 68 58 74 66 74C71 74 75 72 78 68`, stroke `#0E0F12`, width 8 (10 at ≤ 48 dp).
+- Themed/monochrome (Android 13+): the same two paths, single colour, transparent background.
+
+**Replace today's `>_` icon everywhere:**
+1. `res/drawable/ic_launcher_background.xml` → solid azure; `ic_launcher_foreground.xml` → the r + c paths in `#0E0F12`, kept inside the 66 dp safe zone (scale ≈ 0.8 around the centre if any end touches it).
+2. `ic_launcher_monochrome.xml` → the same paths in black (the system tints it).
+3. Splash (`values-v31/themes.xml`): mark on azure icon background, Graphite window background (unchanged colours).
+4. Notification small icon `ic_stat_rc.xml` → white r + c on transparent, 24 dp, stroke ≈ 2.4.
+5. In-app `AppMark` (pairing / about screens) uses the same drawables.
+6. Daemon/CLI: `rc` banner and the pairing QR page show the monogram (ASCII-free: just the name), docs/README header image, and 3–4 flat store/readme screenshots with the icon.
+7. Check at 48 / 72 / 108 dp, themed icons on light and dark wallpaper, and a circle/squircle/teardrop launcher mask.
+
+The other concepts (A–D, F) and the nine E variations (E1–E9 on board "rc monogram — nine directions") stay on the canvas as references; **E as drawn on the first board is the one to ship.**
 
 ## Open questions
 
