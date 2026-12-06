@@ -1,5 +1,7 @@
 package dev.remotecontrol.ui.screens.session.preview
 
+import dev.remotecontrol.ui.components.ErrorAction
+import dev.remotecontrol.ui.components.ErrorState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -101,6 +103,7 @@ fun PreviewTab(
         sessionPort[sessionId] = v.port
     }
     var opening by remember { mutableStateOf<Int?>(null) }
+    var failed by remember { mutableStateOf<Pair<Int, String>?>(null) }
     var drawer by rememberSaveable { mutableIntStateOf(0) }
     var drawerOpen by rememberSaveable { mutableStateOf(true) }
     var full by rememberSaveable { mutableStateOf(false) }
@@ -119,6 +122,27 @@ fun PreviewTab(
     }
 
     if (p == null) {
+        failed?.let { (port, msg) ->
+            val noTunnel = "cloudflared" in msg
+            ErrorState(
+                "Couldn't open :$port",
+                when {
+                    noTunnel -> "The secure-link tool isn't installed on your computer."
+                    "timeout" in msg.lowercase() || "no tunnel address" in msg -> "The secure link took too long to start. Cloudflare may be slow right now — try again."
+                    "not listening" in msg || "bad_request" in msg -> "Nothing is answering on :$port anymore. Start the dev server again from the Terminal tab."
+                    else -> "Something went wrong while starting the preview."
+                },
+                icon = R.drawable.ic_globe,
+                command = if (noTunnel) "rc install" else null,
+                primary = ErrorAction("Try again") {
+                    failed = null; opening = port
+                    scope.launch { try { setPreview(source.open(port)) } catch (e: Exception) { failed = port to (e.message ?: "unknown error") }; opening = null }
+                },
+                secondary = ErrorAction("Back") { failed = null },
+                details = msg,
+            )
+            return
+        }
         LazyColumn(Modifier.fillMaxSize()) {
             if (devServers.isEmpty()) item { EmptyState("Nothing is running on your laptop. Start the dev server in the Terminal tab (▶ dev), then come back.") }
             else item {
@@ -132,7 +156,7 @@ fun PreviewTab(
                                 if (opening != null) return@GroupItem
                                 opening = d.port
                                 scope.launch {
-                                    try { setPreview(source.open(d.port)) } catch (e: Exception) { Store.errors.value = e.message }
+                                    try { setPreview(source.open(d.port)); failed = null } catch (e: Exception) { failed = d.port to (e.message ?: "unknown error") }
                                     opening = null
                                 }
                             },

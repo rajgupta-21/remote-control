@@ -74,7 +74,14 @@ fun agentName(cli: String): String = when (cli) { "claude" -> "Claude"; "kiro" -
 fun SessionScreen(state: AppState, id: String, onBack: () -> Unit, onSearch: (String) -> Unit = {}) {
     val s = state.sessions[id]
     if (s == null) {
-        RcScreen(header = { TopBar("Session", onBack = onBack) }) { EmptyState("This session is no longer on your computer.") }
+        RcScreen(header = { TopBar("Session", onBack = onBack) }) {
+            dev.remotecontrol.ui.components.ErrorState(
+                "Session not found",
+                "This session is no longer on your computer — it ended, or the computer restarted. Past sessions can be resumed from Sessions → History.",
+                icon = dev.remotecontrol.R.drawable.ic_history,
+                primary = dev.remotecontrol.ui.components.ErrorAction("Back to sessions", onBack),
+            )
+        }
         return
     }
     val sum = s.summary

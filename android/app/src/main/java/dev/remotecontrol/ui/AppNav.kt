@@ -1,5 +1,6 @@
 package dev.remotecontrol.ui
 
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -83,7 +84,8 @@ fun AppNav(startSession: String? = null) {
     // Wait for the saved pairing before choosing the first screen, so a paired phone never flashes the scanner.
     val loaded by remember { Store.prefs.pairing.map { Optional.ofNullable(it) } }.collectAsState(initial = null)
     val saved = loaded ?: run { Box(Modifier.fillMaxSize().background(Rc.base)); return }
-    val start = if (saved.isPresent) Routes.HOME else Routes.PAIR
+    // Always open on Home: the app can be explored before (or without) pairing; connect when you choose.
+    val start = Routes.HOME
     val open: (String) -> Unit = { id -> scope.launch { nav.navigate(Routes.session(id)) } }
     val go: (Tab) -> Unit = { t ->
         val r = when (t) { Tab.Home -> Routes.HOME; Tab.Sessions -> Routes.SESSIONS; Tab.Settings -> Routes.SETTINGS }
@@ -92,9 +94,15 @@ fun AppNav(startSession: String? = null) {
 
     Box(Modifier.fillMaxSize().background(Rc.base)) {
         Column(Modifier.fillMaxSize()) {
+            val conn0 = state.conn
+            val mainRoute = route != Routes.PAIR && route != Routes.PAIR_MANUAL
+            if (mainRoute) when {
+                conn0 is Conn.Unpaired -> dev.remotecontrol.ui.components.ConnBanner("Not connected", "Connect a computer", { nav.navigate(Routes.PAIR) }, Modifier.statusBarsPadding())
+                conn0 is Conn.Unreachable && !conn0.addressGone -> dev.remotecontrol.ui.components.ConnBanner("Can't reach ${state.machine?.name ?: "your computer"}", "Retry", { Store.reconnect() }, Modifier.statusBarsPadding())
+            }
             NavHost(nav, startDestination = start, modifier = Modifier.weight(1f)) {
-                composable(Routes.HOME) { HomeScreen(state, pickedProject ?: lastProject, lastTool, onOpen = open, onNewSession = { sheet = true }, onNavigate = go, onSearch = { palette = "" }) }
-                composable(Routes.SESSIONS) { SessionsScreen(state, onOpen = open, onNew = { sheet = true }, onNavigate = go) }
+                composable(Routes.HOME) { HomeScreen(state, pickedProject ?: lastProject, lastTool, onOpen = open, onNewSession = { if (state.conn is Conn.Unpaired) nav.navigate(Routes.PAIR) else sheet = true }, onNavigate = go, onSearch = { palette = "" }) }
+                composable(Routes.SESSIONS) { SessionsScreen(state, onOpen = open, onNew = { if (state.conn is Conn.Unpaired) nav.navigate(Routes.PAIR) else sheet = true }, onNavigate = go) }
                 composable(Routes.SETTINGS) {
                     val notify by Store.prefs.notify.collectAsState(initial = dev.remotecontrol.model.NotifyPrefs())
                     val voiceSettings by Store.prefs.voice.collectAsState(initial = dev.remotecontrol.voice.VoiceSettings())
@@ -114,7 +122,7 @@ fun AppNav(startSession: String? = null) {
                     ScanScreen(
                         onPaired = { p -> scope.launch { Store.pair(p); nav.goHome() } },
                         onManual = { nav.navigate(Routes.PAIR_MANUAL) },
-                        onBack = if (state.conn is Conn.Unpaired) null else ({ nav.popBackStack() }),
+                        onBack = { if (!nav.popBackStack()) nav.goHome() },
                     )
                 }
                 composable(Routes.PAIR_MANUAL) { ManualPairScreen(onPaired = { p -> scope.launch { Store.pair(p); nav.goHome() } }, onBack = { nav.popBackStack() }) }
