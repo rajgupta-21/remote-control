@@ -1,5 +1,6 @@
 package dev.remotecontrol.ui.screens
 
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -68,8 +69,10 @@ class HomeScreenTest {
             dev.remotecontrol.model.DevServer(5173, process = "node", fromTerminal = true),
         ))
         rule.smallPhone { HomeScreen(state.copy(machine = m), "/p/storefront", "claude", onOpen = {}, onNewSession = {}, onNavigate = {}) }
-        rule.onNodeWithText("Running on your laptop").performScrollTo().assertIsDisplayed()
-        rule.onNodeWithText(":3000 · next").performScrollTo().assertIsDisplayed()
-        rule.onNodeWithText(":5173").performScrollTo().assertIsDisplayed()
+        // Home is a lazy list with more sections above now: scroll the list to each row
+        val list = rule.onNode(androidx.compose.ui.test.hasScrollToNodeAction())
+        list.performScrollToNode(androidx.compose.ui.test.hasText("Running on your laptop")); rule.onNodeWithText("Running on your laptop").assertIsDisplayed()
+        list.performScrollToNode(androidx.compose.ui.test.hasText(":3000 · next")); rule.onNodeWithText(":3000 · next").assertIsDisplayed()
+        list.performScrollToNode(androidx.compose.ui.test.hasText(":5173")); rule.onNodeWithText(":5173").assertIsDisplayed()
     }
 }

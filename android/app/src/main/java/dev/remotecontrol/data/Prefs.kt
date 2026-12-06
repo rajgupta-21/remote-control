@@ -36,6 +36,7 @@ class Prefs(private val ctx: Context) {
         val textSize = stringPreferencesKey("text_size")
         val codeSize = intPreferencesKey("code_size")
         val haptics = booleanPreferencesKey("haptics")
+        val hidden = androidx.datastore.preferences.core.stringSetPreferencesKey("hidden_sessions")
         val askBefore = stringPreferencesKey("ask_before")
     }
 
@@ -58,6 +59,9 @@ class Prefs(private val ctx: Context) {
             haptics = p[K.haptics] ?: true,
         )
     }
+    /** Sessions hidden from the lists on this phone (session ids or saved ids). */
+    val hidden: Flow<Set<String>> = ctx.store.data.map { it[K.hidden] ?: emptySet() }
+    suspend fun setHidden(id: String, hide: Boolean) = ctx.store.edit { val cur = it[K.hidden] ?: emptySet(); it[K.hidden] = if (hide) cur + id else cur - id }
     val askBefore: Flow<String> = ctx.store.data.map { it[K.askBefore] ?: "risky" }
 
     suspend fun setTheme(t: ThemePref) = ctx.store.edit { it[K.theme] = t.name }

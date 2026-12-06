@@ -49,3 +49,9 @@ test('release kills the live inhibitor', async () => {
   await b.release();
   assert.equal(spawned[0].killed, true);
 });
+
+test('open-lid only: sleep-only inhibitor, the lid switch is left alone', async () => {
+  const { spawned, b } = fakes([false]);
+  assert.deepEqual(await b.engage(false), { holding: true, lidProtected: false });
+  assert.ok(!spawned[0].args.some((a) => a.includes('handle-lid-switch')));
+});

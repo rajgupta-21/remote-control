@@ -101,7 +101,7 @@ object Store {
     val previewPorts = java.util.concurrent.ConcurrentHashMap<String, Int>()
     /** Every preview request the daemon reports: (previewId, entry). */
     val previewNet = kotlinx.coroutines.flow.MutableSharedFlow<Pair<String, dev.remotecontrol.model.NetSummary>>(extraBufferCapacity = 64)
-    suspend fun previewOpen(port: Int) = RcJson.decodeFromJsonElement(dev.remotecontrol.model.PreviewInfo.serializer(), client.request("previewOpen", obj("port" to port), timeoutMs = 45_000))
+    suspend fun previewOpen(port: Int) = RcJson.decodeFromJsonElement(dev.remotecontrol.model.PreviewInfo.serializer(), client.request("previewOpen", obj("port" to port), timeoutMs = 60_000))
         .also { previewPorts[it.previewId] = it.port }
     suspend fun previewNetDetail(previewId: String, requestId: String) = call("previewNetDetail", dev.remotecontrol.model.NetEntryReply.serializer(), obj("previewId" to previewId, "requestId" to requestId)).entry
     suspend fun previewReplay(previewId: String, requestId: String) = call("previewReplay", dev.remotecontrol.model.NetEntryReply.serializer(), obj("previewId" to previewId, "requestId" to requestId)).entry
@@ -135,8 +135,8 @@ object Store {
     suspend fun currentPairing(): Pairing? = prefs.pairing.first()
 
     // ---- requests ----
-    private suspend fun <T> call(type: String, s: KSerializer<T>, body: JsonObject = JsonObject(emptyMap())): T =
-        RcJson.decodeFromJsonElement(s, client.request(type, body))
+    private suspend fun <T> call(type: String, s: KSerializer<T>, body: JsonObject = JsonObject(emptyMap()), timeoutMs: Long? = null): T =
+        RcJson.decodeFromJsonElement(s, if (timeoutMs == null) client.request(type, body) else client.request(type, body, timeoutMs = timeoutMs))
 
     private suspend fun fire(type: String, body: JsonObject) { client.request(type, body) }
 
@@ -166,6 +166,24 @@ object Store {
         fire("prompt", if (attachments.isEmpty()) body else JsonObject(body + ("attachments" to attachmentsJson(attachments))))
     }
     suspend fun cancel(id: String) = fire("cancel", obj("sessionId" to id))
+    suspend fun listAllSessions(cursor: String? = null, cli: String? = null, state: String? = null) =
+        call("listAllSessions", dev.remotecontrol.model.AllSessionsReply.serializer(), obj("cursor" to cursor, "cli" to cli, "state" to state, "limit" to 50))
+    suspend fun renameSession(id: String, title: String) = call("renameSession", SessionReply.serializer(), obj("sessionId" to id, "title" to title)).session
+        .also { s -> _state.update { st -> st.sessions[s.id]?.let { st.copy(sessions = st.sessions + (s.id to it.copy(summary = s))) } ?: st } }
+    /** Most-recently-opened sessions (newest first), for the in-session switcher. */
+    val recent = kotlinx.coroutines.flow.MutableStateFlow<List<String>>(emptyList())
+    fun touchRecent(id: String) { recent.value = (listOf(id) + recent.value.filter { it != id }).take(8) }
+    /** The tab each session was last on, so switching back lands where you were. */
+    val lastTab = mutableMapOf<String, String>()
+    // ---- design studio ----
+    suspend fun designList(cwd: String) = call("designList", dev.remotecontrol.model.ArtifactsReply.serializer(), obj("cwd" to cwd)).artifacts
+    suspend fun designStart(cwd: String, request: String, kind: String, cli: String, device: String, theme: String, variations: Int, artifactId: String? = null, notes: List<String> = emptyList()) =
+        call("designStart", dev.remotecontrol.model.DesignStartReply.serializer(), obj("cwd" to cwd, "request" to request, "kind" to kind, "cli" to cli, "device" to device, "theme" to theme, "variations" to variations, "artifactId" to artifactId, "notes" to notes.ifEmpty { null }))
+    suspend fun designGet(cwd: String, id: String, version: Int) = call("designGet", dev.remotecontrol.model.VersionFilesReply.serializer(), obj("cwd" to cwd, "artifactId" to id, "version" to version), timeoutMs = 60_000)
+    suspend fun designDelete(cwd: String, id: String) = fire("designDelete", obj("cwd" to cwd, "artifactId" to id))
+    suspend fun designShare(cwd: String, id: String, version: Int, hours: Int = 24) = call("designShare", dev.remotecontrol.model.ShareReply.serializer(), obj("cwd" to cwd, "artifactId" to id, "version" to version, "hours" to hours), timeoutMs = 60_000)
+    suspend fun designUnshare(shareId: String) = fire("designUnshare", obj("shareId" to shareId))
+    suspend fun setLidProtection(on: Boolean) = fire("setLidProtection", obj("on" to on))
     suspend fun listWorktrees() = call("listWorktrees", dev.remotecontrol.model.WorktreesReply.serializer(), obj()).worktrees
     suspend fun finishWorktree(path: String, action: String) = fire("finishWorktree", obj("path" to path, "action" to action))
     suspend fun endSession(id: String, worktree: String? = null) = fire("endSession", obj("sessionId" to id, "worktree" to worktree))

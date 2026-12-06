@@ -48,13 +48,14 @@ export function windowsAwake(runOut: RunOut, spawn: typeof nodeSpawn, stateFile:
   return {
     method: 'powercfg',
     recover: restore,
-    async engage() {
+    async engage(wantLid = true) {
       try {
         holder = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', HOLD_SCRIPT], { stdio: ['pipe', 'ignore', 'ignore'] });
         holder.on?.('error', () => { holder = null; });
       } catch {
         holder = null;
       }
+      if (!wantLid) return { holding: !!holder, lidProtected: false };
       const q = await powercfg('/q', ...LID);
       const old = q.code === 0 ? parseLidAction(q.stdout) : null;
       let lid = false;

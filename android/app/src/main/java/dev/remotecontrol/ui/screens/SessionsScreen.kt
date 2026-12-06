@@ -77,6 +77,7 @@ fun SessionsScreen(state: AppState, onOpen: (String) -> Unit, onNew: () -> Unit,
     val saved = state.saved.filter { match(it.title, it.cwd) }
 
     RcScreen(
+        onRefresh = { runCatching { Store.listSaved() }; if (tab == 2) kept = runCatching { worktrees.list() }.getOrDefault(kept) },
         header = {
             Column(Modifier.padding(horizontal = Rc.gutter).padding(top = 8.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -94,11 +95,12 @@ fun SessionsScreen(state: AppState, onOpen: (String) -> Unit, onNew: () -> Unit,
                             modifier = Modifier.fillMaxWidth().testTag("sessions-search"))
                     }
                 }
-                Segmented(listOf("Active ${live.size}".trim(), "History", "Worktrees"), tab) { tab = it }
+                Segmented(listOf("Active ${live.size}".trim(), "All", "Worktrees"), tab) { tab = it }
             }
         },
         bottom = { BottomNav(Tab.Sessions, onNavigate) },
     ) {
+        if (tab == 1) { AllSessionsPane(query, onOpen); return@RcScreen }
         LazyColumn(Modifier.fillMaxSize()) {
             if (tab == 0) {
                 if (live.isEmpty()) item { EmptyState(if (q.isEmpty()) "No active sessions. Start one with +." else "Nothing matches “$q”.") }

@@ -1,5 +1,8 @@
 package dev.remotecontrol.ui
 
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -52,6 +55,7 @@ import java.util.Optional
 object Routes {
     const val HOME = "home"
     const val SESSIONS = "sessions"
+    const val DESIGN = "design"
     const val SETTINGS = "settings"
     const val SESSION = "session/{id}"
     const val PAIR = "pair"
@@ -69,6 +73,8 @@ fun AppNav(startSession: String? = null) {
     val askDefault by remember { Store.prefs.askBefore.map { v -> runCatching { dev.remotecontrol.model.AskBefore.valueOf(v) }.getOrDefault(dev.remotecontrol.model.AskBefore.risky) } }
         .collectAsState(initial = dev.remotecontrol.model.AskBefore.risky)
     val error by Store.errors.collectAsState()
+    val look by Store.prefs.appearance.collectAsState(initial = dev.remotecontrol.data.Appearance())
+    androidx.compose.runtime.SideEffect { dev.remotecontrol.ui.theme.Haptics.enabled = look.haptics }
     var sheet by remember { mutableStateOf(false) }
     /** Command palette: null = closed, "" = from Home, else the session it was opened from. */
     var palette by remember { mutableStateOf<String?>(null) }
@@ -83,18 +89,35 @@ fun AppNav(startSession: String? = null) {
     // Wait for the saved pairing before choosing the first screen, so a paired phone never flashes the scanner.
     val loaded by remember { Store.prefs.pairing.map { Optional.ofNullable(it) } }.collectAsState(initial = null)
     val saved = loaded ?: run { Box(Modifier.fillMaxSize().background(Rc.base)); return }
-    val start = if (saved.isPresent) Routes.HOME else Routes.PAIR
+    // Always open on Home: the app can be explored before (or without) pairing; connect when you choose.
+    val start = Routes.HOME
     val open: (String) -> Unit = { id -> scope.launch { nav.navigate(Routes.session(id)) } }
     val go: (Tab) -> Unit = { t ->
-        val r = when (t) { Tab.Home -> Routes.HOME; Tab.Sessions -> Routes.SESSIONS; Tab.Settings -> Routes.SETTINGS }
+        val r = when (t) { Tab.Home -> Routes.HOME; Tab.Sessions -> Routes.SESSIONS; Tab.Design -> Routes.DESIGN; Tab.Settings -> Routes.SETTINGS }
         nav.navigate(r) { popUpTo(Routes.HOME) { saveState = true }; launchSingleTop = true; restoreState = true }
     }
 
     Box(Modifier.fillMaxSize().background(Rc.base)) {
         Column(Modifier.fillMaxSize()) {
-            NavHost(nav, startDestination = start, modifier = Modifier.weight(1f)) {
-                composable(Routes.HOME) { HomeScreen(state, pickedProject ?: lastProject, lastTool, onOpen = open, onNewSession = { sheet = true }, onNavigate = go, onSearch = { palette = "" }) }
-                composable(Routes.SESSIONS) { SessionsScreen(state, onOpen = open, onNew = { sheet = true }, onNavigate = go) }
+            val conn0 = state.conn
+            val mainRoute = route != Routes.PAIR && route != Routes.PAIR_MANUAL
+            val bannerShown = mainRoute && (conn0 is Conn.Unpaired || (conn0 is Conn.Unreachable && !conn0.addressGone))
+            if (mainRoute) when {
+                conn0 is Conn.Unpaired -> dev.remotecontrol.ui.components.ConnBanner("Not connected", "Connect a computer", { nav.navigate(Routes.PAIR) }, Modifier.statusBarsPadding())
+                conn0 is Conn.Unreachable && !conn0.addressGone -> dev.remotecontrol.ui.components.ConnBanner("Can't reach ${state.machine?.name ?: "your computer"}", "Retry", { Store.reconnect() }, Modifier.statusBarsPadding())
+            }
+            NavHost(
+                nav, startDestination = start,
+                modifier = Modifier.weight(1f).then(if (bannerShown) Modifier.consumeWindowInsets(androidx.compose.foundation.layout.WindowInsets.statusBars) else Modifier),
+                // Fade-through with a slight rise: calm, quick, and off when animations are removed.
+                enterTransition = { androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(dev.remotecontrol.ui.theme.Motion.MED, delayMillis = 60)) + androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(dev.remotecontrol.ui.theme.Motion.SLOW)) { it / 24 } },
+                exitTransition = { androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(dev.remotecontrol.ui.theme.Motion.FAST)) },
+                popEnterTransition = { androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(dev.remotecontrol.ui.theme.Motion.MED, delayMillis = 60)) },
+                popExitTransition = { androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(dev.remotecontrol.ui.theme.Motion.FAST)) + androidx.compose.animation.slideOutVertically(androidx.compose.animation.core.tween(dev.remotecontrol.ui.theme.Motion.MED)) { it / 24 } },
+            ) {
+                composable(Routes.HOME) { HomeScreen(state, pickedProject ?: lastProject, lastTool, onOpen = open, onNewSession = { if (state.conn is Conn.Unpaired) nav.navigate(Routes.PAIR) else sheet = true }, onNavigate = go, onSearch = { palette = "" }) }
+                composable(Routes.DESIGN) { dev.remotecontrol.ui.screens.design.DesignScreen(state, pickedProject ?: lastProject, onNavigate = go, onOpenSession = open) }
+                composable(Routes.SESSIONS) { SessionsScreen(state, onOpen = open, onNew = { if (state.conn is Conn.Unpaired) nav.navigate(Routes.PAIR) else sheet = true }, onNavigate = go) }
                 composable(Routes.SETTINGS) {
                     val notify by Store.prefs.notify.collectAsState(initial = dev.remotecontrol.model.NotifyPrefs())
                     val voiceSettings by Store.prefs.voice.collectAsState(initial = dev.remotecontrol.voice.VoiceSettings())
@@ -109,12 +132,13 @@ fun AppNav(startSession: String? = null) {
                         onVoice = { v -> Store.launch { Store.prefs.setVoice(v) } },
                     )
                 }
-                composable(Routes.SESSION) { e -> SessionScreen(state, e.arguments?.getString("id") ?: "", onBack = { nav.popBackStack() }, onSearch = { palette = it }) }
+                composable(Routes.SESSION) { e -> SessionScreen(state, e.arguments?.getString("id") ?: "", onBack = { nav.popBackStack() }, onSearch = { palette = it },
+                    onSwitch = { other -> nav.navigate(Routes.session(other)) { popUpTo(Routes.SESSION) { inclusive = true } } }) }
                 composable(Routes.PAIR) {
                     ScanScreen(
                         onPaired = { p -> scope.launch { Store.pair(p); nav.goHome() } },
                         onManual = { nav.navigate(Routes.PAIR_MANUAL) },
-                        onBack = if (state.conn is Conn.Unpaired) null else ({ nav.popBackStack() }),
+                        onBack = { if (!nav.popBackStack()) nav.goHome() },
                     )
                 }
                 composable(Routes.PAIR_MANUAL) { ManualPairScreen(onPaired = { p -> scope.launch { Store.pair(p); nav.goHome() } }, onBack = { nav.popBackStack() }) }

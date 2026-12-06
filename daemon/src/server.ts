@@ -1,7 +1,7 @@
 import { createServer, type Server } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
-import { basename, resolve as resolvePath, sep as pathSep } from 'node:path';
+import { basename, join, resolve as resolvePath, sep as pathSep } from 'node:path';
 import { homedir } from 'node:os';
 import { WebSocketServer, WebSocket } from 'ws';
 import { saveConfig } from './config.ts';
@@ -28,10 +28,12 @@ async function dropWorktree(w: WorktreeInfo, action: 'merge' | 'delete'): Promis
   forgetWorktree(w.path);
 }
 import { searchSessions } from './searchsessions.ts';
+import { StatsSampler } from './stats.ts';
+import { artifactsRoot, attachSession, deleteArtifact, designPrompt, designTokens, listArtifacts, newVersion, readVersion, serveVersion, type ArtifactKind } from './artifacts.ts';
 import { listScripts } from './scripts.ts';
 import { DevServerPoller, listListeners, cwdOf, parentOf } from './ports.ts';
 import { PORTS_POLL_MS } from './constants/index.ts';
-import { PreviewManager, cloudflaredTunnel, tcpListening } from './preview.ts';
+import { PreviewManager, cloudflaredTunnel, waitForDns, publicResolve, tcpListening } from './preview.ts';
 import { findCloudflared } from './tunnel.ts';
 import { rcHome } from './config.ts';
 import { whichBin } from './tunnel.ts';
@@ -85,12 +87,13 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
   let alarmLogged = false;
   let cliCache: { at: number; list: CliInfo[] } | null = null;
 
+  const stats = new StatsSampler(deps.os);
   async function machine(): Promise<Machine> {
     if (!cliCache || Date.now() - cliCache.at > CLI_DETECT_CACHE_MS) {
       cliCache = { at: Date.now(), list: await Promise.all(adapters.map((a) => a.detect())) };
     }
     const alarm = guard.alarm();
-    return { id: config.machineId, name: config.name, os: deps.os, clis: cliCache.list, awake: awake.status(), tunnel: deps.tunnel(), devServers: ports.current, ...(alarm ? { alarm } : {}) };
+    return { id: config.machineId, name: config.name, os: deps.os, clis: cliCache.list, awake: awake.status(), tunnel: deps.tunnel(), devServers: ports.current, stats: stats.sample(), ...(alarm ? { alarm } : {}) };
   }
 
   const send = (ws: WebSocket, obj: object) => {
@@ -106,7 +109,11 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
   terms.on('exit', onTermExit);
   const sweeper = setInterval(() => terms.sweep(), 10 * 60_000);
   sweeper.unref();
+  // Dashboard stats (CPU, memory, battery) refresh every 15 s while a phone is connected.
+  const statsTimer = setInterval(() => { if (clients.size > 0) void broadcastMachine(); }, 15_000);
+  statsTimer.unref();
   /** A folder the phone may open terminals in: a session's folder, or inside a known project. */
+  const shares = new Map<string, { stop: () => void; timer: NodeJS.Timeout }>();
   const projectCwd = (m: any): string => {
     if (m.sessionId) return sess(m).cwd;
     let cwd: string;
@@ -122,7 +129,14 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     termIdOf: (pid) => terms.list().find((t) => t.pid === pid && t.running)?.termId,
     log: (m) => console.error(m),
   });
-  const previews = deps.previews ?? new PreviewManager({ tunnel: cloudflaredTunnel(findCloudflared(rcHome(), whichBin)), isListening: tcpListening });
+  const previews = deps.previews ?? new PreviewManager({
+    tunnel: async (port) => {
+      const t = await cloudflaredTunnel(findCloudflared(rcHome(), whichBin))(port);
+      await waitForDns(new URL(t.url).hostname, publicResolve()); // the phone loads it right away
+      return t;
+    },
+    isListening: tcpListening,
+  });
   const onPreviewNet = (previewId: string, entry: object) => broadcast({ type: 'event', sessionId: null, seq: 0, event: { kind: 'preview_net', previewId, entry } });
   previews.on('net', onPreviewNet);
   const onPorts = () => { void broadcastMachine(); void previews.check(); };
@@ -150,6 +164,32 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
   const handlers: Record<string, Handler> = {
     listProjects: async () => ({ projects: config.recentProjects.map((p) => ({ path: p, name: basename(p) })) }),
     listSessions: async () => ({ sessions: sessions.list() }),
+    setLidProtection: async (m) => {
+      if (typeof m.on !== 'boolean') throw new BadRequest('on must be true or false');
+      config.lidProtection = m.on;
+      saveConfig(config);
+      await awake.setLid(m.on);
+      await broadcastMachine();
+    },
+    renameSession: async (m) => ({ session: sessions.rename(sess(m).id, String(m.title ?? '')) }),
+    /** Live + ended + saved sessions from every tool in one list, newest first, filtered and paged (50). */
+    listAllSessions: async (m) => {
+      const live = sessions.list();
+      const liveSaved = new Set(live.map((x) => x.savedId).filter(Boolean));
+      const saved = (await Promise.all(adapters.map(async (a) => {
+        const l = await Promise.race([a.listSaved?.().catch(() => []) ?? [], new Promise<[]>((r) => setTimeout(() => r([]), 3_000))]);
+        return l.map((x) => ({ ...x, cli: a.id }));
+      }))).flat().filter((x) => !liveSaved.has(x.id));
+      const rows = [
+        ...live.map((x) => ({ sessionId: x.id, savedId: x.savedId, cli: x.cli, title: x.title, cwd: x.cwd, project: x.project, branch: x.branch, state: x.state, updatedAt: x.updatedAt, needsYou: x.state === 'needs_you' })),
+        ...saved.map((x) => ({ savedId: x.id, cli: x.cli, title: x.title, cwd: x.cwd, project: basename(x.cwd), state: 'saved', updatedAt: x.updatedAt, needsYou: false })),
+      ].filter((r) => (!m.cli || r.cli === m.cli) && (!m.project || r.project === m.project) && (!m.state || r.state === m.state))
+        .sort((a, b) => Number(b.needsYou) - Number(a.needsYou) || b.updatedAt.localeCompare(a.updatedAt));
+      const limit = Math.min(Math.max(Number(m.limit) || 50, 1), 200);
+      const start = Math.max(Number(m.cursor) || 0, 0);
+      const page = rows.slice(start, start + limit);
+      return { sessions: page, ...(start + limit < rows.length ? { next: String(start + limit) } : {}), total: rows.length };
+    },
     listSaved: async () => {
       const all = await Promise.all(adapters.map((a) => a.listSaved?.().catch(() => []) ?? []));
       return { saved: all.flat() };
@@ -281,6 +321,51 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     previewReplay: async (m) => ({ entry: await previews.replay(String(m.previewId), String(m.requestId)) }),
     searchSessions: async (m) => ({ hits: await searchSessions(sessions.dir, String(m.query ?? '')) }),
     listScripts: async (m) => listScripts(projectCwd(m)),
+    // ---- design studio ----
+    designList: async (m) => ({ artifacts: listArtifacts(projectCwd(m)) }),
+    designStart: async (m) => {
+      const cwd = projectCwd(m);
+      const request = String(m.request ?? '').trim();
+      if (!request) throw new BadRequest('describe the design');
+      const kind = (['screen', 'flow', 'component', 'landing', 'logo', 'table'].includes(m.kind) ? m.kind : 'screen') as ArtifactKind;
+      const cli = String(m.cli ?? 'claude');
+      const v = newVersion(cwd, { id: m.artifactId ? String(m.artifactId) : undefined, title: request.split('\n')[0], kind, agent: cli });
+      const prompt = designPrompt({
+        request, kind, dir: v.dir, cwd, prev: v.prev, device: String(m.device ?? 'phone'), theme: String(m.theme ?? 'dark'),
+        variations: Math.min(Math.max(Number(m.variations) || 1, 1), 4), tokens: designTokens(cwd),
+        notes: Array.isArray(m.notes) ? m.notes.map(String).slice(0, 20) : undefined,
+      });
+      const live = v.meta.sessionId ? sessions.get(v.meta.sessionId) : undefined;
+      let sessionId: string;
+      if (live && live.state !== 'ended' && live.state !== 'error') {
+        sessionId = live.id;
+        const p = sessions.prompt(sessionId, prompt, []); p.catch(() => {});
+      } else {
+        const s = await sessions.create({ cwd, cli, askBefore: 'risky', prompt });
+        sessionId = s.id;
+      }
+      attachSession(cwd, v.meta.id, sessionId);
+      return { artifactId: v.meta.id, version: v.version, sessionId };
+    },
+    designGet: async (m) => readVersion(projectCwd(m), String(m.artifactId), Number(m.version)),
+    designDelete: async (m) => { deleteArtifact(projectCwd(m), String(m.artifactId)); },
+    designShare: async (m) => {
+      const cwd = projectCwd(m);
+      readVersion(cwd, String(m.artifactId), Number(m.version)); // exists, ready and within limits
+      const hours = Math.min(Math.max(Number(m.hours) || 24, 1), 168);
+      const dir = join(artifactsRoot(cwd), String(m.artifactId), `v${Number(m.version)}`);
+      const srv = await serveVersion(dir, hours * 3_600_000);
+      try {
+        const t = await cloudflaredTunnel(findCloudflared(rcHome(), whichBin))(srv.port);
+        await waitForDns(new URL(t.url).hostname, publicResolve());
+        const shareId = srv.token.slice(0, 12);
+        const stop = () => { srv.stop(); t.stop(); shares.delete(shareId); };
+        const timer = setTimeout(stop, hours * 3_600_000); timer.unref();
+        shares.set(shareId, { stop, timer });
+        return { shareId, url: `${t.url}/${srv.token}/`, expiresAt: new Date(srv.expiresAt).toISOString() };
+      } catch (e) { srv.stop(); throw new RcError('internal', `couldn't create the link: ${(e as Error).message}`); }
+    },
+    designUnshare: async (m) => { const s = shares.get(String(m.shareId)); if (!s) throw new NotFound('link not found'); clearTimeout(s.timer); s.stop(); },
     termOpen: async (m) => ({ terminal: terms.open({ cwd: projectCwd(m), cmd: m.cmd ? String(m.cmd) : undefined, cols: Number(m.cols) || 80, rows: Number(m.rows) || 24, sessionId: m.sessionId ? String(m.sessionId) : undefined }) }),
     termInput: async (m) => terms.input(String(m.termId), String(m.data ?? '')),
     termResize: async (m) => terms.resize(String(m.termId), Number(m.cols), Number(m.rows)),
@@ -410,6 +495,8 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
       terms.off('data', onTermData);
       terms.off('exit', onTermExit);
       clearInterval(sweeper);
+      clearInterval(statsTimer);
+      for (const s of [...shares.values()]) { clearTimeout(s.timer); s.stop(); }
       ports.stop();
       ports.off('change', onPorts);
       previews.off('net', onPreviewNet);

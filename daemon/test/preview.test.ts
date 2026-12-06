@@ -211,3 +211,11 @@ test('fix: upstream gets no accept-encoding (readable capture) and no x-forwarde
   assert.equal(up.headers['accept-encoding'], undefined);
   assert.equal(up.headers['x-forwarded-host'], undefined);
 });
+
+test('waitForDns waits until the tunnel host resolves, and gives up after the timeout', async () => {
+  const { waitForDns } = await import('../src/preview.ts');
+  let n = 0;
+  assert.equal(await waitForDns('a.trycloudflare.com', async () => { if (++n < 3) throw new Error('ENOTFOUND'); }, 2_000, 10), true);
+  assert.equal(n, 3);
+  assert.equal(await waitForDns('b.trycloudflare.com', async () => { throw new Error('ENOTFOUND'); }, 50, 10), false);
+});

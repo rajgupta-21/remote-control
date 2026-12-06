@@ -71,14 +71,25 @@ fun sessionTabs(u: SessionUi): List<TabSpec> = listOf(
 fun agentName(cli: String): String = when (cli) { "claude" -> "Claude"; "kiro" -> "kiro"; else -> "the agent" }
 
 @Composable
-fun SessionScreen(state: AppState, id: String, onBack: () -> Unit, onSearch: (String) -> Unit = {}) {
+fun SessionScreen(state: AppState, id: String, onBack: () -> Unit, onSearch: (String) -> Unit = {}, onSwitch: (String) -> Unit = {}) {
+    androidx.compose.runtime.LaunchedEffect(id) { Store.touchRecent(id) }
     val s = state.sessions[id]
     if (s == null) {
-        RcScreen(header = { TopBar("Session", onBack = onBack) }) { EmptyState("This session is no longer on your computer.") }
+        RcScreen(header = { TopBar("Session", onBack = onBack) }) {
+            dev.remotecontrol.ui.components.ErrorState(
+                "Session not found",
+                "This session is no longer on your computer — it ended, or the computer restarted. Past sessions can be resumed from Sessions → History.",
+                icon = dev.remotecontrol.R.drawable.ic_history,
+                primary = dev.remotecontrol.ui.components.ErrorAction("Back to sessions", onBack),
+            )
+        }
         return
     }
     val sum = s.summary
-    var tab by rememberSaveable { mutableStateOf("chat") }
+    var tab by rememberSaveable(id) { mutableStateOf(Store.lastTab[id] ?: "chat") }
+    androidx.compose.runtime.SideEffect { Store.lastTab[id] = tab }
+    var switching by remember { mutableStateOf(false) }
+    if (switching) dev.remotecontrol.ui.screens.SessionSwitcherSheet(id, onPick = { switching = false; onSwitch(it) }, onDismiss = { switching = false })
     var draft by rememberSaveable { mutableStateOf("") }
     var diffAt by rememberSaveable { mutableStateOf<String?>(null) }
     var fileAt by rememberSaveable { mutableStateOf<String?>(null) }
@@ -142,11 +153,12 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit, onSearch: (St
         maxBottomFraction = if (s.pending.isNotEmpty()) APPROVAL_BOTTOM_FRACTION else 0.45f,
         header = {
             Column {
-                TopBar(sum.title, subtitle = sessionSubtitle(sum, state.machine?.clis.orEmpty()), onBack = onBack) {
+                TopBar(sum.title, subtitle = sessionSubtitle(sum, state.machine?.clis.orEmpty()), onBack = onBack, onTitleClick = { switching = true }) {
                     IconBtn(R.drawable.ic_search, "Search", { onSearch(id) })
                     Box {
                         IconBtn(R.drawable.ic_more, "More", { menu = true })
                         DropdownMenu(menu, { menu = false }, containerColor = Rc.raised2) {
+                            DropdownMenuItem({ Text("Switch session", style = RcType.body13) }, { menu = false; switching = true })
                             if (working) DropdownMenuItem({ Text("Stop", style = RcType.body13) }, { menu = false; Store.launch { Store.cancel(id) } })
                             if (!ended) DropdownMenuItem({ Text("End session", style = RcType.body13.copy(color = Rc.coral)) }, { menu = false; if (sum.worktree == null) Store.launch { Store.endSession(id) } else endChoice = true })
                         }

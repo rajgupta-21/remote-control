@@ -26,7 +26,7 @@ test('set(true) twice engages once', async () => {
   await a.set(true);
   await a.set(true);
   assert.deepEqual(calls, ['engage']);
-  assert.deepEqual(a.status(), { holding: true, lidProtected: true, method: 'pmset' });
+  assert.deepEqual(a.status(), { holding: true, lidProtected: true, lidWanted: true, method: 'pmset' });
 });
 
 test('set(false) releases and status goes back to idle', async () => {
@@ -35,7 +35,7 @@ test('set(false) releases and status goes back to idle', async () => {
   await a.set(true);
   await a.set(false);
   assert.deepEqual(calls, ['engage', 'release']);
-  assert.deepEqual(a.status(), { holding: false, lidProtected: false, method: 'pmset' });
+  assert.deepEqual(a.status(), { holding: false, lidProtected: false, lidWanted: true, method: 'pmset' });
 });
 
 test('racing set(true)/set(false) ends released', async () => {
@@ -54,5 +54,29 @@ test('no backend reports nothing held', async () => {
   const a = new Awake(null);
   await a.init();
   await a.set(true);
-  assert.deepEqual(a.status(), { holding: false, lidProtected: false, method: null });
+  assert.deepEqual(a.status(), { holding: false, lidProtected: false, lidWanted: true, method: null });
+});
+
+test('lid protection is a choice: open-lid only engages without the lid, and switching re-engages', async () => {
+  const seen: boolean[] = [];
+  const calls: string[] = [];
+  const b: AwakeBackend = {
+    method: 'pmset',
+    recover: async () => {},
+    engage: async (lid = true) => { seen.push(lid); calls.push('engage'); return { holding: true, lidProtected: lid }; },
+    release: async () => { calls.push('release'); },
+  };
+  const a = new Awake(b, { lid: false });
+  await a.set(true);
+  assert.deepEqual(seen, [false]);
+  assert.equal(a.status().lidProtected, false);
+  assert.equal(a.status().lidWanted, false);
+  await a.setLid(true); // while engaged: release and engage again with the lid
+  assert.deepEqual(calls, ['engage', 'release', 'engage']);
+  assert.deepEqual(seen, [false, true]);
+  assert.equal(a.status().lidProtected, true);
+  await a.set(false);
+  await a.setLid(false); // idle: just remembered
+  assert.deepEqual(calls, ['engage', 'release', 'engage', 'release']);
+  assert.equal(a.status().lidWanted, false);
 });

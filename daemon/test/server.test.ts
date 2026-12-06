@@ -233,7 +233,7 @@ test('hello reply carries os, tunnel and awake method', async () => {
   const r = await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
   assert.equal(r.machine.os, 'mac');
   assert.deepEqual(r.machine.tunnel, { url: 'https://a-b.trycloudflare.com', healthy: true });
-  assert.deepEqual(r.machine.awake, { holding: false, lidProtected: false, method: null });
+  assert.deepEqual(r.machine.awake, { holding: false, lidProtected: false, lidWanted: true, method: null });
 });
 
 test('broadcastMachine pushes a machine event (used when the tunnel changes)', async () => {
@@ -294,4 +294,15 @@ test('newSession with a bad attachment is a bad_request', async () => {
   await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
   const r = await c.req('newSession', { cwd: repo(), cli: 'fake', askBefore: 'risky', prompt: 'x', attachments: [{ kind: 'file', path: '../../etc/passwd' }] });
   assert.equal(r.error.code, 'bad_request');
+});
+
+test('setLidProtection saves the choice, applies it and reports it in machine', async () => {
+  const { srv, config } = await boot();
+  const c = await connect(srv.port);
+  await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
+  const r = await c.req('setLidProtection', { on: false });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(loadConfig().lidProtection, false);
+  await until(() => c.frames.some((f) => f.type === 'event' && f.event?.kind === 'machine' && f.event.machine?.awake?.lidWanted === false));
+  assert.equal((await c.req('setLidProtection', { on: 'yes' })).error?.code, 'bad_request');
 });

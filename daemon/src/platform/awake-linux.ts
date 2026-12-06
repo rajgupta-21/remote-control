@@ -29,8 +29,8 @@ export function linuxAwake(spawn: typeof nodeSpawn, settleMs = 1_000): AwakeBack
   return {
     method: 'systemd-inhibit',
     async recover() {},
-    async engage() {
-      child = await tryHold(WITH_LID);
+    async engage(wantLid = true) {
+      child = wantLid ? await tryHold(WITH_LID) : null;
       if (child) return { holding: true, lidProtected: true };
       child = await tryHold(SLEEP_ONLY);
       return { holding: !!child, lidProtected: false };

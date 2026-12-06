@@ -34,7 +34,8 @@ enum class AskBefore { everything, risky, nothing }
 data class CliInfo(val id: String, val name: String, val installed: Boolean, val version: String? = null, val loggedIn: Boolean? = null)
 
 @Serializable
-data class AwakeStatus(val holding: Boolean = false, val lidProtected: Boolean = false, val method: String? = null)
+/** [lidWanted]: the user's choice — keep running with the lid closed (true) or only while it's open. */
+data class AwakeStatus(val holding: Boolean = false, val lidProtected: Boolean = false, val method: String? = null, val lidWanted: Boolean = true)
 
 @Serializable
 data class TunnelStatus(val url: String? = null, val healthy: Boolean = false)
@@ -49,7 +50,12 @@ data class Machine(
     val tunnel: TunnelStatus = TunnelStatus(),
     val alarm: Boolean = false,
     val devServers: List<DevServer> = emptyList(),
+    val stats: MachineStats? = null,
 )
+
+/** Computer health for the dashboard: CPU % and memory % (0–100), battery % if it has one, uptime in seconds. */
+@Serializable
+data class MachineStats(val cpu: Int = 0, val mem: Int = 0, val battery: Int? = null, val charging: Boolean? = null, val uptimeS: Long = 0)
 
 @Serializable
 data class PermOption(val optionId: String, val name: String, val kind: String)
@@ -122,6 +128,23 @@ data class UsageDay(
 
 @Serializable data class FileEntry(val name: String, val path: String, val dir: Boolean, val size: Long? = null)
 @Serializable data class DirEntry(val name: String, val path: String)
+/** One row of the combined sessions list: live/ended (sessionId) or a tool's saved session (savedId, state "saved"). */
+@Serializable data class SessionRow(
+    val sessionId: String? = null, val savedId: String? = null, val cli: String = "", val title: String = "", val cwd: String = "",
+    val project: String = "", val branch: String? = null, val state: String = "saved", val updatedAt: String = "", val needsYou: Boolean = false,
+)
+@Serializable data class AllSessionsReply(val sessions: List<SessionRow> = emptyList(), val next: String? = null, val total: Int = 0)
+
+/** A design on the computer: versions made, versions whose index.html exists (ready), and the session building it. */
+@Serializable data class ArtifactInfo(
+    val id: String, val title: String = "", val kind: String = "screen", val createdAt: String = "", val updatedAt: String = "",
+    val versions: List<Int> = emptyList(), val ready: List<Int> = emptyList(), val agent: String? = null, val sessionId: String? = null,
+)
+@Serializable data class ArtifactsReply(val artifacts: List<ArtifactInfo> = emptyList())
+@Serializable data class DesignStartReply(val artifactId: String, val version: Int, val sessionId: String)
+@Serializable data class VersionFilesReply(val files: Map<String, String> = emptyMap(), val sizeBytes: Long = 0)
+@Serializable data class ShareReply(val shareId: String, val url: String, val expiresAt: String)
+
 @Serializable data class WorktreeInfo(val path: String, val cwd: String, val branch: String, val base: String, val repo: String)
 
 /** A worktree the computer remembers (kept, or its session is gone); [sessionId] when a live session runs in it. */

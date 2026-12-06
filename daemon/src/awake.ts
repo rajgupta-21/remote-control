@@ -5,7 +5,8 @@ export interface AwakeBackend {
   method: AwakeMethod;
   /** Undo anything a crashed previous run left switched on. */
   recover(): Promise<void>;
-  engage(): Promise<{ holding: boolean; lidProtected: boolean }>;
+  /** [lid] false = open-lid only: keep awake but leave lid-close sleep alone. */
+  engage(lid?: boolean): Promise<{ holding: boolean; lidProtected: boolean }>;
   release(): Promise<void>;
 }
 
@@ -16,9 +17,24 @@ export class Awake {
   private engaged = false;
   private state = { holding: false, lidProtected: false };
   private queue: Promise<void> = Promise.resolve();
+  private lid: boolean;
 
-  constructor(backend: AwakeBackend | null) {
+  constructor(backend: AwakeBackend | null, o: { lid?: boolean } = {}) {
     this.backend = backend;
+    this.lid = o.lid ?? true;
+  }
+
+  /** Close-lid protection on/off. Applied right away if the computer is being kept awake. */
+  setLid(on: boolean): Promise<void> {
+    this.queue = this.queue.then(async () => {
+      if (this.lid === on) return;
+      this.lid = on;
+      if (this.engaged && this.backend) {
+        await this.backend.release().catch(() => {});
+        this.state = await this.backend.engage(on).catch(() => ({ holding: false, lidProtected: false }));
+      }
+    }).catch(() => {});
+    return this.queue;
   }
 
   async init(): Promise<void> {
@@ -36,7 +52,7 @@ export class Awake {
     if (!b) return;
     if (this.want && !this.engaged) {
       this.engaged = true;
-      this.state = await b.engage().catch(() => ({ holding: false, lidProtected: false }));
+      this.state = await b.engage(this.lid).catch(() => ({ holding: false, lidProtected: false }));
     } else if (!this.want && this.engaged) {
       this.engaged = false;
       await b.release().catch(() => {});
@@ -45,6 +61,6 @@ export class Awake {
   }
 
   status(): AwakeStatus {
-    return { ...this.state, method: this.backend?.method ?? null };
+    return { ...this.state, lidWanted: this.lid, method: this.backend?.method ?? null };
   }
 }

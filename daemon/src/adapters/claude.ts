@@ -1,4 +1,5 @@
 import { spawn as nodeSpawn } from 'node:child_process';
+import { listClaudeSaved } from './claude-saved.ts';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { oneShot } from './oneshot.ts';
@@ -16,7 +17,7 @@ function bundledEntry(): string {
  * Claude Code over ACP. The adapter uses the Claude Code login already on this Mac (`claude auth status`).
  * Model and mode are switched in-session (ACP config options), so spawn takes no flags.
  */
-export function makeClaudeAdapter(deps: { spawn?: typeof nodeSpawn; run?: RunFn; entry?: string } = {}): CliAdapter {
+export function makeClaudeAdapter(deps: { spawn?: typeof nodeSpawn; run?: RunFn; entry?: string; savedRoot?: string } = {}): CliAdapter {
   const sp = deps.spawn ?? nodeSpawn;
   const rn = deps.run ?? defaultRun;
   return {
@@ -35,6 +36,7 @@ export function makeClaudeAdapter(deps: { spawn?: typeof nodeSpawn; run?: RunFn;
         return { ...base, installed: false };
       }
     },
+    async listSaved() { return listClaudeSaved(deps.savedRoot); },
     oneShot: (prompt, cwd) => oneShot(CLAUDE_BIN, ['-p', '--output-format', 'text'], cwd, prompt),
     spawn({ cwd }) {
       return sp(process.execPath, [deps.entry ?? bundledEntry()], { cwd, stdio: ['pipe', 'pipe', 'pipe'] });

@@ -1,5 +1,6 @@
 package dev.remotecontrol.ui.screens
 
+import androidx.compose.ui.platform.testTag
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
@@ -71,6 +72,7 @@ fun SettingsScreen(
     onAskDefault: (AskBefore) -> Unit,
     voice: dev.remotecontrol.voice.VoiceSettings = dev.remotecontrol.voice.VoiceSettings(),
     onVoice: (dev.remotecontrol.voice.VoiceSettings) -> Unit = {},
+    onLid: (Boolean) -> Unit = { on -> Store.launch { Store.setLidProtection(on) } },
 ) {
     val ctx = LocalContext.current
     var confirmReplace by remember { mutableStateOf(false) }
@@ -101,11 +103,19 @@ fun SettingsScreen(
             SectionTitle("Keep awake")
             Group {
                 GroupItem("While tasks are running", subtitle = if (m?.awake?.holding == true) "Staying awake now" else "Sleeps normally when nothing is running")
+                val wanted = m?.awake?.lidWanted ?: true
                 GroupItem(
-                    if (m?.awake?.lidProtected == true) "Keeps running with the lid closed" else "Keep the lid open while tasks run",
-                    subtitle = m?.awake?.method?.let { "Uses ${LID_METHOD[it] ?: it}" + if (m.awake.lidProtected) "" else " · lid-close isn't allowed on this computer" },
+                    "Close-lid protection",
+                    subtitle = when {
+                        !wanted -> "Off — runs only while the lid is open"
+                        m?.awake?.holding != true -> m?.awake?.method?.let { "On · uses ${LID_METHOD[it] ?: it} while tasks run" } ?: "On"
+                        m.awake.lidProtected -> "On · keeps running with the lid closed"
+                        else -> "On, but this computer doesn't allow it — keep the lid open"
+                    },
                     divider = true,
-                    trailing = { if (m?.awake?.lidProtected == true) Text("On", style = RcType.small11_5.copy(color = Rc.mint)) },
+                    modifier = Modifier.testTag("lid-switch"),
+                    onClick = { onLid(!wanted) },
+                    trailing = { RcSwitch(wanted, onLid) },
                 )
             }
             SectionTitle("Notify me when")

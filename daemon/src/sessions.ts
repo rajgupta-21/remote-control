@@ -277,6 +277,16 @@ export class SessionManager extends EventEmitter {
     s.pending.clear();
   }
 
+  /** Rename a live or ended session; the new title is logged so history and search see it. */
+  rename(id: string, title: string): SessionSummary {
+    const s = this.must(id);
+    const t = title.replace(/\s+/g, ' ').trim().slice(0, TITLE_MAX_CHARS);
+    if (!t) throw new BadRequest('title is empty');
+    s.summary.title = t;
+    this.append(s, { kind: 'state', state: s.summary.state, summary: this.view(s) });
+    return this.view(s);
+  }
+
   end(id: string): void {
     const s = this.must(id);
     clearTimeout(s.idleTimer);

@@ -1,5 +1,10 @@
 package dev.remotecontrol.ui.components
 
+import androidx.compose.runtime.remember
+import dev.remotecontrol.ui.theme.Haptics
+import dev.remotecontrol.ui.theme.pressScale
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
@@ -42,9 +47,11 @@ fun RcButton(
 ) {
     val bg = when (kind) { ButtonKind.Primary -> Rc.accent; ButtonKind.Ghost -> Rc.raised2; ButtonKind.Danger -> Rc.coralWash }
     val fg = when (kind) { ButtonKind.Primary -> Rc.onAccent; ButtonKind.Ghost -> Rc.text; ButtonKind.Danger -> Rc.coral }
+    val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val view = androidx.compose.ui.platform.LocalView.current
     Row(
-        modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(Rc.controlRadius)).background(bg).alpha(if (enabled) 1f else 0.45f)
-            .clickable(enabled = enabled, onClick = onClick).padding(vertical = 10.dp, horizontal = 14.dp),
+        modifier.pressScale(press).heightIn(min = 40.dp).clip(RoundedCornerShape(Rc.controlRadius)).background(bg).alpha(if (enabled) 1f else 0.45f)
+            .clickable(press, androidx.compose.material3.ripple(), enabled = enabled) { if (kind == ButtonKind.Danger) Haptics.reject(view) else Haptics.confirm(view); onClick() }.padding(vertical = 10.dp, horizontal = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -78,14 +85,19 @@ fun Chip(
 
 @Composable
 fun Segmented(options: List<String>, selected: Int, modifier: Modifier = Modifier, onSelect: (Int) -> Unit) {
-    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Rc.sunken).padding(2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        options.forEachIndexed { i, o ->
-            val on = i == selected
-            Box(
-                Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(if (on) Rc.raised2 else Rc.sunken)
-                    .clickable { onSelect(i) }.padding(vertical = 6.dp, horizontal = 6.dp),
-                contentAlignment = Alignment.Center,
-            ) { Text(o, style = RcType.body12_5.copy(color = if (on) Rc.text else Rc.soft, fontWeight = androidx.compose.ui.text.font.FontWeight(if (on) 500 else 400)), maxLines = 1) }
+    val view = androidx.compose.ui.platform.LocalView.current
+    // Equal widths when they fit; when labels are too long for the screen, the row scrolls sideways instead of cutting them off.
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Rc.sunken)) {
+        val cell = ((maxWidth - 4.dp - 2.dp * (options.size - 1)) / options.size.coerceAtLeast(1))
+        Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            options.forEachIndexed { i, o ->
+                val on = i == selected
+                Box(
+                    Modifier.widthIn(min = cell).clip(RoundedCornerShape(8.dp)).background(if (on) Rc.raised2 else Rc.sunken)
+                        .clickable { if (i != selected) Haptics.tick(view); onSelect(i) }.padding(vertical = 6.dp, horizontal = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) { Text(o, style = RcType.body12_5.copy(color = if (on) Rc.text else Rc.soft, fontWeight = androidx.compose.ui.text.font.FontWeight(if (on) 500 else 400)), maxLines = 1, softWrap = false) }
+            }
         }
     }
 }
@@ -94,7 +106,8 @@ fun Segmented(options: List<String>, selected: Int, modifier: Modifier = Modifie
 fun RcSwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
     val track by animateColorAsState(if (checked) Rc.accent else Rc.raised2, label = "track")
     val x by animateDpAsState(if (checked) 15.dp else 2.dp, label = "knob")
-    Box(Modifier.width(32.dp).height(19.dp).clip(CircleShape).background(track).clickable { onChange(!checked) }) {
+    val view = androidx.compose.ui.platform.LocalView.current
+    Box(Modifier.width(32.dp).height(19.dp).clip(CircleShape).background(track).clickable { Haptics.tick(view); onChange(!checked) }) {
         Box(Modifier.offset(x = x, y = 2.dp).size(15.dp).clip(CircleShape).background(if (checked) Rc.onAccent else Rc.soft))
     }
 }

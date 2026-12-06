@@ -48,3 +48,11 @@ test('no sudo rule: still holds awake, lid not protected, nothing to restore', a
   await b.release();
   assert.deepEqual(runs, [ON]);
 });
+
+test('open-lid only: caffeinate but never touches lid sleep', async () => {
+  const { runs, spawned, b } = fakes();
+  assert.deepEqual(await b.engage(false), { holding: true, lidProtected: false });
+  assert.equal(spawned.length, 1);
+  await b.release();
+  assert.deepEqual(runs, []);
+});

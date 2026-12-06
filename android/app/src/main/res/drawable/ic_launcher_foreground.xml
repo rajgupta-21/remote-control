@@ -1,11 +1,8 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:aapt="http://schemas.android.com/aapt"
-    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#591B1270" android:pathData="M32,76 a24,4.5 0 1 0 48,0 a24,4.5 0 1 0 -48,0 Z"/>
-    <path android:pathData="M41,34 H67 A11,11 0 0 1 78,45 V61 A11,11 0 0 1 67,72 H41 A11,11 0 0 1 30,61 V45 A11,11 0 0 1 41,34 Z"><aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="0" android:startY="34" android:endX="0" android:endY="72"><item android:offset="0" android:color="#38FFFFFF"/><item android:offset="1" android:color="#0FFFFFFF"/></gradient></aapt:attr></path>
-    <path android:fillColor="#00000000" android:strokeWidth="1.1" android:pathData="M41.0,34.5 H67.0 A10.5,10.5 0 0 1 77.5,45.0 V61.0 A10.5,10.5 0 0 1 67.0,71.5 H41.0 A10.5,10.5 0 0 1 30.5,61.0 V45.0 A10.5,10.5 0 0 1 41.0,34.5 Z"><aapt:attr name="android:strokeColor"><gradient android:type="linear" android:startX="0" android:startY="34" android:endX="0" android:endY="72"><item android:offset="0" android:color="#99FFFFFF"/><item android:offset="1" android:color="#14FFFFFF"/></gradient></aapt:attr></path>
-    <path android:fillColor="#8CFFFFFF" android:pathData="M36.4,41 a1.6,1.6 0 1 0 3.2,0 a1.6,1.6 0 1 0 -3.2,0 Z"/>
-    <path android:fillColor="#59FFFFFF" android:pathData="M41.4,41 a1.6,1.6 0 1 0 3.2,0 a1.6,1.6 0 1 0 -3.2,0 Z"/>
-    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="4.6" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M40,50 L48,56.5 L40,63"/>
-    <path android:fillColor="#E6FFFFFF" android:pathData="M54.3,60.5 H64.7 A2.3,2.3 0 0 1 67,62.8 V62.8 A2.3,2.3 0 0 1 64.7,65.1 H54.3 A2.3,2.3 0 0 1 52,62.8 V62.8 A2.3,2.3 0 0 1 54.3,60.5 Z"/>
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Remote Control mark: a terminal prompt with a signal arc. Flat, no shadows. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M36,41L48,53L36,65" android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="7" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+    <path android:pathData="M55,65L71,65" android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="7" android:strokeLineCap="round"/>
+    <path android:pathData="M62,36a12,12 0 0 1 12,12" android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="5" android:strokeLineCap="round"/>
+    <path android:pathData="M62,27a21,21 0 0 1 21,21" android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="5" android:strokeLineCap="round" android:strokeAlpha="0.55"/>
 </vector>

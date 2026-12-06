@@ -17,6 +17,7 @@ import dev.remotecontrol.model.NotifyPrefs
 import dev.remotecontrol.model.TunnelStatus
 import dev.remotecontrol.ui.components.smallPhone
 import dev.remotecontrol.ui.theme.ThemePref
+import androidx.compose.ui.test.onNodeWithTag
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -45,9 +46,19 @@ class SettingsScreenTest {
 
     @Test fun lidRowTellsTheTruth() {
         rule.smallPhone {
-            SettingsScreen(state(false), NotifyPrefs(), Appearance(), AskBefore.risky, onPair = {}, onNavigate = {}, onNotify = {}, onAppearance = {}, onAskDefault = {})
+            val st = state(false).let { it.copy(machine = it.machine!!.copy(awake = AwakeStatus(holding = true, lidProtected = false, method = "powercfg"))) }
+            SettingsScreen(st, NotifyPrefs(), Appearance(), AskBefore.risky, onPair = {}, onNavigate = {}, onNotify = {}, onAppearance = {}, onAskDefault = {})
         }
-        rule.onNodeWithText("Keep the lid open while tasks run").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("doesn't allow it", substring = true).performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("calm-river.trycloudflare.com · 48 ms").assertIsDisplayed()
+    }
+
+    @Test fun closeLidProtectionIsAChoice() {
+        var chosen: Boolean? = null
+        rule.smallPhone {
+            SettingsScreen(state(true), NotifyPrefs(), Appearance(), AskBefore.risky, onPair = {}, onNavigate = {}, onNotify = {}, onAppearance = {}, onAskDefault = {}, onLid = { chosen = it })
+        }
+        rule.onNodeWithTag("lid-switch").performScrollTo().performClick()
+        assertEquals(false, chosen)
     }
 }

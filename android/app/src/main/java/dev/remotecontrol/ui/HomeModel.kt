@@ -64,7 +64,7 @@ fun homeSubline(m: Machine?, c: Conn): String = when (c) {
     is Conn.Online -> listOfNotNull(
         if (m?.tunnel?.url != null) "Cloudflare tunnel" else "Connected",
         c.latencyMs?.let { "$it ms" },
-        m?.let { if (it.awake.lidProtected) "lid-close protected" else "keep the lid open" },
+        m?.let { when { !it.awake.lidWanted -> "open-lid only"; it.awake.lidProtected -> "lid-close protected"; else -> "keep the lid open" } },
     ).joinToString(" · ")
     Conn.Connecting -> "Connecting…"
     is Conn.Unreachable -> when {
