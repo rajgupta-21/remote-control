@@ -1,7 +1,7 @@
 import { createServer, type Server } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
-import { basename, resolve as resolvePath, sep as pathSep } from 'node:path';
+import { basename, join, resolve as resolvePath, sep as pathSep } from 'node:path';
 import { homedir } from 'node:os';
 import { WebSocketServer, WebSocket } from 'ws';
 import { saveConfig } from './config.ts';
@@ -29,6 +29,7 @@ async function dropWorktree(w: WorktreeInfo, action: 'merge' | 'delete'): Promis
 }
 import { searchSessions } from './searchsessions.ts';
 import { StatsSampler } from './stats.ts';
+import { artifactsRoot, attachSession, deleteArtifact, designPrompt, designTokens, listArtifacts, newVersion, readVersion, serveVersion, type ArtifactKind } from './artifacts.ts';
 import { listScripts } from './scripts.ts';
 import { DevServerPoller, listListeners, cwdOf, parentOf } from './ports.ts';
 import { PORTS_POLL_MS } from './constants/index.ts';
@@ -112,6 +113,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
   const statsTimer = setInterval(() => { if (clients.size > 0) void broadcastMachine(); }, 15_000);
   statsTimer.unref();
   /** A folder the phone may open terminals in: a session's folder, or inside a known project. */
+  const shares = new Map<string, { stop: () => void; timer: NodeJS.Timeout }>();
   const projectCwd = (m: any): string => {
     if (m.sessionId) return sess(m).cwd;
     let cwd: string;
@@ -319,6 +321,51 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     previewReplay: async (m) => ({ entry: await previews.replay(String(m.previewId), String(m.requestId)) }),
     searchSessions: async (m) => ({ hits: await searchSessions(sessions.dir, String(m.query ?? '')) }),
     listScripts: async (m) => listScripts(projectCwd(m)),
+    // ---- design studio ----
+    designList: async (m) => ({ artifacts: listArtifacts(projectCwd(m)) }),
+    designStart: async (m) => {
+      const cwd = projectCwd(m);
+      const request = String(m.request ?? '').trim();
+      if (!request) throw new BadRequest('describe the design');
+      const kind = (['screen', 'flow', 'component', 'landing', 'logo', 'table'].includes(m.kind) ? m.kind : 'screen') as ArtifactKind;
+      const cli = String(m.cli ?? 'claude');
+      const v = newVersion(cwd, { id: m.artifactId ? String(m.artifactId) : undefined, title: request.split('\n')[0], kind, agent: cli });
+      const prompt = designPrompt({
+        request, kind, dir: v.dir, cwd, prev: v.prev, device: String(m.device ?? 'phone'), theme: String(m.theme ?? 'dark'),
+        variations: Math.min(Math.max(Number(m.variations) || 1, 1), 4), tokens: designTokens(cwd),
+        notes: Array.isArray(m.notes) ? m.notes.map(String).slice(0, 20) : undefined,
+      });
+      const live = v.meta.sessionId ? sessions.get(v.meta.sessionId) : undefined;
+      let sessionId: string;
+      if (live && live.state !== 'ended' && live.state !== 'error') {
+        sessionId = live.id;
+        const p = sessions.prompt(sessionId, prompt, []); p.catch(() => {});
+      } else {
+        const s = await sessions.create({ cwd, cli, askBefore: 'risky', prompt });
+        sessionId = s.id;
+      }
+      attachSession(cwd, v.meta.id, sessionId);
+      return { artifactId: v.meta.id, version: v.version, sessionId };
+    },
+    designGet: async (m) => readVersion(projectCwd(m), String(m.artifactId), Number(m.version)),
+    designDelete: async (m) => { deleteArtifact(projectCwd(m), String(m.artifactId)); },
+    designShare: async (m) => {
+      const cwd = projectCwd(m);
+      readVersion(cwd, String(m.artifactId), Number(m.version)); // exists, ready and within limits
+      const hours = Math.min(Math.max(Number(m.hours) || 24, 1), 168);
+      const dir = join(artifactsRoot(cwd), String(m.artifactId), `v${Number(m.version)}`);
+      const srv = await serveVersion(dir, hours * 3_600_000);
+      try {
+        const t = await cloudflaredTunnel(findCloudflared(rcHome(), whichBin))(srv.port);
+        await waitForDns(new URL(t.url).hostname, publicResolve());
+        const shareId = srv.token.slice(0, 12);
+        const stop = () => { srv.stop(); t.stop(); shares.delete(shareId); };
+        const timer = setTimeout(stop, hours * 3_600_000); timer.unref();
+        shares.set(shareId, { stop, timer });
+        return { shareId, url: `${t.url}/${srv.token}/`, expiresAt: new Date(srv.expiresAt).toISOString() };
+      } catch (e) { srv.stop(); throw new RcError('internal', `couldn't create the link: ${(e as Error).message}`); }
+    },
+    designUnshare: async (m) => { const s = shares.get(String(m.shareId)); if (!s) throw new NotFound('link not found'); clearTimeout(s.timer); s.stop(); },
     termOpen: async (m) => ({ terminal: terms.open({ cwd: projectCwd(m), cmd: m.cmd ? String(m.cmd) : undefined, cols: Number(m.cols) || 80, rows: Number(m.rows) || 24, sessionId: m.sessionId ? String(m.sessionId) : undefined }) }),
     termInput: async (m) => terms.input(String(m.termId), String(m.data ?? '')),
     termResize: async (m) => terms.resize(String(m.termId), Number(m.cols), Number(m.rows)),
@@ -449,6 +496,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
       terms.off('exit', onTermExit);
       clearInterval(sweeper);
       clearInterval(statsTimer);
+      for (const s of [...shares.values()]) { clearTimeout(s.timer); s.stop(); }
       ports.stop();
       ports.off('change', onPorts);
       previews.off('net', onPreviewNet);
