@@ -166,6 +166,15 @@ object Store {
         fire("prompt", if (attachments.isEmpty()) body else JsonObject(body + ("attachments" to attachmentsJson(attachments))))
     }
     suspend fun cancel(id: String) = fire("cancel", obj("sessionId" to id))
+    suspend fun listAllSessions(cursor: String? = null, cli: String? = null, state: String? = null) =
+        call("listAllSessions", dev.remotecontrol.model.AllSessionsReply.serializer(), obj("cursor" to cursor, "cli" to cli, "state" to state, "limit" to 50))
+    suspend fun renameSession(id: String, title: String) = call("renameSession", SessionReply.serializer(), obj("sessionId" to id, "title" to title)).session
+        .also { s -> _state.update { st -> st.sessions[s.id]?.let { st.copy(sessions = st.sessions + (s.id to it.copy(summary = s))) } ?: st } }
+    /** Most-recently-opened sessions (newest first), for the in-session switcher. */
+    val recent = kotlinx.coroutines.flow.MutableStateFlow<List<String>>(emptyList())
+    fun touchRecent(id: String) { recent.value = (listOf(id) + recent.value.filter { it != id }).take(8) }
+    /** The tab each session was last on, so switching back lands where you were. */
+    val lastTab = mutableMapOf<String, String>()
     suspend fun setLidProtection(on: Boolean) = fire("setLidProtection", obj("on" to on))
     suspend fun listWorktrees() = call("listWorktrees", dev.remotecontrol.model.WorktreesReply.serializer(), obj()).worktrees
     suspend fun finishWorktree(path: String, action: String) = fire("finishWorktree", obj("path" to path, "action" to action))

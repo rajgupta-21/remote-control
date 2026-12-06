@@ -169,6 +169,25 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
       await awake.setLid(m.on);
       await broadcastMachine();
     },
+    renameSession: async (m) => ({ session: sessions.rename(sess(m).id, String(m.title ?? '')) }),
+    /** Live + ended + saved sessions from every tool in one list, newest first, filtered and paged (50). */
+    listAllSessions: async (m) => {
+      const live = sessions.list();
+      const liveSaved = new Set(live.map((x) => x.savedId).filter(Boolean));
+      const saved = (await Promise.all(adapters.map(async (a) => {
+        const l = await Promise.race([a.listSaved?.().catch(() => []) ?? [], new Promise<[]>((r) => setTimeout(() => r([]), 3_000))]);
+        return l.map((x) => ({ ...x, cli: a.id }));
+      }))).flat().filter((x) => !liveSaved.has(x.id));
+      const rows = [
+        ...live.map((x) => ({ sessionId: x.id, savedId: x.savedId, cli: x.cli, title: x.title, cwd: x.cwd, project: x.project, branch: x.branch, state: x.state, updatedAt: x.updatedAt, needsYou: x.state === 'needs_you' })),
+        ...saved.map((x) => ({ savedId: x.id, cli: x.cli, title: x.title, cwd: x.cwd, project: basename(x.cwd), state: 'saved', updatedAt: x.updatedAt, needsYou: false })),
+      ].filter((r) => (!m.cli || r.cli === m.cli) && (!m.project || r.project === m.project) && (!m.state || r.state === m.state))
+        .sort((a, b) => Number(b.needsYou) - Number(a.needsYou) || b.updatedAt.localeCompare(a.updatedAt));
+      const limit = Math.min(Math.max(Number(m.limit) || 50, 1), 200);
+      const start = Math.max(Number(m.cursor) || 0, 0);
+      const page = rows.slice(start, start + limit);
+      return { sessions: page, ...(start + limit < rows.length ? { next: String(start + limit) } : {}), total: rows.length };
+    },
     listSaved: async () => {
       const all = await Promise.all(adapters.map((a) => a.listSaved?.().catch(() => []) ?? []));
       return { saved: all.flat() };

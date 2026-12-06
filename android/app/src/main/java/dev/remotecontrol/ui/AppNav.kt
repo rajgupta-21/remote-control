@@ -130,7 +130,8 @@ fun AppNav(startSession: String? = null) {
                         onVoice = { v -> Store.launch { Store.prefs.setVoice(v) } },
                     )
                 }
-                composable(Routes.SESSION) { e -> SessionScreen(state, e.arguments?.getString("id") ?: "", onBack = { nav.popBackStack() }, onSearch = { palette = it }) }
+                composable(Routes.SESSION) { e -> SessionScreen(state, e.arguments?.getString("id") ?: "", onBack = { nav.popBackStack() }, onSearch = { palette = it },
+                    onSwitch = { other -> nav.navigate(Routes.session(other)) { popUpTo(Routes.SESSION) { inclusive = true } } }) }
                 composable(Routes.PAIR) {
                     ScanScreen(
                         onPaired = { p -> scope.launch { Store.pair(p); nav.goHome() } },

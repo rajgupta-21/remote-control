@@ -128,6 +128,13 @@ data class UsageDay(
 
 @Serializable data class FileEntry(val name: String, val path: String, val dir: Boolean, val size: Long? = null)
 @Serializable data class DirEntry(val name: String, val path: String)
+/** One row of the combined sessions list: live/ended (sessionId) or a tool's saved session (savedId, state "saved"). */
+@Serializable data class SessionRow(
+    val sessionId: String? = null, val savedId: String? = null, val cli: String = "", val title: String = "", val cwd: String = "",
+    val project: String = "", val branch: String? = null, val state: String = "saved", val updatedAt: String = "", val needsYou: Boolean = false,
+)
+@Serializable data class AllSessionsReply(val sessions: List<SessionRow> = emptyList(), val next: String? = null, val total: Int = 0)
+
 @Serializable data class WorktreeInfo(val path: String, val cwd: String, val branch: String, val base: String, val repo: String)
 
 /** A worktree the computer remembers (kept, or its session is gone); [sessionId] when a live session runs in it. */

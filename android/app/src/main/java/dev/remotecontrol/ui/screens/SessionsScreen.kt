@@ -95,11 +95,12 @@ fun SessionsScreen(state: AppState, onOpen: (String) -> Unit, onNew: () -> Unit,
                             modifier = Modifier.fillMaxWidth().testTag("sessions-search"))
                     }
                 }
-                Segmented(listOf("Active ${live.size}".trim(), "History", "Worktrees"), tab) { tab = it }
+                Segmented(listOf("Active ${live.size}".trim(), "All", "Worktrees"), tab) { tab = it }
             }
         },
         bottom = { BottomNav(Tab.Sessions, onNavigate) },
     ) {
+        if (tab == 1) { AllSessionsPane(query, onOpen); return@RcScreen }
         LazyColumn(Modifier.fillMaxSize()) {
             if (tab == 0) {
                 if (live.isEmpty()) item { EmptyState(if (q.isEmpty()) "No active sessions. Start one with +." else "Nothing matches “$q”.") }

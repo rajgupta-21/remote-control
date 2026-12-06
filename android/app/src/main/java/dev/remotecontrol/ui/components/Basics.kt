@@ -143,10 +143,10 @@ fun EmptyState(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun TopBar(title: String, subtitle: String? = null, onBack: (() -> Unit)? = null, actions: @Composable RowScope.() -> Unit = {}) {
+fun TopBar(title: String, subtitle: String? = null, onBack: (() -> Unit)? = null, onTitleClick: (() -> Unit)? = null, actions: @Composable RowScope.() -> Unit = {}) {
     Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         if (onBack != null) IconBox(R.drawable.ic_back, onBack) else Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
+        Column(Modifier.weight(1f).then(if (onTitleClick != null) Modifier.clickable(onClick = onTitleClick) else Modifier).padding(horizontal = 4.dp)) {
             Text(title, style = RcType.label13.copy(fontSize = RcType.label13.fontSize * 1.04f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             subtitle?.let { Text(it, style = RcType.small11_5, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
