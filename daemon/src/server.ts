@@ -332,7 +332,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
       const cli = String(m.cli ?? 'claude');
       const v = newVersion(cwd, { id: m.artifactId ? String(m.artifactId) : undefined, title: request.split('\n')[0], kind, agent: cli });
       const prompt = designPrompt({
-        request, kind, dir: v.dir, cwd, prev: v.prev, device: String(m.device ?? 'phone'), theme: String(m.theme ?? 'dark'),
+        request, kind, dir: v.dir, cwd, prev: v.prev, device: String(m.device ?? 'desktop'), theme: String(m.theme ?? 'dark'),
         variations: Math.min(Math.max(Number(m.variations) || 1, 1), 4), tokens: designTokens(cwd),
         notes: Array.isArray(m.notes) ? m.notes.map(String).slice(0, 20) : undefined,
       });

@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tempHome } from './helpers.ts';
 import { tailwindScript, vendorTailwind } from '../src/vendor.ts';
+import { designPrompt } from '../src/artifacts.ts';
 import { TAILWIND_CACHE, TAILWIND_URL } from '../src/constants/index.ts';
 
 const b64 = (s: string) => Buffer.from(s).toString('base64');
@@ -57,4 +58,26 @@ test('tailwindScript: a tiny or failed reply (error page) is not accepted', asyn
   assert.equal(await tailwindScript({ cacheDir: home, fetch }), null);
   const fetch404 = (async () => new Response(SCRIPT, { status: 404 })) as unknown as typeof globalThis.fetch;
   assert.equal(await tailwindScript({ cacheDir: home, fetch: fetch404 }), null);
+});
+
+// ---- design prompt ----
+
+const promptFor = (device: string) => designPrompt({ request: 'a pricing page', kind: 'landing', dir: '/p/.rc/artifacts/x/v1', cwd: '/p', device, theme: 'dark', variations: 1, tokens: '' });
+
+test('design prompt demands a responsive, desktop-first layout', () => {
+  const p = promptFor('desktop');
+  for (const s of ['responsive', '640', '768', '1024', '1280', 'no horizontal scrolling at 360px', '44px',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">', 'designed first for desktop']) {
+    assert.ok(p.includes(s), `prompt is missing: ${s}`);
+  }
+});
+
+test('design prompt: Tailwind CDN stays the only network resource', () => {
+  const p = promptFor('desktop');
+  assert.ok(p.includes('https://cdn.tailwindcss.com'));
+  assert.ok(/nothing else from the network/.test(p));
+});
+
+test('design prompt names the primary device when it is not desktop', () => {
+  assert.ok(promptFor('phone').includes('designed first for phone'));
 });
