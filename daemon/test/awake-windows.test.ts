@@ -62,10 +62,10 @@ test('engage holds awake via PowerShell and sets lid action to do nothing, savin
   ]);
 });
 
-test('powercfg refused (no admin / policy): lid not protected, nothing left behind', async () => {
+test('powercfg refused (no admin / policy): lid not protected; the original values are kept until a restore succeeds', async () => {
   const { stateFile, b } = fakes('/setdcvalueindex');
   assert.deepEqual(await b.engage(), { holding: true, lidProtected: false, detail: 'Windows refused to change the lid action (locked by policy?)' });
-  assert.equal(existsSync(stateFile), false);
+  assert.deepEqual(JSON.parse(readFileSync(stateFile, 'utf8')), { ac: 1, dc: 2 });
 });
 
 test('release restores the saved values and stops the holder', async () => {
@@ -132,4 +132,24 @@ test('parseLidAction reads non-English /qh output by its hex values', () => {
     Aktueller Gleichstrom-Einstellungsindex: 0x00000001
 `;
   assert.deepEqual(parseLidAction(de), { ac: 1, dc: 1 });
+});
+
+test('a failed restore keeps the saved value so the next start can try again', async () => {
+  const { stateFile, b } = fakes();
+  await b.engage();
+  const broken = fakes('/setacvalueindex SCHEME_CURRENT SUB_BUTTONS LIDACTION 1');
+  writeFileSync(broken.stateFile, readFileSync(stateFile));
+  await broken.b.recover();
+  assert.deepEqual(JSON.parse(readFileSync(broken.stateFile, 'utf8')), { ac: 1, dc: 2 });
+});
+
+test('lid already "do nothing" (another daemon holds it): nothing saved, nothing restored on release', async () => {
+  const ZERO = QUERY.replace('0x00000001', '0x00000000').replace('0x00000002', '0x00000000');
+  const { runs, stateFile, b } = fakes(undefined, { '/qh': ZERO, '/q': ZERO });
+  assert.deepEqual(await b.engage(), { holding: true, lidProtected: true });
+  assert.equal(existsSync(stateFile), false);
+  assert.ok(!runs.some((r) => r.includes('/setacvalueindex')));
+  runs.length = 0;
+  await b.release();
+  assert.ok(!runs.some((r) => r.includes('/setacvalueindex')));
 });

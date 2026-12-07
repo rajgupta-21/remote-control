@@ -54,7 +54,8 @@ export function windowsAwake(runOut: RunOut, spawn: typeof nodeSpawn, stateFile:
     if (!existsSync(stateFile)) return;
     let saved: Lid | null = null;
     try { saved = JSON.parse(readFileSync(stateFile, 'utf8')); } catch {}
-    if (saved) await apply(saved);
+    // Keep the file if Windows refused (e.g. during shutdown): the next start's recover() tries again.
+    if (saved && !(await apply(saved))) return;
     try { unlinkSync(stateFile); } catch {}
   };
 
@@ -71,6 +72,9 @@ export function windowsAwake(runOut: RunOut, spawn: typeof nodeSpawn, stateFile:
       if (!wantLid) return { holding: !!holder, lidProtected: false };
       const old = await readLid();
       if (!old) return { holding: !!holder, lidProtected: false, detail: "Couldn't read this PC's lid setting (powercfg)" };
+      // Already "do nothing" — set by the user, or held by another daemon. Nothing to change and nothing to restore:
+      // saving 0 as "the original" would leave the lid stuck at do-nothing after we stop.
+      if (old.ac === 0 && old.dc === 0) return { holding: !!holder, lidProtected: true };
       writeFileSync(stateFile, JSON.stringify(old));
       if (await apply({ ac: 0, dc: 0 })) return { holding: !!holder, lidProtected: true };
       await restore();
