@@ -162,3 +162,51 @@ test('shutdown releases even while the lid switch is on, and later wishes are ig
   assert.equal(calls.at(-1), 'release');
   assert.equal(a.status().holding, false);
 });
+
+// ---- a refused engage heals by itself (e.g. WSL login before Windows interop is up) ----
+
+function flakyBackend(failures: number) {
+  const calls: string[] = [];
+  let left = failures;
+  const b: AwakeBackend = {
+    method: 'powercfg',
+    recover: async () => {},
+    engage: async (lid = true) => {
+      calls.push('engage');
+      if (left-- > 0) return { holding: true, lidProtected: false, detail: "Couldn't read this PC's lid setting (powercfg)" };
+      return { holding: true, lidProtected: lid };
+    },
+    release: async () => { calls.push('release'); },
+  };
+  return { b, calls };
+}
+const tick = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+test('refused lid protection is retried until it works', async () => {
+  const { b } = flakyBackend(2);
+  const a = new Awake(b, { lid: true, retryMs: 5 });
+  await a.init();
+  assert.equal(a.status().reason, 'refused');
+  await tick(80);
+  assert.equal(a.status().reason, 'protected');
+});
+
+test('no retries after shutdown', async () => {
+  const { b, calls } = flakyBackend(100);
+  const a = new Awake(b, { lid: true, retryMs: 5 });
+  await a.init();
+  await a.shutdown();
+  const n = calls.length;
+  await tick(50);
+  assert.equal(calls.length, n);
+});
+
+test('turning the switch off stops retrying', async () => {
+  const { b, calls } = flakyBackend(100);
+  const a = new Awake(b, { lid: true, retryMs: 5 });
+  await a.init();
+  await a.setLid(false);
+  const n = calls.filter((c) => c === 'engage').length;
+  await tick(50);
+  assert.equal(calls.filter((c) => c === 'engage').length, n);
+});

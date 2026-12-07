@@ -13,6 +13,8 @@ export interface AwakeBackend {
 }
 
 const NOTHING: EngageResult = { holding: false, lidProtected: false };
+const RETRY_MS = 60_000;
+const RETRY_MAX_MS = 10 * 60_000;
 
 /**
  * Keeps the computer awake. Two modes, chosen by the close-lid switch:
@@ -29,10 +31,15 @@ export class Awake {
   private state: EngageResult = NOTHING;
   private queue: Promise<void> = Promise.resolve();
   private stopped = false;
+  private readonly retryMs: number;
+  private retryDelay: number;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
 
-  constructor(backend: AwakeBackend | null, o: { lid?: boolean } = {}) {
+  /** [retryMs]: first wait before retrying a refused engage; doubles up to 10 min. */
+  constructor(backend: AwakeBackend | null, o: { lid?: boolean; retryMs?: number } = {}) {
     this.backend = backend;
     this.lid = o.lid ?? true;
+    this.retryMs = this.retryDelay = o.retryMs ?? RETRY_MS;
   }
 
   /** Recover leftovers from a crash, then engage right away if the lid switch is on. */
@@ -71,6 +78,7 @@ export class Awake {
     if (!b) return;
     const want = !this.stopped && (this.lid || this.active) ? this.lid : null;
     if (want === this.engagedLid) return;
+    this.cancelRetry();
     if (this.engagedLid !== null) {
       await b.release().catch(() => {});
       this.engagedLid = null;
@@ -79,7 +87,34 @@ export class Awake {
     if (want !== null) {
       this.engagedLid = want;
       this.state = await b.engage(want).catch((e) => ({ ...NOTHING, detail: `Couldn't keep awake: ${e?.message ?? e}` }));
+      if (!this.state.holding || (want && !this.state.lidProtected)) this.scheduleRetry();
+      else this.retryDelay = this.retryMs;
     }
+  }
+
+  /**
+   * Engage was refused — often only for now (WSL starting before Windows interop is ready, a busy powercfg).
+   * Release and engage again later, backing off, until it works or the wish changes.
+   */
+  private scheduleRetry(): void {
+    this.cancelRetry();
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      void this.enqueue(async () => {
+        if (this.stopped || this.engagedLid === null || !this.backend) return;
+        await this.backend.release().catch(() => {});
+        this.engagedLid = null;
+        this.state = NOTHING;
+        await this.reconcile();
+      });
+    }, this.retryDelay);
+    this.retryTimer.unref?.();
+    this.retryDelay = Math.min(this.retryDelay * 2, RETRY_MAX_MS);
+  }
+
+  private cancelRetry(): void {
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
   }
 
   private reason(): { reason: LidReason; detail?: string } {
