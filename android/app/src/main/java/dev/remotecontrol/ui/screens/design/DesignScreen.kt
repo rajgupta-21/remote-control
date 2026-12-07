@@ -48,6 +48,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.FileProvider
 import dev.remotecontrol.R
 import dev.remotecontrol.design.ArtifactStore
+import dev.remotecontrol.design.withViewport
 import dev.remotecontrol.design.LocalArtifact
 import dev.remotecontrol.model.AppState
 import dev.remotecontrol.model.ArtifactInfo
@@ -80,7 +81,9 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 private val KINDS = listOf("screen" to "Screen", "flow" to "Flow", "component" to "Component", "landing" to "Landing page", "logo" to "Logo", "table" to "Data table")
-private val DEVICES = listOf("phone", "tablet", "desktop")
+private val DEVICES = listOf("desktop", "tablet", "phone")
+/** Viewer widths in CSS px; 0 = fit the phone screen. */
+internal val WIDTHS = listOf("Fit" to 0, "Phone" to 390, "Tablet" to 768, "Laptop" to 1024, "Desktop" to 1280)
 
 /** Design tab: pick a project, see its designs (offline copies included), start a new one, open the viewer. */
 @Composable
@@ -89,8 +92,8 @@ fun DesignScreen(state: AppState, lastProject: String?, onNavigate: (Tab) -> Uni
     val store = remember { ArtifactStore(ctx) }
     val scope = rememberCoroutineScope()
     val online = state.conn is Conn.Online
-    var projects by remember { mutableStateOf(listOfNotNull(lastProject)) }
-    var cwd by rememberSaveable { mutableStateOf(lastProject) }
+    var projects by remember { mutableStateOf((listOfNotNull(lastProject) + store.projects()).distinct()) }
+    var cwd by rememberSaveable { mutableStateOf(lastProject ?: store.projects().firstOrNull()) }
     var local by remember { mutableStateOf(store.all()) }
     var creating by remember { mutableStateOf(false) }
     var open by remember { mutableStateOf<Pair<String, String>?>(null) } // cwd to artifact id
@@ -99,9 +102,15 @@ fun DesignScreen(state: AppState, lastProject: String?, onNavigate: (Tab) -> Uni
     suspend fun refresh() {
         val c = cwd ?: return
         if (!online) return
-        runCatching { Store.designList(c) }.onSuccess { store.mergeRemote(c, it); local = store.all(); error = null }.onFailure { error = it.message }
+        runCatching { Store.designList(c) }.onSuccess { store.mergeRemote(c, it); local = store.all(); error = null }.onFailure { error = it.message; return }
+        // Keep every design viewable offline: fetch its latest finished version if the phone lacks it (or has a CDN-only copy).
+        store.all().filter { it.cwd == c }.forEach { a ->
+            val n = a.info.ready.maxOrNull() ?: return@forEach
+            if (store.has(c, a.info.id, n) && !store.needsRefetch(c, a.info.id, n)) return@forEach
+            runCatching { Store.designGet(c, a.info.id, n) }.onSuccess { store.save(c, a.info, n, it.files); local = store.all() }
+        }
     }
-    LaunchedEffect(online) { if (online) runCatching { Store.listProjects() }.onSuccess { l -> projects = (listOfNotNull(lastProject) + l.map { it.path }).distinct(); if (cwd == null) cwd = projects.firstOrNull() } }
+    LaunchedEffect(online) { if (online) runCatching { Store.listProjects() }.onSuccess { l -> projects = (listOfNotNull(lastProject) + l.map { it.path } + store.projects()).distinct(); if (cwd == null) cwd = projects.firstOrNull() } }
     LaunchedEffect(cwd, online) { refresh() }
 
     open?.let { (c, id) ->
@@ -174,7 +183,7 @@ fun DesignScreen(state: AppState, lastProject: String?, onNavigate: (Tab) -> Uni
 private fun agentName(state: AppState) = if (state.machine?.clis?.any { it.id == "claude" && it.installed } == true) "Claude Code" else "the agent"
 
 @Composable
-private fun NewDesignSheet(state: AppState, artifactTitle: String? = null, onDismiss: () -> Unit, onStart: (String, String, String, String, String, Int) -> Unit) {
+internal fun NewDesignSheet(state: AppState, artifactTitle: String? = null, onDismiss: () -> Unit, onStart: (String, String, String, String, String, Int) -> Unit) {
     var req by rememberSaveable { mutableStateOf("") }
     var kind by rememberSaveable { mutableIntStateOf(0) }
     val tools = state.machine?.clis.orEmpty().filter { it.installed }.ifEmpty { listOf(dev.remotecontrol.model.CliInfo("claude", "Claude Code", installed = true)) }
@@ -196,7 +205,7 @@ private fun NewDesignSheet(state: AppState, artifactTitle: String? = null, onDis
                 KINDS.forEachIndexed { i, (_, label) -> Chip(label, selected = i == kind) { kind = i } }
             }
             Segmented(tools.map { it.name }, tool) { tool = it }
-            Segmented(listOf("Phone", "Tablet", "Desktop"), device) { device = it }
+            Segmented(listOf("Desktop", "Tablet", "Phone"), device) { device = it }
             Row(verticalAlignment = Alignment.CenterVertically) { Text("Dark theme", style = RcType.body13, modifier = Modifier.weight(1f)); RcSwitch(dark) { dark = it } }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) { Text("3 variations", style = RcType.body13); Text("Off: one design (faster, fewer tokens)", style = RcType.small11_5) }
@@ -239,6 +248,7 @@ fun ArtifactViewer(state: AppState, store: ArtifactStore, cwd: String, id: Strin
     var share by remember { mutableStateOf<dev.remotecontrol.model.ShareReply?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
     var network by rememberSaveable { mutableStateOf(false) }
+    var width by rememberSaveable(id) { mutableIntStateOf(0) }
     var web by remember { mutableStateOf<WebView?>(null) }
     val online = state.conn is Conn.Online
 
@@ -247,7 +257,7 @@ fun ArtifactViewer(state: AppState, store: ArtifactStore, cwd: String, id: Strin
         val list = runCatching { Store.designList(cwd) }.getOrNull() ?: return
         store.mergeRemote(cwd, list)
         val info = list.firstOrNull { it.id == id } ?: return
-        info.ready.filter { !store.has(cwd, id, it) }.forEach { n -> runCatching { Store.designGet(cwd, id, n) }.onSuccess { store.save(cwd, info, n, it.files) } }
+        info.ready.filter { !store.has(cwd, id, it) || store.needsRefetch(cwd, id, it) }.forEach { n -> runCatching { Store.designGet(cwd, id, n) }.onSuccess { store.save(cwd, info, n, it.files) } }
         a = store.all().firstOrNull { it.cwd == cwd && it.info.id == id }
     }
     // Keep syncing while the agent is still building a version.
@@ -265,7 +275,7 @@ fun ArtifactViewer(state: AppState, store: ArtifactStore, cwd: String, id: Strin
                 @Composable fun item(t: String, f: () -> Unit) = androidx.compose.material3.DropdownMenuItem({ Text(t, style = RcType.body13) }, { menu = false; f() })
                 if (shown > 0) {
                     item("Compare with another version") { compareWith = saved.lastOrNull { it != shown } }
-                    item("Export HTML") { exportFile(ctx, store.indexHtml(cwd, id, shown), "text/html") }
+                    item("Export HTML") { exportFile(ctx, standaloneHtml(ctx, store.indexHtml(cwd, id, shown), "${id}-v$shown"), "text/html") }
                     item("Export zip") { exportFile(ctx, zipOf(ctx, store.dir(cwd, id, shown), "${id}-v$shown"), "application/zip") }
                     item("Export PNG") { web?.let { w -> exportFile(ctx, pngOf(ctx, w, "${id}-v$shown"), "image/png") } }
                     item("Share link…") { confirmShare = true }
@@ -303,7 +313,7 @@ fun ArtifactViewer(state: AppState, store: ArtifactStore, cwd: String, id: Strin
                     iterating = true
                     val notes = pins.mapIndexed { i, (s, t) -> "${i + 1}. element `$s`" + (if (t.isNotEmpty()) " (\"$t\")" else "") }
                     scope.launch {
-                        runCatching { Store.designStart(cwd, feedback.ifBlank { "Apply the pinned feedback." }, a?.info?.kind ?: "screen", a?.info?.agent ?: "claude", "phone", "dark", 1, artifactId = id, notes = notes) }
+                        runCatching { Store.designStart(cwd, feedback.ifBlank { "Apply the pinned feedback." }, a?.info?.kind ?: "screen", a?.info?.agent ?: "claude", "desktop", "dark", 1, artifactId = id, notes = notes) }
                             .onSuccess { feedback = ""; pins.clear(); commenting = false; sync() }.onFailure { Store.errors.value = it.message }
                         iterating = false
                     }
@@ -322,8 +332,9 @@ fun ArtifactViewer(state: AppState, store: ArtifactStore, cwd: String, id: Strin
             } else {
                 val other = compareWith
                 Column(Modifier.fillMaxSize()) {
+                    Segmented(WIDTHS.map { it.first }, WIDTHS.indexOfFirst { it.second == width }.coerceAtLeast(0), Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) { width = WIDTHS[it].second }
                     Box(Modifier.weight(1f).fillMaxWidth()) {
-                        LocalPrototype(store.indexHtml(cwd, id, shown), network, onPin = { s, t -> pins += s to t }, onReady = { web = it; it.evaluateJavascript("window.__rcPinMode && window.__rcPinMode($commenting)", null) })
+                        LocalPrototype(store.indexHtml(cwd, id, shown), network, width, onPin = { s, t -> pins += s to t }, onReady = { web = it; it.evaluateJavascript("window.__rcPinMode && window.__rcPinMode($commenting)", null) })
                     }
                     if (other != null) {
                         Row(Modifier.fillMaxWidth().background(Rc.raised).padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -331,7 +342,7 @@ fun ArtifactViewer(state: AppState, store: ArtifactStore, cwd: String, id: Strin
                             saved.filter { it != shown }.takeLast(4).forEach { n -> Chip("v$n", selected = n == other) { compareWith = n } }
                             IconBtn(R.drawable.ic_x, "Close compare", { compareWith = null }, tint = Rc.faint)
                         }
-                        Box(Modifier.weight(1f).fillMaxWidth()) { LocalPrototype(store.indexHtml(cwd, id, other), network, onPin = { _, _ -> }, onReady = {}) }
+                        Box(Modifier.weight(1f).fillMaxWidth()) { LocalPrototype(store.indexHtml(cwd, id, other), network, width, onPin = { _, _ -> }, onReady = {}) }
                     }
                 }
             }
@@ -367,10 +378,20 @@ fun ArtifactViewer(state: AppState, store: ArtifactStore, cwd: String, id: Strin
     }
 }
 
-/** The prototype from local files. Network is off unless allowed; comment mode pins elements through [PinBridge]. */
+/**
+ * The prototype from local files, laid out at [width] CSS px (0 = fit). Network is off unless allowed; comment mode
+ * pins elements through [PinBridge]. Loaded as data with the version folder as base, so relative files
+ * (e.g. the bundled _rc/tailwind.js) still resolve.
+ */
 @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
 @Composable
-private fun LocalPrototype(index: File, network: Boolean, onPin: (String, String) -> Unit, onReady: (WebView) -> Unit) {
+private fun LocalPrototype(index: File, network: Boolean, width: Int, onPin: (String, String) -> Unit, onReady: (WebView) -> Unit) {
+    val key = "${index.path}@$width"
+    fun WebView.show() {
+        tag = key
+        val base = index.parentFile!!.toURI().toString()
+        loadDataWithBaseURL(base, withViewport(index.readText(), width), "text/html", "utf-8", null)
+    }
     AndroidView(modifier = Modifier.fillMaxSize(), factory = { c ->
         WebView(c).apply {
             settings.javaScriptEnabled = true
@@ -380,16 +401,22 @@ private fun LocalPrototype(index: File, network: Boolean, onPin: (String, String
             settings.blockNetworkLoads = !network
             settings.useWideViewPort = true
             settings.loadWithOverviewMode = true
+            settings.builtInZoomControls = true
+            settings.displayZoomControls = false
             addJavascriptInterface(PinBridge { s, t -> post { onPin(s, t) } }, "RcPins")
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView, url: String?) { view.evaluateJavascript(PIN_SCRIPT, null); onReady(view) }
             }
-            loadUrl(index.toURI().toString())
+            show()
         }
-    }, update = { w -> val u = index.toURI().toString(); if (w.url != u) w.loadUrl(u) })
+    }, update = { w -> if (w.tag != key) w.show() })
 }
 
 private fun shareDir(ctx: android.content.Context) = File(ctx.cacheDir, "exports").apply { mkdirs() }
+
+/** A single .html that works on its own: the bundled Tailwind reference goes back to the (pinned) CDN. */
+private fun standaloneHtml(ctx: android.content.Context, index: File, name: String): File =
+    File(shareDir(ctx), "$name.html").apply { writeText(index.readText().replace(ArtifactStore.TAILWIND_LOCAL, "https://cdn.tailwindcss.com/3.4.17")) }
 
 private fun zipOf(ctx: android.content.Context, dir: File, name: String): File {
     val out = File(shareDir(ctx), "$name.zip")
