@@ -63,7 +63,13 @@ export type UsageDay = { date: string; credits?: number; costUsd?: number; token
 
 export type OsKind = 'mac' | 'linux' | 'wsl' | 'windows';
 export type AwakeMethod = 'pmset' | 'systemd-inhibit' | 'powercfg';
-export type AwakeStatus = { holding: boolean; lidProtected: boolean; method: AwakeMethod | null; /** the user's choice: protect with the lid closed */ lidWanted?: boolean };
+/** protected: lid closed is safe · off: the user turned it off · idle: not engaged yet · refused: the OS said no (see detail) */
+export type LidReason = 'protected' | 'off' | 'idle' | 'refused';
+export type AwakeStatus = {
+  holding: boolean; lidProtected: boolean; method: AwakeMethod | null;
+  /** the user's choice: protect with the lid closed */ lidWanted?: boolean;
+  reason: LidReason; /** why protection is off, in plain words */ detail?: string;
+};
 export type TunnelStatus = { url: string | null; healthy: boolean };
 export type DevServer = { port: number; pid?: number; process: string; cwd?: string; project?: string; framework?: string; fromTerminal: boolean; termId?: string };
 export type Machine = { id: string; name: string; os: OsKind; clis: CliInfo[]; awake: AwakeStatus; tunnel: TunnelStatus; alarm?: boolean; devServers?: DevServer[]; stats?: import('../stats.ts').MachineStats };

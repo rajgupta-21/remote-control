@@ -37,11 +37,25 @@ export function windowsAwake(runOut: RunOut, spawn: typeof nodeSpawn, stateFile:
     return s.code === 0;
   };
 
+  /**
+   * The current lid action. Many laptops mark it hidden, and `/q` skips hidden settings, so ask `/qh` first
+   * (it includes them); `/q` stays as a fallback for Windows builds without `/qh`.
+   */
+  const readLid = async (): Promise<Lid | null> => {
+    for (const flag of ['/qh', '/q']) {
+      const q = await powercfg(flag, ...LID);
+      const v = q.code === 0 ? parseLidAction(q.stdout) : null;
+      if (v) return v;
+    }
+    return null;
+  };
+
   const restore = async () => {
     if (!existsSync(stateFile)) return;
     let saved: Lid | null = null;
     try { saved = JSON.parse(readFileSync(stateFile, 'utf8')); } catch {}
-    if (saved) await apply(saved);
+    // Keep the file if Windows refused (e.g. during shutdown): the next start's recover() tries again.
+    if (saved && !(await apply(saved))) return;
     try { unlinkSync(stateFile); } catch {}
   };
 
@@ -56,15 +70,15 @@ export function windowsAwake(runOut: RunOut, spawn: typeof nodeSpawn, stateFile:
         holder = null;
       }
       if (!wantLid) return { holding: !!holder, lidProtected: false };
-      const q = await powercfg('/q', ...LID);
-      const old = q.code === 0 ? parseLidAction(q.stdout) : null;
-      let lid = false;
-      if (old) {
-        writeFileSync(stateFile, JSON.stringify(old));
-        lid = await apply({ ac: 0, dc: 0 });
-        if (!lid) await restore();
-      }
-      return { holding: !!holder, lidProtected: lid };
+      const old = await readLid();
+      if (!old) return { holding: !!holder, lidProtected: false, detail: "Couldn't read this PC's lid setting (powercfg)" };
+      // Already "do nothing" — set by the user, or held by another daemon. Nothing to change and nothing to restore:
+      // saving 0 as "the original" would leave the lid stuck at do-nothing after we stop.
+      if (old.ac === 0 && old.dc === 0) return { holding: !!holder, lidProtected: true };
+      writeFileSync(stateFile, JSON.stringify(old));
+      if (await apply({ ac: 0, dc: 0 })) return { holding: !!holder, lidProtected: true };
+      await restore();
+      return { holding: !!holder, lidProtected: false, detail: 'Windows refused to change the lid action (locked by policy?)' };
     },
     async release() {
       holder?.stdin?.end();

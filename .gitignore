@@ -5,7 +5,7 @@
 .DS_Store
 
 # Node (daemon)
-node_modules/
+node_modules
 npm-debug.log*
 
 # Android / Gradle

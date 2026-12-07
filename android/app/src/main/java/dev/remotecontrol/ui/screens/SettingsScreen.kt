@@ -54,6 +54,17 @@ import dev.remotecontrol.ui.theme.ThemePref
 
 private val ASK_LABELS = listOf(AskBefore.everything to "Everything", AskBefore.risky to "Risky actions", AskBefore.nothing to "Nothing")
 private val OS_NAMES = mapOf("mac" to "macOS", "linux" to "Linux", "wsl" to "Windows (WSL)", "windows" to "Windows")
+/** The close-lid row's subtitle: the daemon's reason when it sends one, else the older yes/no wording. */
+internal fun lidSubtitle(a: dev.remotecontrol.model.AwakeStatus?, wanted: Boolean): String = when {
+    !wanted -> "Off — sleeps when the lid closes; runs only while it's open"
+    a?.reason == "protected" -> "On · stays reachable with the lid closed"
+    a?.reason == "refused" -> "On, but not protected: ${a.detail ?: "this computer doesn't allow it — keep the lid open"}"
+    a?.reason == "idle" -> "On · starting…"
+    a?.holding != true -> a?.method?.let { "On · uses ${LID_METHOD[it] ?: it} while tasks run" } ?: "On"
+    a.lidProtected -> "On · keeps running with the lid closed"
+    else -> "On, but this computer doesn't allow it — keep the lid open"
+}
+
 private val LID_METHOD = mapOf("pmset" to "pmset", "systemd-inhibit" to "systemd-inhibit", "powercfg" to "powercfg")
 
 @SuppressLint("BatteryLife")
@@ -106,12 +117,8 @@ fun SettingsScreen(
                 val wanted = m?.awake?.lidWanted ?: true
                 GroupItem(
                     "Close-lid protection",
-                    subtitle = when {
-                        !wanted -> "Off — runs only while the lid is open"
-                        m?.awake?.holding != true -> m?.awake?.method?.let { "On · uses ${LID_METHOD[it] ?: it} while tasks run" } ?: "On"
-                        m.awake.lidProtected -> "On · keeps running with the lid closed"
-                        else -> "On, but this computer doesn't allow it — keep the lid open"
-                    },
+                    subtitle = lidSubtitle(m?.awake, wanted),
+                    subtitleLines = 3,
                     divider = true,
                     modifier = Modifier.testTag("lid-switch"),
                     onClick = { onLid(!wanted) },

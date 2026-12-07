@@ -122,7 +122,15 @@ export function designPrompt(o: { request: string; kind: ArtifactKind; dir: stri
   const rel = (p: string) => relative(o.cwd, p).split(sep).join('/');
   return [
     `You are designing ${KIND_TEXT[o.kind]} as a clickable prototype. Write ONLY inside \`${rel(o.dir)}/\`.`,
-    `Rules: one self-contained \`index.html\` (inline CSS and JS; Tailwind via https://cdn.tailwindcss.com is allowed, nothing else from the network), realistic content, no lorem ipsum, accessible markup, ${o.theme} theme, sized for a ${o.device}. Keep assets small (whole folder under 5 MB). Do not touch any other file in the project.`,
+    `Rules: one self-contained \`index.html\` (inline CSS and JS; Tailwind via https://cdn.tailwindcss.com is allowed, nothing else from the network — no web fonts, no remote images), realistic content, no lorem ipsum, accessible markup, ${o.theme} theme. Keep assets small (whole folder under 5 MB). Do not touch any other file in the project.`,
+    [
+      `Layout: fully responsive, designed first for ${o.device} and viewed at every width from 360px to 1440px.`,
+      '- Include `<meta name="viewport" content="width=device-width, initial-scale=1">`.',
+      '- Use fluid widths (%, fr, minmax, clamp) and breakpoints at 640, 768, 1024 and 1280 (Tailwind sm/md/lg/xl), and check the layout at each one.',
+      '- There must be no horizontal scrolling at 360px: wrap, stack or collapse (e.g. sidebars become a top bar or drawer, tables scroll inside their own box).',
+      '- Touch targets are at least 44px on small screens; images use max-width: 100%; type scales with clamp().',
+      '- Show real content immediately: no loading skeletons or placeholder shimmer.',
+    ].join('\n'),
     o.variations > 1 ? `Make ${o.variations} distinct variations on one page as sections titled "Option A", "Option B", … so they can be compared.` : 'Make one design.',
     o.prev ? `Start from the previous version in \`${rel(o.prev)}/\` and change only what the feedback asks.` : '',
     o.tokens ? `Match this project's design tokens:\n${o.tokens}` : '',

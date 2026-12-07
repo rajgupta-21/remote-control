@@ -53,6 +53,28 @@ class SettingsScreenTest {
         rule.onNodeWithText("calm-river.trycloudflare.com · 48 ms").assertIsDisplayed()
     }
 
+    private fun lidRow(awake: AwakeStatus) {
+        rule.smallPhone {
+            val st = state(true).let { it.copy(machine = it.machine!!.copy(awake = awake)) }
+            SettingsScreen(st, NotifyPrefs(), Appearance(), AskBefore.risky, onPair = {}, onNavigate = {}, onNotify = {}, onAppearance = {}, onAskDefault = {})
+        }
+    }
+
+    @Test fun lidProtectedSaysReachable() {
+        lidRow(AwakeStatus(holding = true, lidProtected = true, method = "powercfg", reason = "protected"))
+        rule.onNodeWithText("On · stays reachable with the lid closed").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun lidRefusedShowsTheReason() {
+        lidRow(AwakeStatus(holding = true, lidProtected = false, method = "pmset", reason = "refused", detail = "The lid rule isn't installed"))
+        rule.onNodeWithText("On, but not protected: The lid rule isn't installed").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun lidOffSaysItSleeps() {
+        lidRow(AwakeStatus(holding = false, lidProtected = false, method = "powercfg", lidWanted = false, reason = "off"))
+        rule.onNodeWithText("Off — sleeps when the lid closes; runs only while it's open").performScrollTo().assertIsDisplayed()
+    }
+
     @Test fun closeLidProtectionIsAChoice() {
         var chosen: Boolean? = null
         rule.smallPhone {

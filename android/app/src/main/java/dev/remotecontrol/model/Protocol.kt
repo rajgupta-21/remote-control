@@ -35,7 +35,11 @@ data class CliInfo(val id: String, val name: String, val installed: Boolean, val
 
 @Serializable
 /** [lidWanted]: the user's choice — keep running with the lid closed (true) or only while it's open. */
-data class AwakeStatus(val holding: Boolean = false, val lidProtected: Boolean = false, val method: String? = null, val lidWanted: Boolean = true)
+/** [reason]: protected · off · idle · refused (then [detail] says why). Null from daemons older than 2026-12-07. */
+data class AwakeStatus(
+    val holding: Boolean = false, val lidProtected: Boolean = false, val method: String? = null, val lidWanted: Boolean = true,
+    val reason: String? = null, val detail: String? = null,
+)
 
 @Serializable
 data class TunnelStatus(val url: String? = null, val healthy: Boolean = false)

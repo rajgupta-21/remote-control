@@ -21,7 +21,7 @@ export type { ServiceBackend, ServiceSpec } from './service.ts';
 export const runOut: RunOut = (cmd, args) =>
   new Promise((resolve) => {
     const cwd = cmd.endsWith('.exe') && process.platform === 'linux' ? '/mnt/c' : undefined;
-    execFile(cmd, args, { cwd, windowsHide: true }, (err, stdout) => resolve({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, stdout: String(stdout ?? '') }));
+    execFile(cmd, args, { cwd, windowsHide: true }, (err, stdout, stderr) => resolve({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') }));
   });
 
 const startDetached = (args: string[]) => spawn(args[0], args.slice(1), { detached: true, stdio: 'ignore' }).unref();

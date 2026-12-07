@@ -79,6 +79,10 @@ export const CLAUDE_ACP_PACKAGE = '@agentclientprotocol/claude-agent-acp';
 
 // Keep-awake
 export const LID_STATE_FILE = 'lid.json';
+
+// Designs: Tailwind Play CDN, pinned and bundled into each version so designs render offline on the phone
+export const TAILWIND_URL = 'https://cdn.tailwindcss.com/3.4.17';
+export const TAILWIND_CACHE = 'cache/tailwind-3.4.17.js';
 // macOS
 export const CAFFEINATE_ARGS = ['-i', '-s'];
 export const PMSET_PATH = '/usr/bin/pmset';

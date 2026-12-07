@@ -20,7 +20,14 @@ data class LocalArtifact(val cwd: String, val info: ArtifactInfo, val saved: Lis
 class ArtifactStore(private val root: File) {
     constructor(ctx: Context) : this(File(ctx.filesDir, "artifacts"))
 
-    companion object { const val KEEP = 20 }
+    companion object {
+        const val KEEP = 20
+        /** Where the daemon puts its bundled copy of Tailwind inside a version (daemon/src/vendor.ts). */
+        const val TAILWIND_LOCAL = "_rc/tailwind.js"
+        /** Same rule as the daemon's CDN_TAG (daemon/src/vendor.ts): a real script tag, not a mention in text. */
+        private val CDN_SCRIPT = Regex("""<script\b[^>]*\bsrc=(["'])https://cdn\.tailwindcss\.com""", RegexOption.IGNORE_CASE)
+        private val refetched: MutableSet<String> = java.util.Collections.synchronizedSet(mutableSetOf())
+    }
 
     private val indexFile get() = File(root, "index.json")
     private val ser = ListSerializer(LocalArtifact.serializer())
@@ -32,6 +39,26 @@ class ArtifactStore(private val root: File) {
     fun dir(cwd: String, id: String, n: Int) = File(root, "${key(cwd)}/$id/v$n")
     fun has(cwd: String, id: String, n: Int) = File(dir(cwd, id, n), "index.html").exists()
     fun indexHtml(cwd: String, id: String, n: Int) = File(dir(cwd, id, n), "index.html")
+
+    /** Every project that has designs on this phone, newest design first — shown even when offline. */
+    fun projects(): List<String> = all().map { it.cwd }.distinct()
+
+    /**
+     * True for a copy saved before the daemon bundled Tailwind: it still loads Tailwind from the CDN, which the
+     * viewer blocks, so it shows unstyled until downloaded again.
+     */
+    fun needsRefetch(cwd: String, id: String, n: Int): Boolean {
+        val index = indexHtml(cwd, id, n)
+        if (!index.exists() || File(dir(cwd, id, n), TAILWIND_LOCAL).exists()) return false
+        return CDN_SCRIPT.containsMatchIn(index.readText())
+    }
+
+    /**
+     * True the first time a version is claimed for a refetch in this app run. A laptop that can't bundle Tailwind
+     * (offline, nothing cached) sends the CDN copy back unchanged; without this the phone would download it again on
+     * every refresh and every 4 s while a design is building.
+     */
+    fun claimRefetch(cwd: String, id: String, n: Int): Boolean = refetched.add("${key(cwd)}/$id/v$n")
 
     /** Remember the computer's list for a project (keeps what's already saved on the phone). */
     @Synchronized fun mergeRemote(cwd: String, remote: List<ArtifactInfo>) {
