@@ -109,12 +109,39 @@ The user drives their laptop from the phone, often away from the desk and on the
 - Reduced motion (existing `ANIMATOR_DURATION_SCALE == 0` check in `Composer.kt:81`): all of the above become instant swaps; glyph static at full opacity; the verb still changes.
 - Disappears on `turn_end`/`done`/`idle`/`error`. Auto-scroll keeps it in view when the user is at the bottom.
 
+## 7. Agent questions: highlighted, with selectable options
+
+**Today (confirmed):** the daemon's ACP `initialize` advertises no `elicitation` capability (`acp.ts:76`). claude-agent-acp then puts `AskUserQuestion` in `disallowedTools` (`claude-agent-acp/dist/v1/acp-agent.js:8064`), so Claude can only ask in plain prose — no options can ever reach the phone. Plain-text questions also look like any other agent text.
+
+**Design:**
+- Daemon: advertise `clientCapabilities.elicitation = { form: {} }`; handle `elicitation/create` (mode `form`) like permission requests — store as a pending **question** on the session, append a `question` event `{ requestId, message, fields: [{ key, title, description, multi, options: [{ value, label, description }], customKey? }] }` (parsed from `requestedSchema.properties`: `oneOf`/`items.anyOf` → options; a plain string field whose key is the companion "Other" field → `customKey`), set state `needs_you`.
+  - New handler `answerQuestion { sessionId, requestId, action: "accept"|"decline", values?: { [key]: string | string[] } }` → resolves ACP with `{ action: "accept", content: values }` or `{ action: "decline" }`; appends `question_resolved`. Cancel/Stop/end → `{ action: "cancel" }`.
+  - Feature flag `"questions"`; unsupported (url mode) → `cancel`.
+- Android: `Event.Question` / `Event.QuestionResolved`; `SessionUi.questions`. A **question card** in the approval-dock slot (above the composer), visually distinct: accent left border, "Claude is asking" header with a `?` icon, the question in larger text, options as tappable rows (radio for single, checkbox for multi) showing label + description, an "Other…" text field when `customKey` exists, buttons **Send answer** (enabled when every field has a value) and **Skip**. Multiple questions in one request render stacked in one card. Notification text: "Question: <message>".
+- Plain-text questions (any agent, or older daemon): when a turn ends and the last agent text's final paragraph ends with `?`, that paragraph is shown in a highlighted "Waiting for your answer" callout and the composer placeholder becomes "Answer…". No options (none exist in prose).
+
 ## Order of work
 
-1. Android: capability flags plumbing → crash log + hardening + network callback (3) → session name with rename fallback (1) → multi-computer storage + picker (4) → live working line (6) → send-now UI (5) and lid-timeout UI (2), both hidden behind flags.
+1. Android: capability flags plumbing → crash log + hardening + network callback (3) → session name with rename fallback (1) → multi-computer storage + picker (4) → live working line (6) → question card + prose-question highlight (7) → send-now UI (5) and lid-timeout UI (2), both hidden behind flags.
 2. Build + unit tests; user installs the APK.
-3. Daemon (last): `features`, `newSession.title`, `sendNow`, lid timeout; plus the already-uncommitted tunnel "not found" restart and WSL distro quoting fixes. Daemon tests. User restarts rc.
+3. Daemon (last): `features`, elicitation/questions (7), `newSession.title`, `sendNow`, lid timeout; plus the already-uncommitted tunnel "not found" restart and WSL distro quoting fixes. Daemon tests. User restarts rc.
 
 ## Left to the builder
 
 Exact copy text, row layouts within the existing design tokens, test names, and how the picker sheet animates (use existing `Sheet`).
+
+## Revisions after prototype review (2026-12-07)
+
+- **Prototype approved** (`docs/prototype/2026-12-07-batch/index.html`) with these changes:
+- **Question card follows Claude's own question picker:**
+  - numbered options (`1.`, `2.`, …), each with its description indented under the label
+  - a `❯` marker and accent colour on the chosen option
+  - a last option, "Type something…", which opens an inline text box
+  - multi-select rows show `[ ]` / `[✓]`
+  - more than one question → a header row of question tabs (`☐ Database  ☐ Checks  ✓ Submit`); answering a single-select question moves to the next tab automatically
+  - a final **Submit** tab lists the answers, with **Submit answers** and **Cancel** buttons
+  - one single-select question with no text: tapping an option sends the answer straight away
+- **"Send now"** is a plain text button with no icon.
+- **8. Chat opens at the latest output.**
+  - **Cause (from code, `ChatTab.kt:49-52`):** auto-scroll only runs while `atBottom`, i.e. the last visible index ≥ total − 2. When a session opens, its history arrives in bursts, and one recomposition can add many items. `atBottom` then turns false and scrolling stops near the start. Also, `scrollToItem(lastIndex)` puts the *top* of the last item at the top of the screen, so a long final message is shown from its first line.
+  - **Fix:** a "follow" mode that starts on. While it is on, every timeline change scrolls to the very end (the last item plus the working line). It turns off only when the user drags upward, and turns back on when they scroll back to the bottom. While it is off, a small "↓ Latest" pill (bottom-right, above the composer) jumps to the end and turns it back on.
