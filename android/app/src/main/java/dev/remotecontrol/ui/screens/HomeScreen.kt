@@ -89,7 +89,6 @@ fun HomeScreen(state: AppState, lastProject: String?, lastTool: String?, onOpen:
         },
     ) {
         LazyColumn(Modifier.fillMaxSize()) {
-            item { QuickActions(onNewSession, onSearch, onNavigate) }
             state.machine?.stats?.let { st -> item { SectionTitle("Computer") }; item { ComputerHealth(st, (state.conn as? dev.remotecontrol.model.Conn.Online)?.latencyMs) } }
             if (m.needsYou.isNotEmpty()) {
                 item { SectionTitle("Needs you") }
@@ -208,17 +207,6 @@ fun activity(s: SessionSummary): String = when (s.state) {
 
 fun verb(kind: String) = when (kind) { "execute" -> "run"; "edit" -> "edit"; "delete" -> "delete"; "move" -> "move"; "fetch" -> "fetch"; else -> "use" }
 
-
-/** Horizontal row of shortcuts at the top of Home. */
-@Composable
-private fun QuickActions(onNew: () -> Unit, onSearch: () -> Unit, onNavigate: (Tab) -> Unit) {
-    Row(Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = Rc.gutter, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        dev.remotecontrol.ui.components.Chip("New session", icon = R.drawable.ic_plus, onClick = onNew)
-        dev.remotecontrol.ui.components.Chip("Search", icon = R.drawable.ic_search, onClick = onSearch)
-        dev.remotecontrol.ui.components.Chip("Sessions", icon = R.drawable.ic_list) { onNavigate(Tab.Sessions) }
-        dev.remotecontrol.ui.components.Chip("Settings", icon = R.drawable.ic_gear) { onNavigate(Tab.Settings) }
-    }
-}
 
 /** CPU, memory, battery and uptime as small meters — numbers animate when they change. */
 @Composable
