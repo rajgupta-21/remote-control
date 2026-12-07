@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tempHome } from './helpers.ts';
-import { tailwindScript, vendorTailwind } from '../src/vendor.ts';
+import { needsTailwind, tailwindScript, vendorTailwind } from '../src/vendor.ts';
 import { designPrompt } from '../src/artifacts.ts';
 import { TAILWIND_CACHE, TAILWIND_URL } from '../src/constants/index.ts';
 
@@ -81,3 +81,35 @@ test('design prompt: Tailwind CDN stays the only network resource', () => {
 test('design prompt names the primary device when it is not desktop', () => {
   assert.ok(promptFor('phone').includes('designed first for phone'));
 });
+
+// ---- no refetch storms ----
+
+test('needsTailwind is true only for a real CDN script tag', () => {
+  assert.equal(needsTailwind({ 'index.html': b64('<script src="https://cdn.tailwindcss.com"></script>') }), true);
+  assert.equal(needsTailwind({ 'index.html': b64('<!-- see cdn.tailwindcss.com --><p>docs</p>') }), false);
+  assert.equal(needsTailwind({ 'a.css': 'x' }), false);
+});
+
+test('concurrent tailwindScript calls share one download', async () => {
+  const home = tempHome();
+  let calls = 0;
+  const fetch = (async () => { calls++; await new Promise((r) => setTimeout(r, 20)); return new Response(SCRIPT); }) as unknown as typeof globalThis.fetch;
+  const [a, b] = await Promise.all([tailwindScript({ cacheDir: home, fetch }), tailwindScript({ cacheDir: home, fetch })]);
+  assert.equal(a, SCRIPT); assert.equal(b, SCRIPT);
+  assert.equal(calls, 1);
+});
+
+test('a failed download is not retried for a while', async () => {
+  const home = tempHome();
+  let calls = 0;
+  const fetch = (async () => { calls++; throw new Error('offline'); }) as unknown as typeof globalThis.fetch;
+  let now = 1_000;
+  const clock = () => now;
+  assert.equal(await tailwindScript({ cacheDir: home, fetch, now: clock }), null);
+  assert.equal(await tailwindScript({ cacheDir: home, fetch, now: clock }), null);
+  assert.equal(calls, 1);
+  now += 11 * 60_000;
+  await tailwindScript({ cacheDir: home, fetch, now: clock });
+  assert.equal(calls, 2);
+});
+

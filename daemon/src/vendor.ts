@@ -8,6 +8,11 @@ export const TAILWIND_LOCAL = '_rc/tailwind.js';
 /** A real Play CDN build is ~400 KB; anything this small is an error page, not the script. */
 const MIN_SCRIPT_BYTES = 50_000;
 const FETCH_TIMEOUT_MS = 10_000;
+/** After a failed download, don't try again for this long (designGet would otherwise wait on every call). */
+const RETRY_AFTER_MS = 10 * 60_000;
+
+let inFlight: Promise<string | null> | null = null;
+const failedAt = new Map<string, number>();
 
 /** `<script src="https://cdn.tailwindcss.com…">` — any quotes, version path or query. Group 1 = the opening quote. */
 const CDN_TAG = /(<script\b[^>]*\bsrc=)(["'])https:\/\/cdn\.tailwindcss\.com[^"']*\2/gi;
@@ -16,11 +21,22 @@ const CDN_TAG = /(<script\b[^>]*\bsrc=)(["'])https:\/\/cdn\.tailwindcss\.com[^"'
  * The Tailwind Play CDN script, pinned to one version. Downloaded once into the rc home cache, then read from there.
  * Returns null when it can't be had (offline laptop, blocked network): callers then leave designs as they are.
  */
-export async function tailwindScript(o: { cacheDir: string; fetch: typeof fetch }): Promise<string | null> {
+export async function tailwindScript(o: { cacheDir: string; fetch: typeof fetch; now?: () => number }): Promise<string | null> {
   const file = join(o.cacheDir, TAILWIND_CACHE);
   if (existsSync(file)) return readFileSync(file, 'utf8');
+  const now = o.now ?? Date.now;
+  const failed = failedAt.get(file);
+  if (failed !== undefined && now() - failed < RETRY_AFTER_MS) return null;
+  // one download shared by concurrent callers
+  inFlight ??= download(o.fetch, file).finally(() => { inFlight = null; });
+  const script = await inFlight;
+  if (script === null) failedAt.set(file, now()); else failedAt.delete(file);
+  return script;
+}
+
+async function download(f: typeof fetch, file: string): Promise<string | null> {
   try {
-    const r = await o.fetch(TAILWIND_URL, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    const r = await f(TAILWIND_URL, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
     if (!r.ok) return null;
     const body = await r.text();
     if (body.length < MIN_SCRIPT_BYTES) return null;
@@ -30,6 +46,14 @@ export async function tailwindScript(o: { cacheDir: string; fetch: typeof fetch 
   } catch {
     return null;
   }
+}
+
+/** True when the version's index.html loads Tailwind from the CDN with a real script tag (what vendorTailwind replaces). */
+export function needsTailwind(files: Record<string, string>): boolean {
+  const index = files['index.html'];
+  if (!index) return false;
+  CDN_TAG.lastIndex = 0;
+  return CDN_TAG.test(Buffer.from(index, 'base64').toString('utf8'));
 }
 
 /**

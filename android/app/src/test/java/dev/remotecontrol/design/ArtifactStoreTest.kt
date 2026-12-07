@@ -36,4 +36,15 @@ class ArtifactStoreTest {
         assertFalse(store.needsRefetch("/p", "x", 1))
         assertFalse(store.needsRefetch("/p", "missing", 1))
     }
+
+    @Test fun mentioningTheCdnInTextIsNotATailwindDesign() {
+        store.save("/p", ArtifactInfo("x"), 1, mapOf("index.html" to b64("<!-- built without cdn.tailwindcss.com --><p>plain</p>")))
+        assertFalse(store.needsRefetch("/p", "x", 1))
+    }
+
+    @Test fun aRefetchIsTriedOncePerRun() {
+        store.save("/p", ArtifactInfo("x"), 1, mapOf("index.html" to b64("<script src='https://cdn.tailwindcss.com'></script>")))
+        assertTrue(store.claimRefetch("/p", "x", 1))
+        assertFalse(store.claimRefetch("/p", "x", 1))
+    }
 }

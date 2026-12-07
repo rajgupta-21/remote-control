@@ -24,6 +24,9 @@ class ArtifactStore(private val root: File) {
         const val KEEP = 20
         /** Where the daemon puts its bundled copy of Tailwind inside a version (daemon/src/vendor.ts). */
         const val TAILWIND_LOCAL = "_rc/tailwind.js"
+        /** Same rule as the daemon's CDN_TAG (daemon/src/vendor.ts): a real script tag, not a mention in text. */
+        private val CDN_SCRIPT = Regex("""<script\b[^>]*\bsrc=(["'])https://cdn\.tailwindcss\.com""", RegexOption.IGNORE_CASE)
+        private val refetched: MutableSet<String> = java.util.Collections.synchronizedSet(mutableSetOf())
     }
 
     private val indexFile get() = File(root, "index.json")
@@ -47,8 +50,15 @@ class ArtifactStore(private val root: File) {
     fun needsRefetch(cwd: String, id: String, n: Int): Boolean {
         val index = indexHtml(cwd, id, n)
         if (!index.exists() || File(dir(cwd, id, n), TAILWIND_LOCAL).exists()) return false
-        return index.readText().contains("cdn.tailwindcss.com")
+        return CDN_SCRIPT.containsMatchIn(index.readText())
     }
+
+    /**
+     * True the first time a version is claimed for a refetch in this app run. A laptop that can't bundle Tailwind
+     * (offline, nothing cached) sends the CDN copy back unchanged; without this the phone would download it again on
+     * every refresh and every 4 s while a design is building.
+     */
+    fun claimRefetch(cwd: String, id: String, n: Int): Boolean = refetched.add("${key(cwd)}/$id/v$n")
 
     /** Remember the computer's list for a project (keeps what's already saved on the phone). */
     @Synchronized fun mergeRemote(cwd: String, remote: List<ArtifactInfo>) {

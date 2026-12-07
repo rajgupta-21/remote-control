@@ -106,7 +106,7 @@ fun DesignScreen(state: AppState, lastProject: String?, onNavigate: (Tab) -> Uni
         // Keep every design viewable offline: fetch its latest finished version if the phone lacks it (or has a CDN-only copy).
         store.all().filter { it.cwd == c }.forEach { a ->
             val n = a.info.ready.maxOrNull() ?: return@forEach
-            if (store.has(c, a.info.id, n) && !store.needsRefetch(c, a.info.id, n)) return@forEach
+            if (store.has(c, a.info.id, n) && !(store.needsRefetch(c, a.info.id, n) && store.claimRefetch(c, a.info.id, n))) return@forEach
             runCatching { Store.designGet(c, a.info.id, n) }.onSuccess { store.save(c, a.info, n, it.files); local = store.all() }
         }
     }
@@ -257,7 +257,7 @@ fun ArtifactViewer(state: AppState, store: ArtifactStore, cwd: String, id: Strin
         val list = runCatching { Store.designList(cwd) }.getOrNull() ?: return
         store.mergeRemote(cwd, list)
         val info = list.firstOrNull { it.id == id } ?: return
-        info.ready.filter { !store.has(cwd, id, it) || store.needsRefetch(cwd, id, it) }.forEach { n -> runCatching { Store.designGet(cwd, id, n) }.onSuccess { store.save(cwd, info, n, it.files) } }
+        info.ready.filter { !store.has(cwd, id, it) || (store.needsRefetch(cwd, id, it) && store.claimRefetch(cwd, id, it)) }.forEach { n -> runCatching { Store.designGet(cwd, id, n) }.onSuccess { store.save(cwd, info, n, it.files) } }
         a = store.all().firstOrNull { it.cwd == cwd && it.info.id == id }
     }
     // Keep syncing while the agent is still building a version.

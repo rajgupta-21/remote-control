@@ -29,7 +29,7 @@ async function dropWorktree(w: WorktreeInfo, action: 'merge' | 'delete'): Promis
 }
 import { searchSessions } from './searchsessions.ts';
 import { StatsSampler } from './stats.ts';
-import { tailwindScript, vendorTailwind } from './vendor.ts';
+import { needsTailwind, tailwindScript, vendorTailwind } from './vendor.ts';
 import { artifactsRoot, attachSession, deleteArtifact, designPrompt, designTokens, listArtifacts, newVersion, readVersion, serveVersion, type ArtifactKind } from './artifacts.ts';
 import { listScripts } from './scripts.ts';
 import { DevServerPoller, listListeners, cwdOf, parentOf } from './ports.ts';
@@ -351,6 +351,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     /** One version's files; a Tailwind CDN tag is swapped for a bundled copy so the phone shows it offline. */
     designGet: async (m) => {
       const v = readVersion(projectCwd(m), String(m.artifactId), Number(m.version));
+      if (!needsTailwind(v.files)) return v; // no network wait for designs that don't use the CDN
       return { ...v, files: vendorTailwind(v.files, await tailwindScript({ cacheDir: rcHome(), fetch })) };
     },
     designDelete: async (m) => { deleteArtifact(projectCwd(m), String(m.artifactId)); },
