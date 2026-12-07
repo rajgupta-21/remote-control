@@ -37,7 +37,7 @@ const doneAsking = () => { asker?.close(); asker = null; };
 
 async function start() {
   const config = loadConfig();
-  const awake = new Awake(plat.awake(), { lid: config.lidProtection ?? true });
+  const awake = new Awake(plat.awake(), { lid: config.lidProtection ?? true, timeoutMin: config.lidTimeoutMin ?? null });
   await awake.init();
   const sessions = new SessionManager({ adapters, dir: join(rcHome(), SESSIONS_DIRNAME) });
   let server: Awaited<ReturnType<typeof startServer>> | null = null;

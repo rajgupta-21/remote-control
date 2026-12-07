@@ -33,7 +33,7 @@ import { needsTailwind, tailwindScript, vendorTailwind } from './vendor.ts';
 import { artifactsRoot, attachSession, deleteArtifact, designPrompt, designTokens, listArtifacts, newVersion, readVersion, serveVersion, type ArtifactKind } from './artifacts.ts';
 import { listScripts } from './scripts.ts';
 import { DevServerPoller, listListeners, cwdOf, parentOf } from './ports.ts';
-import { PORTS_POLL_MS } from './constants/index.ts';
+import { FEATURES, LID_TIMEOUT_CHOICES, PORTS_POLL_MS } from './constants/index.ts';
 import { PreviewManager, cloudflaredTunnel, waitForDns, publicResolve, tcpListening } from './preview.ts';
 import { findCloudflared } from './tunnel.ts';
 import { rcHome } from './config.ts';
@@ -94,7 +94,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
       cliCache = { at: Date.now(), list: await Promise.all(adapters.map((a) => a.detect())) };
     }
     const alarm = guard.alarm();
-    return { id: config.machineId, name: config.name, os: deps.os, clis: cliCache.list, awake: awake.status(), tunnel: deps.tunnel(), devServers: ports.current, stats: stats.sample(), ...(alarm ? { alarm } : {}) };
+    return { id: config.machineId, name: config.name, os: deps.os, clis: cliCache.list, awake: awake.status(), tunnel: deps.tunnel(), devServers: ports.current, stats: stats.sample(), features: FEATURES, ...(alarm ? { alarm } : {}) };
   }
 
   const send = (ws: WebSocket, obj: object) => {
@@ -172,6 +172,22 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
       await awake.setLid(m.on);
       await broadcastMachine();
     },
+    setLidTimeout: async (m) => {
+      const min = Number(m.minutes);
+      if (!(min === 0 || LID_TIMEOUT_CHOICES.includes(min))) throw new BadRequest(`minutes must be 0 or one of ${LID_TIMEOUT_CHOICES.join(', ')}`);
+      if (min === 0) delete config.lidTimeoutMin;
+      else config.lidTimeoutMin = min;
+      saveConfig(config);
+      await awake.setTimeoutMin(min || null);
+      await broadcastMachine();
+    },
+    sendNow: async (m) => sessions.sendNow(sess(m).id, String(m.queueId ?? '')),
+    answerQuestion: async (m) => {
+      const action = m.action;
+      if (action !== 'accept' && action !== 'decline') throw new BadRequest('action must be accept or decline');
+      const values = m.values && typeof m.values === 'object' && !Array.isArray(m.values) ? m.values : {};
+      sessions.answerQuestion(sess(m).id, String(m.requestId ?? ''), action, values);
+    },
     renameSession: async (m) => ({ session: sessions.rename(sess(m).id, String(m.title ?? '')) }),
     /** Live + ended + saved sessions from every tool in one list, newest first, filtered and paged (50). */
     listAllSessions: async (m) => {
@@ -205,10 +221,11 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
       const askBefore = ['everything', 'risky', 'nothing'].includes(m.askBefore) ? m.askBefore : 'risky';
       const atts = parseAttachments(m.attachments);
       validateAttachments(atts, cwd);
-      const wt = m.worktree ? await createWorktree(cwd, String(m.prompt ?? '') || 'session') : undefined;
+      const title = typeof m.title === 'string' && m.title.trim() ? m.title : undefined;
+      const wt = m.worktree ? await createWorktree(cwd, title || String(m.prompt ?? '') || 'session') : undefined;
       let session;
       try {
-        session = await sessions.create({ cwd: wt?.cwd ?? cwd, cli: String(m.cli ?? 'kiro'), model: m.model, agent: m.agent, askBefore, prompt: m.prompt, attachments: atts, worktree: wt });
+        session = await sessions.create({ cwd: wt?.cwd ?? cwd, cli: String(m.cli ?? 'kiro'), model: m.model, agent: m.agent, askBefore, prompt: m.prompt, title, attachments: atts, worktree: wt });
       } catch (e) {
         if (wt) await finishWorktree(wt, 'delete').catch(() => {});
         throw e;
@@ -457,7 +474,9 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
             send(ws, { type: 'event', sessionId: s.id, seq: e.seq, event: e.event });
           }
         }
+        if (ws.readyState !== WebSocket.OPEN) return; // dropped while we were answering hello: not connected
         clients.add(ws); // live events only after replay, so nothing is duplicated or reordered
+        void awake.setClients(clients.size).catch(() => {});
         return;
       }
       const h = handlers[msg?.type];
@@ -469,7 +488,11 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
         send(ws, { replyTo: id, ok: false, error: { code: codeOf(e), message: e?.message ?? String(e), ...(e?.extra ?? {}) } });
       }
     });
-    const gone = () => { clients.delete(ws); clearInterval(pinger); clearTimeout(helloTimer); };
+    const gone = () => {
+      const was = clients.delete(ws);
+      clearInterval(pinger); clearTimeout(helloTimer);
+      if (was) void awake.setClients(clients.size).catch(() => {});
+    };
     ws.on('close', gone);
     ws.on('error', gone);
   }

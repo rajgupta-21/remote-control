@@ -11,11 +11,15 @@ import {
   RC_BIN_DIRNAME,
   TUNNEL_FAILS_BEFORE_RESTART,
   TUNNEL_FETCH_TIMEOUT_MS,
+  TUNNEL_GONE_BEFORE_RESTART,
   TUNNEL_HEALTH_MS,
   WS_PATH,
 } from './constants/index.ts';
 
 const QUICK_URL = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/;
+
+/** Cloudflare deletes a quick tunnel that stays disconnected for a while (sleep, network loss); cloudflared then retries forever. */
+const TUNNEL_GONE = /Tunnel not found/;
 
 export function parseQuickTunnelUrl(line: string): string | null {
   return line.match(QUICK_URL)?.[0] ?? null;
@@ -77,7 +81,11 @@ export async function downloadCloudflared(os: OsKind, arch: string, home: string
   return dest;
 }
 
-/** Body of `rc tunnel`: run cloudflared in the foreground, record its URL, exit when it exits (the service restarts us). */
+/**
+ * Body of `rc tunnel`: run cloudflared in the foreground, record its URL, exit when it exits (the service restarts us).
+ * If Cloudflare has deleted the quick tunnel, cloudflared never recovers on its own, so it is stopped and a new tunnel
+ * (new address) is created on restart.
+ */
 export function runTunnel(o: { bin: string; port: number; metricsPort: number; stateFile: string; spawn: typeof nodeSpawn }): Promise<number> {
   return new Promise((resolve) => {
     const child: ChildProcess = o.spawn(
@@ -85,10 +93,15 @@ export function runTunnel(o: { bin: string; port: number; metricsPort: number; s
       ['tunnel', '--url', `http://127.0.0.1:${o.port}`, '--no-autoupdate', '--metrics', `127.0.0.1:${o.metricsPort}`],
       { stdio: ['ignore', 'pipe', 'pipe'] },
     );
+    let gone = 0;
     const onLine = (line: string) => {
       process.stderr.write(line + '\n');
       const url = parseQuickTunnelUrl(line);
       if (url) writeFileSync(o.stateFile, JSON.stringify({ url, pid: child.pid, startedAt: Date.now() }));
+      if (TUNNEL_GONE.test(line) && ++gone === TUNNEL_GONE_BEFORE_RESTART) {
+        console.error('[rc] Cloudflare deleted this tunnel — restarting cloudflared (the address will change; run rc pair)');
+        child.kill();
+      }
     };
     for (const s of [child.stdout, child.stderr]) if (s) createInterface({ input: s }).on('line', onLine);
     child.on('exit', (code) => resolve(code ?? 1));

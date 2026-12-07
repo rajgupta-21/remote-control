@@ -43,6 +43,8 @@ export type SessionSummary = {
   pending?: PermissionRequest[];
   /** = pending[0]; kept for older clients. */
   pendingPermission?: PermissionRequest;
+  /** Agent questions waiting for an answer, oldest first. */
+  questions?: import('../questions.ts').Question[];
 };
 
 export type ChangeFile = {
@@ -64,15 +66,16 @@ export type UsageDay = { date: string; credits?: number; costUsd?: number; token
 export type OsKind = 'mac' | 'linux' | 'wsl' | 'windows';
 export type AwakeMethod = 'pmset' | 'systemd-inhibit' | 'powercfg';
 /** protected: lid closed is safe · off: the user turned it off · idle: not engaged yet · refused: the OS said no (see detail) */
-export type LidReason = 'protected' | 'off' | 'idle' | 'refused';
+export type LidReason = 'protected' | 'off' | 'idle' | 'refused' | 'timed_out';
 export type AwakeStatus = {
   holding: boolean; lidProtected: boolean; method: AwakeMethod | null;
   /** the user's choice: protect with the lid closed */ lidWanted?: boolean;
   reason: LidReason; /** why protection is off, in plain words */ detail?: string;
+  /** minutes without a phone before protection pauses; absent = always on */ lidTimeoutMin?: number;
 };
 export type TunnelStatus = { url: string | null; healthy: boolean };
 export type DevServer = { port: number; pid?: number; process: string; cwd?: string; project?: string; framework?: string; fromTerminal: boolean; termId?: string };
-export type Machine = { id: string; name: string; os: OsKind; clis: CliInfo[]; awake: AwakeStatus; tunnel: TunnelStatus; alarm?: boolean; devServers?: DevServer[]; stats?: import('../stats.ts').MachineStats };
+export type Machine = { id: string; name: string; os: OsKind; clis: CliInfo[]; awake: AwakeStatus; tunnel: TunnelStatus; alarm?: boolean; devServers?: DevServer[]; stats?: import('../stats.ts').MachineStats; /** optional protocol features the phone may use */ features?: string[] };
 
 /** Contents of the QR code shown by `rc pair`. `url` is the WebSocket address, e.g. wss://x.trycloudflare.com/v1. */
 export type PairPayload = { v: 2; url: string; token: string; name: string; id: string };

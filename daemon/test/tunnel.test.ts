@@ -53,6 +53,29 @@ test('runTunnel writes the URL to the state file once cloudflared prints it', as
   assert.equal(await done, 3);
 });
 
+test('runTunnel stops cloudflared after repeated "Tunnel not found" so the service starts a fresh tunnel', async () => {
+  const stateFile = join(tempHome(), 'tunnel.json');
+  let child: any;
+  let killed = 0;
+  const spawn = (() => {
+    child = new EventEmitter();
+    child.pid = 4243;
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.kill = () => { killed += 1; child.emit('exit', null); };
+    return child;
+  }) as any;
+  const done = runTunnel({ bin: '/x/cloudflared', port: 7420, metricsPort: 7421, stateFile, spawn });
+  const gone = 'ERR Register tunnel error from server side error="Unauthorized: Tunnel not found" connIndex=0\n';
+  child.stderr.write(gone);
+  child.stderr.write(gone);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(killed, 0, 'one or two replies may be transient');
+  child.stderr.write(gone);
+  assert.equal(await done, 1);
+  assert.equal(killed, 1);
+});
+
 function fakeFetch(o: { metrics?: string | null; health?: string | null; ready?: boolean }) {
   return (async (url: string) => {
     if (url.includes('127.0.0.1:7421/ready')) {

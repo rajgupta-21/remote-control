@@ -34,18 +34,65 @@ export class Awake {
   private readonly retryMs: number;
   private retryDelay: number;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  /** "Keep awake after you leave": minutes with no phone and nothing running before the lid wish pauses. */
+  private timeoutMin: number | null = null;
+  private clients = 0;
+  private timedOut = false;
+  private idleTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly unitMs: number;
 
-  /** [retryMs]: first wait before retrying a refused engage; doubles up to 10 min. */
-  constructor(backend: AwakeBackend | null, o: { lid?: boolean; retryMs?: number } = {}) {
+  /** [retryMs]: first wait before retrying a refused engage; doubles up to 10 min. [timeoutUnitMs]: one "minute" (tests shrink it). */
+  constructor(backend: AwakeBackend | null, o: { lid?: boolean; retryMs?: number; timeoutMin?: number | null; timeoutUnitMs?: number } = {}) {
     this.backend = backend;
     this.lid = o.lid ?? true;
     this.retryMs = this.retryDelay = o.retryMs ?? RETRY_MS;
+    this.timeoutMin = o.timeoutMin || null;
+    this.unitMs = o.timeoutUnitMs ?? 60_000;
+  }
+
+  /** null or 0 = keep the lid protected for as long as rc runs. */
+  setTimeoutMin(min: number | null): Promise<void> {
+    this.timeoutMin = min || null;
+    return this.enqueue(async () => { this.arm(); await this.reconcile(); });
+  }
+
+  /** How many phones are connected right now. */
+  setClients(n: number): Promise<void> {
+    this.clients = n;
+    return this.enqueue(async () => { this.arm(); await this.reconcile(); });
+  }
+
+  /** Resolves once every queued change has been applied. */
+  settled(): Promise<void> {
+    return this.queue;
+  }
+
+  /** In use (a phone or a running agent) → not timed out; otherwise start the clock if a timeout is set. */
+  private arm(): void {
+    const inUse = this.clients > 0 || this.active;
+    if (inUse || !this.timeoutMin || !this.lid) {
+      if (this.idleTimer) clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+      if (inUse || !this.timeoutMin) this.timedOut = false;
+      return;
+    }
+    if (this.idleTimer || this.timedOut) return;
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = null;
+      void this.enqueue(async () => {
+        if (this.clients > 0 || this.active || !this.timeoutMin) return;
+        this.timedOut = true;
+        await this.reconcile();
+      });
+    }, this.timeoutMin * this.unitMs);
+    this.idleTimer.unref?.();
   }
 
   /** Recover leftovers from a crash, then engage right away if the lid switch is on. */
   init(): Promise<void> {
     return this.enqueue(async () => {
       await this.backend?.recover().catch(() => {});
+      this.arm(); // a timeout with no phone yet starts counting now
       await this.reconcile();
     });
   }
@@ -53,18 +100,20 @@ export class Awake {
   /** Close-lid protection on/off. Takes effect at once. */
   setLid(on: boolean): Promise<void> {
     this.lid = on;
-    return this.enqueue(() => this.reconcile());
+    return this.enqueue(async () => { this.arm(); await this.reconcile(); });
   }
 
   /** Whether an agent is working right now. */
   set(active: boolean): Promise<void> {
     this.active = active;
-    return this.enqueue(() => this.reconcile());
+    return this.enqueue(async () => { this.arm(); await this.reconcile(); });
   }
 
   /** Daemon exit: release whatever is held (restoring the lid setting) and ignore later wishes. */
   shutdown(): Promise<void> {
     this.stopped = true;
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.idleTimer = null;
     return this.enqueue(() => this.reconcile());
   }
 
@@ -76,7 +125,8 @@ export class Awake {
   private async reconcile(): Promise<void> {
     const b = this.backend;
     if (!b) return;
-    const want = !this.stopped && (this.lid || this.active) ? this.lid : null;
+    const lid = this.lid && !this.timedOut; // timed out: behave as if the lid switch were off until a phone returns
+    const want = !this.stopped && (lid || this.active) ? lid : null;
     if (want === this.engagedLid) return;
     this.cancelRetry();
     if (this.engagedLid !== null) {
@@ -119,6 +169,7 @@ export class Awake {
 
   private reason(): { reason: LidReason; detail?: string } {
     if (!this.lid) return { reason: 'off' };
+    if (this.timedOut) return { reason: 'timed_out' };
     if (!this.backend) return { reason: 'refused', detail: "Keeping awake isn't supported on this computer" };
     if (this.engagedLid === null) return { reason: 'idle' };
     if (this.state.lidProtected) return { reason: 'protected' };
@@ -126,6 +177,9 @@ export class Awake {
   }
 
   status(): AwakeStatus {
-    return { holding: this.state.holding, lidProtected: this.state.lidProtected, lidWanted: this.lid, method: this.backend?.method ?? null, ...this.reason() };
+    return {
+      holding: this.state.holding, lidProtected: this.state.lidProtected, lidWanted: this.lid, method: this.backend?.method ?? null, ...this.reason(),
+      ...(this.timeoutMin ? { lidTimeoutMin: this.timeoutMin } : {}),
+    };
   }
 }

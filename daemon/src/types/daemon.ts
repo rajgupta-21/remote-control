@@ -9,9 +9,11 @@ export type Config = {
   recentProjects: string[];
   /** Keep running with the lid closed (default on). Off = only while the lid is open. */
   lidProtection?: boolean;
+  /** Minutes with no phone connected and nothing running before lid protection pauses; absent = always. */
+  lidTimeoutMin?: number;
 };
 
-export type CreateSessionOpts = { cwd: string; cli: string; model?: string; agent?: string; askBefore: AskBefore; prompt?: string; attachments?: import('../attachments.ts').Attachment[]; worktree?: import('../worktrees.ts').WorktreeInfo };
+export type CreateSessionOpts = { cwd: string; cli: string; model?: string; agent?: string; askBefore: AskBefore; prompt?: string; /** the session's name; else taken from the prompt */ title?: string; attachments?: import('../attachments.ts').Attachment[]; worktree?: import('../worktrees.ts').WorktreeInfo };
 
 export type LoggedEvent = { seq: number; ts: number; event: any };
 

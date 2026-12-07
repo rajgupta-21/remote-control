@@ -210,3 +210,48 @@ test('turning the switch off stops retrying', async () => {
   await tick(50);
   assert.equal(calls.filter((c) => c === 'engage').length, n);
 });
+
+test('lid timeout: with no phone and nothing running, protection pauses after the timeout and resumes when a phone connects', async () => {
+  const { b, calls } = fakeBackend();
+  const a = new Awake(b, { lid: true, timeoutUnitMs: 1 });
+  await a.init();
+  await a.setClients(1);
+  await a.setTimeoutMin(30);
+  await a.setClients(0); // phone left
+  await new Promise((r) => setTimeout(r, 60));
+  await a.settled();
+  assert.equal(a.status().reason, 'timed_out');
+  assert.equal(a.status().lidTimeoutMin, 30);
+  assert.equal(a.status().holding, false);
+  await a.setClients(1); // phone back
+  assert.equal(a.status().reason, 'protected');
+  assert.deepEqual(calls, ['recover', 'engage', 'release', 'engage']);
+});
+
+test('lid timeout never pauses while an agent is working', async () => {
+  const { b } = fakeBackend();
+  const a = new Awake(b, { lid: true, timeoutUnitMs: 1 });
+  await a.init();
+  await a.setTimeoutMin(15);
+  await a.set(true);
+  await a.setClients(0);
+  await new Promise((r) => setTimeout(r, 40));
+  await a.settled();
+  assert.equal(a.status().reason, 'protected');
+  await a.set(false); // work finished: the clock starts now
+  await new Promise((r) => setTimeout(r, 40));
+  await a.settled();
+  assert.equal(a.status().reason, 'timed_out');
+});
+
+test('timeout 0 (always) keeps protection on with no phone', async () => {
+  const { b } = fakeBackend();
+  const a = new Awake(b, { lid: true, timeoutUnitMs: 1 });
+  await a.init();
+  await a.setTimeoutMin(0);
+  await a.setClients(0);
+  await new Promise((r) => setTimeout(r, 30));
+  await a.settled();
+  assert.equal(a.status().reason, 'protected');
+  assert.equal(a.status().lidTimeoutMin, undefined);
+});
