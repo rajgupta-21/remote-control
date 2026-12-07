@@ -15,13 +15,18 @@ const QUERY = `Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balance
     Current DC Power Setting Index: 0x00000002
 `;
 
-function fakes(failOn?: string) {
+/** What `/q` prints on PCs where Windows hides the lid setting (seen on the user's laptop). */
+const HIDDEN = `Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)
+  GUID Alias: SCHEME_BALANCED
+`;
+
+function fakes(failOn?: string, answers: Record<string, string> = { '/qh': QUERY, '/q': QUERY }) {
   const runs: string[] = [];
   const runOut = async (cmd: string, args: string[]) => {
     const line = [cmd, ...args].join(' ');
     runs.push(line);
     if (failOn && line.includes(failOn)) return { code: 1, stdout: '' };
-    return { code: 0, stdout: args[0] === '/q' ? QUERY : '' };
+    return { code: 0, stdout: answers[args[0]] ?? '' };
   };
   const spawned: any[] = [];
   const spawn = ((cmd: string, args: string[]) => {
@@ -50,7 +55,7 @@ test('engage holds awake via PowerShell and sets lid action to do nothing, savin
   assert.match(spawned[0].args.join(' '), /SetThreadExecutionState/);
   assert.deepEqual(JSON.parse(readFileSync(stateFile, 'utf8')), { ac: 1, dc: 2 });
   assert.deepEqual(runs, [
-    'powercfg.exe /q SCHEME_CURRENT SUB_BUTTONS LIDACTION',
+    'powercfg.exe /qh SCHEME_CURRENT SUB_BUTTONS LIDACTION',
     'powercfg.exe /setacvalueindex SCHEME_CURRENT SUB_BUTTONS LIDACTION 0',
     'powercfg.exe /setdcvalueindex SCHEME_CURRENT SUB_BUTTONS LIDACTION 0',
     'powercfg.exe /setactive SCHEME_CURRENT',
@@ -59,7 +64,7 @@ test('engage holds awake via PowerShell and sets lid action to do nothing, savin
 
 test('powercfg refused (no admin / policy): lid not protected, nothing left behind', async () => {
   const { stateFile, b } = fakes('/setdcvalueindex');
-  assert.deepEqual(await b.engage(), { holding: true, lidProtected: false });
+  assert.deepEqual(await b.engage(), { holding: true, lidProtected: false, detail: 'Windows refused to change the lid action (locked by policy?)' });
   assert.equal(existsSync(stateFile), false);
 });
 
@@ -100,4 +105,31 @@ test('open-lid only: holds awake, never changes the lid action', async () => {
   const { runs, b } = fakes();
   assert.deepEqual(await b.engage(false), { holding: true, lidProtected: false });
   assert.ok(!runs.some((r) => r.includes('/setacvalueindex') || r.includes('/q')));
+});
+
+test('hidden lid setting: /q shows nothing but /qh does, and the lid gets protected', async () => {
+  const { runs, b } = fakes(undefined, { '/q': HIDDEN, '/qh': QUERY });
+  assert.deepEqual(await b.engage(), { holding: true, lidProtected: true });
+  assert.equal(runs[0], 'powercfg.exe /qh SCHEME_CURRENT SUB_BUTTONS LIDACTION');
+});
+
+test('falls back to /q when /qh fails', async () => {
+  const { b } = fakes('/qh');
+  assert.deepEqual(await b.engage(), { holding: true, lidProtected: true });
+});
+
+test('lid setting missing from both queries: says so', async () => {
+  const { runs, b } = fakes(undefined, { '/q': HIDDEN, '/qh': HIDDEN });
+  assert.deepEqual(await b.engage(), { holding: true, lidProtected: false, detail: "Couldn't read this PC's lid setting (powercfg)" });
+  assert.ok(!runs.some((r) => r.includes('/setacvalueindex')));
+});
+
+test('parseLidAction reads non-English /qh output by its hex values', () => {
+  const de = `GUID des Energieschemas: 381b4222-f694-41f0-9685-ff5bb260df2e  (Ausbalanciert)
+    GUID der Energieeinstellung: 5ca83367-6e45-459f-a27b-476b1d01c936  (Zuklappen)
+      Mögliche Einstellung: 000
+    Aktueller Wechselstrom-Einstellungsindex: 0x00000001
+    Aktueller Gleichstrom-Einstellungsindex: 0x00000001
+`;
+  assert.deepEqual(parseLidAction(de), { ac: 1, dc: 1 });
 });
