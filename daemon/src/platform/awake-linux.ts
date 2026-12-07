@@ -3,6 +3,7 @@ import type { AwakeBackend } from '../awake.ts';
 
 const WITH_LID = 'idle:sleep:handle-lid-switch';
 const SLEEP_ONLY = 'idle:sleep';
+const REFUSED = 'Your system refused to block the lid switch (polkit). Keep the lid open, or set HandleLidSwitch=ignore in /etc/systemd/logind.conf';
 
 /**
  * Linux: hold a logind inhibitor while active. Blocking the lid switch may be refused by polkit;
@@ -33,7 +34,7 @@ export function linuxAwake(spawn: typeof nodeSpawn, settleMs = 1_000): AwakeBack
       child = wantLid ? await tryHold(WITH_LID) : null;
       if (child) return { holding: true, lidProtected: true };
       child = await tryHold(SLEEP_ONLY);
-      return { holding: !!child, lidProtected: false };
+      return { holding: !!child, lidProtected: false, ...(wantLid ? { detail: REFUSED } : {}) };
     },
     async release() {
       child?.kill();

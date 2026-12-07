@@ -17,6 +17,8 @@ function fakes(dies: boolean[]) {
   return { spawned, b: linuxAwake(spawn, 20) };
 }
 
+const LINUX_REFUSED = 'Your system refused to block the lid switch (polkit). Keep the lid open, or set HandleLidSwitch=ignore in /etc/systemd/logind.conf';
+
 test('inhibitor with lid switch stays up: lid protected', async () => {
   const { spawned, b } = fakes([false]);
   assert.equal(b.method, 'systemd-inhibit');
@@ -34,13 +36,13 @@ test('the inhibitor dies with the daemon even if the daemon crashes (no service 
 
 test('lid switch refused: falls back to sleep-only inhibitor', async () => {
   const { spawned, b } = fakes([true, false]);
-  assert.deepEqual(await b.engage(), { holding: true, lidProtected: false });
+  assert.deepEqual(await b.engage(), { holding: true, lidProtected: false, detail: LINUX_REFUSED });
   assert.ok(spawned[1].args.includes('--what=idle:sleep'));
 });
 
 test('both refused: nothing held', async () => {
   const { b } = fakes([true, true]);
-  assert.deepEqual(await b.engage(), { holding: false, lidProtected: false });
+  assert.deepEqual(await b.engage(), { holding: false, lidProtected: false, detail: LINUX_REFUSED });
 });
 
 test('release kills the live inhibitor', async () => {
