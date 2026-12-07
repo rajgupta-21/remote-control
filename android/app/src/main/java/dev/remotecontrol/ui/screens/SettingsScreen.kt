@@ -1,6 +1,8 @@
 package dev.remotecontrol.ui.screens
 
 import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.draw.drawBehind
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
@@ -54,9 +56,19 @@ import dev.remotecontrol.ui.theme.ThemePref
 
 private val ASK_LABELS = listOf(AskBefore.everything to "Everything", AskBefore.risky to "Risky actions", AskBefore.nothing to "Nothing")
 private val OS_NAMES = mapOf("mac" to "macOS", "linux" to "Linux", "wsl" to "Windows (WSL)", "windows" to "Windows")
+private fun wantedLid(m: dev.remotecontrol.model.Machine?) = m?.awake?.lidWanted ?: true
+
+/** Lid-timeout choices in minutes; 0 = always. */
+internal val LID_TIMEOUTS = listOf(0 to "Always", 15 to "15m", 30 to "30m", 60 to "1h", 120 to "2h")
+internal fun timeoutLabel(min: Int): String = if (min % 60 == 0) "${min / 60} h" else "$min min"
+
+/** First line (time · where) and the exception line of the newest crash report. */
+internal fun crashSummary(report: String): String = report.lineSequence().take(2).joinToString(" — ").take(160)
+
 /** The close-lid row's subtitle: the daemon's reason when it sends one, else the older yes/no wording. */
 internal fun lidSubtitle(a: dev.remotecontrol.model.AwakeStatus?, wanted: Boolean): String = when {
     !wanted -> "Off — sleeps when the lid closes; runs only while it's open"
+    a?.reason == "timed_out" -> "Paused · no phone for ${a.lidTimeoutMin?.let { timeoutLabel(it) } ?: "a while"}. Resumes when you connect."
     a?.reason == "protected" -> "On · stays reachable with the lid closed"
     a?.reason == "refused" -> "On, but not protected: ${a.detail ?: "this computer doesn't allow it — keep the lid open"}"
     a?.reason == "idle" -> "On · starting…"
@@ -84,9 +96,14 @@ fun SettingsScreen(
     voice: dev.remotecontrol.voice.VoiceSettings = dev.remotecontrol.voice.VoiceSettings(),
     onVoice: (dev.remotecontrol.voice.VoiceSettings) -> Unit = {},
     onLid: (Boolean) -> Unit = { on -> Store.launch { Store.setLidProtection(on) } },
+    computers: List<dev.remotecontrol.data.SavedComputer> = emptyList(),
+    activeId: String? = null,
+    onSwitch: (String) -> Unit = {},
+    onForget: (String) -> Unit = {},
+    onLidTimeout: (Int) -> Unit = { m -> Store.launch { Store.setLidTimeout(m) } },
 ) {
     val ctx = LocalContext.current
-    var confirmReplace by remember { mutableStateOf(false) }
+    var forgetting by remember { mutableStateOf<dev.remotecontrol.data.SavedComputer?>(null) }
     var picker by remember { mutableStateOf<String?>(null) }
     val m = state.machine
     val pm = ctx.getSystemService(PowerManager::class.java)
@@ -99,18 +116,27 @@ fun SettingsScreen(
             SectionTitle("Computer")
             Group {
                 val dot = when (val c = state.conn) { is Conn.Online -> SessionState.done; is Conn.Rejected -> SessionState.error; is Conn.Unreachable -> if (c.addressGone) SessionState.error else SessionState.idle; else -> SessionState.idle }
-                GroupItem(m?.name ?: "Your computer", subtitle = listOfNotNull(m?.os?.let { OS_NAMES[it] ?: it }, homeSubline(m, state.conn).takeIf { state.conn !is Conn.Online }).joinToString(" · ").ifEmpty { null },
-                    leading = { RcIcon(R.drawable.ic_laptop) }, trailing = { StatusDot(dot) })
+                val current = computers.firstOrNull { it.pairing.id == activeId }
+                if (activeId != null) GroupItem(m?.name ?: current?.pairing?.name ?: "Your computer", subtitle = listOfNotNull(m?.os?.let { OS_NAMES[it] ?: it }, homeSubline(m, state.conn).takeIf { state.conn !is Conn.Online }).joinToString(" · ").ifEmpty { null },
+                    leading = { RcIcon(R.drawable.ic_laptop) }, trailing = { StatusDot(dot) }, onLongClick = current?.let { c -> { forgetting = c } })
                 m?.tunnel?.url?.let { url ->
                     val host = url.removePrefix("https://")
                     val lat = (state.conn as? Conn.Online)?.latencyMs
                     GroupItem("Cloudflare tunnel", subtitle = listOfNotNull(host, lat?.let { "$it ms" }, if (!m.tunnel.healthy) "not reachable" else null).joinToString(" · "),
                         subtitleMono = true, divider = true, leading = { RcIcon(R.drawable.ic_cloud) })
                 }
-                GroupItem("Scan a new pairing code", divider = true, titleColor = Rc.accentHi, leading = { RcIcon(R.drawable.ic_qr, tint = Rc.accentHi) },
-                    onClick = { if (state.conn is Conn.Unpaired) onPair() else confirmReplace = true })
+                computers.filter { it.pairing.id != activeId }.forEachIndexed { i, c ->
+                    GroupItem(
+                        c.pairing.name, subtitle = listOfNotNull(c.os?.let { OS_NAMES[it] ?: it }, dev.remotecontrol.data.Computers.lastUsed(c.lastUsedAt, System.currentTimeMillis())).joinToString(" · "),
+                        divider = activeId != null || i > 0, leading = { RcIcon(R.drawable.ic_laptop) },
+                        modifier = Modifier.testTag("computer-row-${c.pairing.id}"),
+                        trailing = { TextButton({ onSwitch(c.pairing.id) }) { Text(if (activeId == null) "Connect" else "Switch", style = RcType.label13.copy(color = Rc.accentHi)) } },
+                        onClick = { onSwitch(c.pairing.id) }, onLongClick = { forgetting = c },
+                    )
+                }
+                GroupItem("Scan a new pairing code", divider = activeId != null || computers.isNotEmpty(), titleColor = Rc.accentHi, leading = { RcIcon(R.drawable.ic_qr, tint = Rc.accentHi) }, onClick = onPair)
             }
-            Caption("The address changes when the computer restarts. If the app can't connect, run rc pair and scan again.")
+            Caption(if (computers.size > 1) "Long-press a computer to forget it. If one can't connect, run rc pair on it and scan again." else "The address changes when the computer restarts. If the app can't connect, run rc pair and scan again.")
             SectionTitle("Keep awake")
             Group {
                 GroupItem("While tasks are running", subtitle = if (m?.awake?.holding == true) "Staying awake now" else "Sleeps normally when nothing is running")
@@ -124,7 +150,22 @@ fun SettingsScreen(
                     onClick = { onLid(!wanted) },
                     trailing = { RcSwitch(wanted, onLid) },
                 )
+                androidx.compose.animation.AnimatedVisibility(
+                    wanted && m?.has(dev.remotecontrol.model.Feature.LID_TIMEOUT) == true,
+                    enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(dev.remotecontrol.ui.theme.Motion.SLOW)) + androidx.compose.animation.expandVertically(androidx.compose.animation.core.tween(dev.remotecontrol.ui.theme.Motion.SLOW, easing = androidx.compose.animation.core.FastOutSlowInEasing)),
+                    exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(dev.remotecontrol.ui.theme.Motion.MED)) + androidx.compose.animation.shrinkVertically(androidx.compose.animation.core.tween(dev.remotecontrol.ui.theme.Motion.MED, easing = androidx.compose.animation.core.FastOutSlowInEasing)),
+                ) {
+                    val cur = m?.awake?.lidTimeoutMin ?: 0
+                    Column(Modifier.fillMaxWidth().drawBehind { drawLine(Rc.hair, androidx.compose.ui.geometry.Offset(0f, 0f), androidx.compose.ui.geometry.Offset(size.width, 0f), 1.dp.toPx()) }
+                        .padding(horizontal = Rc.itemPadH, vertical = Rc.itemPadV)) {
+                        Text("Keep awake after you leave", style = RcType.label13)
+                        Text("No phone connected and nothing running", style = RcType.small11_5, modifier = Modifier.padding(bottom = 8.dp))
+                        dev.remotecontrol.ui.components.Segmented(LID_TIMEOUTS.map { it.second }, LID_TIMEOUTS.indexOfFirst { it.first == cur }.coerceAtLeast(0)) { onLidTimeout(LID_TIMEOUTS[it].first) }
+                    }
+                }
             }
+            if (wantedLid(m) && m?.has(dev.remotecontrol.model.Feature.LID_TIMEOUT) == true && (m.awake.lidTimeoutMin ?: 0) > 0)
+                Caption("After ${timeoutLabel(m.awake.lidTimeoutMin!!)} with no phone connected and nothing running, the laptop can sleep. Open the lid to reach it again.")
             SectionTitle("Notify me when")
             Group {
                 GroupItem("A session needs approval", trailing = { RcSwitch(notify.approval) { onNotify(notify.copy(approval = it)) } })
@@ -173,7 +214,18 @@ fun SettingsScreen(
                 GroupItem("Ask before", trailing = { Value(ASK_LABELS.first { it.first == askDefault }.second) }, onClick = { picker = "ask" })
             }
             SectionTitle("About")
-            Group { GroupItem("Remote Control", trailing = { Value(version) }) }
+            Group {
+                GroupItem("Remote Control", trailing = { Value(version) })
+                val crash by dev.remotecontrol.data.CrashLog.latest.collectAsState()
+                val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+                crash?.let { c ->
+                    GroupItem(
+                        "Last crash report", subtitle = crashSummary(c) + " · tap to copy", subtitleLines = 3, divider = true,
+                        onClick = { clip.setText(androidx.compose.ui.text.AnnotatedString(c)); Store.errors.value = "Crash report copied" },
+                        trailing = { TextButton({ dev.remotecontrol.data.CrashLog.clear() }) { Text("Clear", style = RcType.label13) } },
+                    )
+                }
+            }
             Spacer(Modifier.height(24.dp))
         }
     }
@@ -183,13 +235,15 @@ fun SettingsScreen(
         "code" -> Choices("Code font size", listOf("10", "11", "12"), appearance.codeSp - 10, { picker = null }) { onAppearance(appearance.copy(codeSp = 10 + it)) }
         "ask" -> Choices("Ask before", ASK_LABELS.map { it.second }, ASK_LABELS.indexOfFirst { it.first == askDefault }, { picker = null }) { onAskDefault(ASK_LABELS[it].first) }
     }
-    if (confirmReplace) AlertDialog(
-        onDismissRequest = { confirmReplace = false }, containerColor = Rc.raised,
-        title = { Text("Pair a different computer?", style = RcType.sheet16) },
-        text = { Text("This replaces ${m?.name ?: "your current computer"}.", style = RcType.body12_5.copy(color = Rc.soft)) },
-        confirmButton = { TextButton({ confirmReplace = false; onPair() }) { Text("Continue", style = RcType.label13.copy(color = Rc.accentHi)) } },
-        dismissButton = { TextButton({ confirmReplace = false }) { Text("Cancel", style = RcType.label13) } },
-    )
+    forgetting?.let { c ->
+        AlertDialog(
+            onDismissRequest = { forgetting = null }, containerColor = Rc.raised,
+            title = { Text("Forget ${c.pairing.name}?", style = RcType.sheet16) },
+            text = { Text("You'll need to scan its pairing code again to use it from this phone.", style = RcType.body12_5.copy(color = Rc.soft)) },
+            confirmButton = { TextButton({ forgetting = null; onForget(c.pairing.id) }) { Text("Forget", style = RcType.label13.copy(color = Rc.coral)) } },
+            dismissButton = { TextButton({ forgetting = null }) { Text("Cancel", style = RcType.label13) } },
+        )
+    }
 }
 
 private fun ThemePref.label() = when (this) { ThemePref.graphite -> "Graphite"; ThemePref.paper -> "Paper"; ThemePref.system -> "System" }

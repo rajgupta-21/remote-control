@@ -34,6 +34,9 @@ import java.util.concurrent.atomic.AtomicLong
 
 class RcException(val code: String, message: String, val paths: List<String>? = null, val compareUrl: String? = null) : Exception(message)
 
+/** Something received on connection number [gen]; anything from an older connection is stale and must be dropped. */
+data class Tagged<T>(val gen: Long, val value: T)
+
 /**
  * One WebSocket to the daemon. Sends `hello` first, correlates replies by id, reconnects with [Backoff],
  * and stops for good if the daemon says the token is wrong.
@@ -49,27 +52,58 @@ class RcClient(
     private val http = http.newBuilder().pingInterval(Constants.PING_INTERVAL_MS, TimeUnit.MILLISECONDS).build()
     private val _status = MutableStateFlow<Conn>(Conn.Unpaired)
     val status: StateFlow<Conn> = _status
-    private val _inbound = MutableSharedFlow<Inbound>(extraBufferCapacity = 4096)
-    val inbound: SharedFlow<Inbound> = _inbound
-    private val _hellos = MutableSharedFlow<HelloOk>(extraBufferCapacity = 8)
-    val hellos: SharedFlow<HelloOk> = _hellos
+    private val _inbound = MutableSharedFlow<Tagged<Inbound>>(extraBufferCapacity = 4096)
+    val inbound: SharedFlow<Tagged<Inbound>> = _inbound
+    private val _hellos = MutableSharedFlow<Tagged<HelloOk>>(extraBufferCapacity = 8)
+    val hellos: SharedFlow<Tagged<HelloOk>> = _hellos
+    /** Bumped by every connect: identifies the current connection. */
+    @Volatile var generation = 0L
+        private set
 
     private val ids = AtomicLong(0)
     private val waiting = ConcurrentHashMap<Long, CompletableDeferred<Inbound.Reply>>()
     @Volatile private var socket: WebSocket? = null
     private var loop: Job? = null
 
-    fun connect(p: Pairing, lastSeq: () -> Map<String, Long>) {
+    @Volatile private var current: Pair<Pairing, () -> Map<String, Long>>? = null
+
+    /** Connect (dropping any previous connection); returns the new connection's generation. */
+    @Synchronized
+    fun connect(p: Pairing, lastSeq: () -> Map<String, Long>): Long {
         close()
-        loop = scope.launch { run(p, lastSeq) }
+        current = p to lastSeq
+        val g = ++generation
+        loop = scope.launch { run(p, lastSeq, g) }
+        return g
     }
 
+    /**
+     * The phone moved to another network (Wi-Fi ↔ mobile data): the old socket is tied to the old network and may
+     * look open for a long time. Drop it and dial again now, with a fresh backoff and "address gone" clock.
+     */
+    @Synchronized
+    fun networkChanged() {
+        val (p, seq) = current ?: return
+        if (_status.value is Conn.Rejected) return
+        backoff.reset()
+        connect(p, seq)
+    }
+
+    @Synchronized
     fun close() {
+        current = null
         loop?.cancel()
         loop = null
         socket?.close(1000, "bye")
         socket = null
         failAll("offline")
+    }
+
+    /** Hang up and stay offline (no computer chosen). */
+    @Synchronized
+    fun disconnect() {
+        close()
+        _status.value = Conn.Unpaired
     }
 
     suspend fun request(type: String, body: JsonObject = JsonObject(emptyMap()), timeoutMs: Long = Constants.REQUEST_TIMEOUT_MS): JsonObject {
@@ -105,13 +139,20 @@ class RcClient(
         data object Opened : SockEv
     }
 
-    private suspend fun run(p: Pairing, lastSeq: () -> Map<String, Long>) {
+    private suspend fun run(p: Pairing, lastSeq: () -> Map<String, Long>, gen: Long) {
         var failures = 0
         var goneSince: Long? = null
         while (true) {
             _status.value = if (failures == 0) Conn.Connecting else _status.value
             val events = Channel<SockEv>(Channel.UNLIMITED)
-            val req = Request.Builder().url(p.url).build()
+            // An address OkHttp refuses (or any other surprise while dialing) is a failed attempt, not a dead loop.
+            val req = try { Request.Builder().url(p.url).build() } catch (e: IllegalArgumentException) { dev.remotecontrol.data.CrashLog.record(e, "dial ${p.url.take(60)}"); null }
+            if (req == null) {
+                failures++
+                _status.value = Conn.Unreachable(since = (_status.value as? Conn.Unreachable)?.since ?: System.currentTimeMillis(), asleepLikely = failures >= Constants.ASLEEP_AFTER_FAILURES)
+                delay(backoff.next())
+                continue
+            }
             val ws = http.newWebSocket(req, object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) { events.trySend(SockEv.Opened) }
                 override fun onMessage(webSocket: WebSocket, text: String) { events.trySend(SockEv.Text(text)) }
@@ -145,7 +186,7 @@ class RcClient(
                                     failures = 0
                                     backoff.reset()
                                     _status.value = Conn.Online(((System.nanoTime() - helloSentAt) / 1_000_000).toInt())
-                                    runCatching { f.decode(HelloOk.serializer()) }.getOrNull()?.let { _hellos.emit(it) }
+                                    runCatching { f.decode(HelloOk.serializer()) }.getOrNull()?.let { _hellos.emit(Tagged(gen, it)) }
                                 } else if (f.error?.code == "unauthorized") {
                                     rejected = true
                                     _status.value = Conn.Rejected(f.error.message)
@@ -153,7 +194,7 @@ class RcClient(
                                 continue
                             }
                             if (f is Inbound.Reply) waiting.remove(f.replyTo)?.complete(f)
-                            else _inbound.emit(f)
+                            else _inbound.emit(Tagged(gen, f))
                         }
                         is SockEv.Closed -> {
                             if (ev.code == Constants.CLOSE_UNAUTHORIZED) rejected = true
@@ -163,9 +204,12 @@ class RcClient(
                     }
                 }
             } finally {
-                socket = null
+                // A superseded loop may finish after the new one started: only clean up what is still ours.
+                synchronized(this) {
+                    if (socket === ws) socket = null
+                    if (gen == generation) failAll("offline")
+                }
                 ws.cancel()
-                failAll("offline")
             }
             if (rejected) {
                 if (_status.value !is Conn.Rejected) _status.value = Conn.Rejected("This phone is not paired with this computer.")
@@ -174,7 +218,9 @@ class RcClient(
             failures++
             val now = System.currentTimeMillis()
             val prev = _status.value as? Conn.Unreachable
-            goneSince = if (hostGone && networkUp()) goneSince ?: now else null
+            // networkUp() asks Android; some builds throw during a network switch — treat that as "unknown, assume up".
+            val up = hostGone && runCatching { networkUp() }.getOrDefault(true)
+            goneSince = if (up) goneSince ?: now else null
             _status.value = Conn.Unreachable(
                 since = prev?.since ?: now,
                 asleepLikely = failures >= Constants.ASLEEP_AFTER_FAILURES,

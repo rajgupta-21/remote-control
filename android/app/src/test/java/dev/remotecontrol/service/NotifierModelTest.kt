@@ -18,6 +18,14 @@ class NotifierModelTest {
     )
     private val all = NotifyPrefs(approval = true, done = true, fail = true)
 
+    @Test fun newQuestionNotifiesWithItsText() {
+        val q = dev.remotecontrol.model.Question("r9", "Which database?", listOf(dev.remotecontrol.model.QField("q0", "Which database should the cache use?")))
+        val before = st(SessionState.working)
+        val after = before.copy(sessions = before.sessions.mapValues { it.value.copy(questions = listOf(q), summary = it.value.summary.copy(state = SessionState.needs_you)) })
+        assertEquals(listOf(Note.Asking("s1", "Fix bug", "Which database should the cache use?")), notificationFor(before, after, all))
+        assertEquals(listOf(Note.Cancel("s1")), notificationFor(after, before, all))
+    }
+
     @Test fun newPendingNotifiesApproval() {
         val n = notificationFor(st(SessionState.working), st(SessionState.needs_you, req), all)
         assertEquals(listOf(Note.Approval("s1", "Fix bug", req)), n)

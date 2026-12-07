@@ -39,6 +39,8 @@ data class CliInfo(val id: String, val name: String, val installed: Boolean, val
 data class AwakeStatus(
     val holding: Boolean = false, val lidProtected: Boolean = false, val method: String? = null, val lidWanted: Boolean = true,
     val reason: String? = null, val detail: String? = null,
+    /** Minutes without a phone (and nothing running) before lid protection pauses; null = always on. */
+    val lidTimeoutMin: Int? = null,
 )
 
 @Serializable
@@ -55,7 +57,19 @@ data class Machine(
     val alarm: Boolean = false,
     val devServers: List<DevServer> = emptyList(),
     val stats: MachineStats? = null,
-)
+    /** What this daemon supports beyond the base protocol ([Feature]); older daemons send none. */
+    val features: List<String> = emptyList(),
+) {
+    fun has(f: String) = f in features
+}
+
+/** Daemon feature flags (daemon: machine().features). UI for one shows only when the daemon has it. */
+object Feature {
+    const val SEND_NOW = "sendNow"
+    const val LID_TIMEOUT = "lidTimeout"
+    const val NEW_SESSION_TITLE = "newSessionTitle"
+    const val QUESTIONS = "questions"
+}
 
 /** Computer health for the dashboard: CPU % and memory % (0–100), battery % if it has one, uptime in seconds. */
 @Serializable
@@ -96,6 +110,8 @@ data class SessionSummary(
     val pending: List<PermissionRequest>? = null,
     val pendingPermission: PermissionRequest? = null,
     val worktree: WorktreeInfo? = null,
+    /** Questions waiting for an answer (so a reconnecting phone shows them). */
+    val questions: List<Question> = emptyList(),
 ) {
     /** Every approval waiting, oldest first (falls back to the single field older daemons send). */
     val allPending: List<PermissionRequest> get() = pending ?: listOfNotNull(pendingPermission)
@@ -193,7 +209,8 @@ data class RcError(val code: String, val message: String = "", val paths: List<S
 sealed interface Event {
     @Serializable data class State(val state: SessionState, val summary: SessionSummary) : Event
     @Serializable data class User(val text: String, val attachments: List<AttachmentChip> = emptyList()) : Event
-    @Serializable data class Queued(val text: String, val position: Int = 1) : Event
+    /** [queueId] lets the phone ask for "send now" (daemons with [Feature.SEND_NOW]). */
+    @Serializable data class Queued(val text: String, val position: Int = 1, val queueId: String? = null) : Event
     @Serializable data class QueueCleared(val count: Int = 0) : Event
     @Serializable data class Acp(val update: JsonObject) : Event
     @Serializable data class Permission(val request: PermissionRequest) : Event
@@ -205,8 +222,20 @@ sealed interface Event {
     @Serializable data class Term(val termId: String, val offset: Long, val data: String) : Event
     @Serializable data class TermExit(val termId: String, val code: Int = 0) : Event
     @Serializable data class PreviewNet(val previewId: String, val entry: NetSummary) : Event
+    /** The agent asks the user something with choices (ACP form elicitation; daemons with [Feature.QUESTIONS]). */
+    @Serializable data class Question(val question: dev.remotecontrol.model.Question) : Event
+    @Serializable data class QuestionResolved(val requestId: String) : Event
     @Serializable data class Unknown(val kind: String = "") : Event
 }
+
+/** One choice. [value] is what goes back to the agent. */
+@Serializable data class QOption(val value: String, val label: String, val description: String? = null)
+/** One question: single or [multi] choice, with an optional free-text companion field [customKey]. */
+@Serializable data class QField(
+    val key: String, val question: String, val header: String? = null, val multi: Boolean = false,
+    val options: List<QOption> = emptyList(), val customKey: String? = null,
+)
+@Serializable data class Question(val requestId: String, val message: String = "", val fields: List<QField> = emptyList())
 
 object EventSerializer : JsonContentPolymorphicSerializer<Event>(Event::class) {
     override fun selectDeserializer(element: JsonElement): DeserializationStrategy<Event> =
@@ -225,6 +254,8 @@ object EventSerializer : JsonContentPolymorphicSerializer<Event>(Event::class) {
             "term" -> Event.Term.serializer()
             "term_exit" -> Event.TermExit.serializer()
             "preview_net" -> Event.PreviewNet.serializer()
+            "question" -> Event.Question.serializer()
+            "question_resolved" -> Event.QuestionResolved.serializer()
             else -> Event.Unknown.serializer()
         }
 }

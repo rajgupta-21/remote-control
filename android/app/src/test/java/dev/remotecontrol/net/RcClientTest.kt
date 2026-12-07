@@ -62,8 +62,64 @@ class RcClientTest {
     }
 
     private fun pairing() = Pairing("ws://${server.hostName}:${server.port}/v1", token, "Mac", "m")
-    private fun client(addressGoneAfterMs: Long = 30_000, networkUp: () -> Boolean = { true }) =
-        RcClient(scope, OkHttpClient(), Backoff(base = 50, max = 200, jitter = 0.0), addressGoneAfterMs, networkUp)
+    private fun client(addressGoneAfterMs: Long = 30_000, backoffMs: Long = 50, networkUp: () -> Boolean = { true }) =
+        RcClient(scope, OkHttpClient(), Backoff(base = backoffMs, max = maxOf(200, backoffMs), jitter = 0.0), addressGoneAfterMs, networkUp)
+
+    @Test fun anAddressOkHttpRejectsCountsAsAFailedAttemptNotADeadLoop() = runBlocking {
+        val c = client()
+        c.connect(Pairing("not a url", token, "Mac", "m")) { emptyMap() }
+        val st = withTimeout(5_000) { c.status.first { it is Conn.Unreachable } }
+        assertTrue(st is Conn.Unreachable)
+        c.close()
+    }
+
+    @Test fun afterDisconnectANetworkChangeDoesNotDialAgain() = runBlocking {
+        server.enqueue(MockResponse().withWebSocketUpgrade(FakeDaemon()))
+        val c = client()
+        c.connect(pairing()) { emptyMap() }
+        withTimeout(5_000) { c.status.first { it is Conn.Online } }
+        c.disconnect()
+        c.networkChanged()
+        Thread.sleep(300)
+        assertEquals(1, server.requestCount)
+        assertEquals(Conn.Unpaired, c.status.value)
+    }
+
+    @Test fun framesCarryTheirConnectionGeneration() = runBlocking {
+        server.enqueue(MockResponse().withWebSocketUpgrade(FakeDaemon()))
+        val c = client()
+        val g1 = c.generation
+        c.connect(pairing()) { emptyMap() }
+        val h = withTimeout(5_000) { c.hellos.first() }
+        assertEquals(g1 + 1, h.gen)
+        assertEquals(c.generation, h.gen)
+        c.close()
+    }
+
+    @Test fun networkCheckThatThrowsDoesNotStopReconnecting() = runBlocking {
+        // Some Android builds throw from getNetworkCapabilities during a network switch.
+        val gone = Pairing("wss://no-such-tunnel.invalid/v1", token, "Mac", "m")
+        val c = client(networkUp = { throw SecurityException("no") })
+        c.connect(gone) { emptyMap() }
+        val st = withTimeout(5_000) { c.status.first { it is Conn.Unreachable } }
+        assertTrue(st is Conn.Unreachable)
+        c.close()
+    }
+
+    @Test fun networkChangedDialsAgainWithoutWaitingForBackoff() = runBlocking {
+        val first = FakeDaemon(closeAfterHello = true)
+        val second = FakeDaemon()
+        server.enqueue(MockResponse().withWebSocketUpgrade(first))
+        server.enqueue(MockResponse().withWebSocketUpgrade(second))
+        val c = client(backoffMs = 60_000)
+        c.connect(pairing()) { emptyMap() }
+        first.received.poll(5, TimeUnit.SECONDS)!!
+        Thread.sleep(300) // let the first socket close and the loop start its long backoff
+        c.networkChanged()
+        val hello2 = second.received.poll(3, TimeUnit.SECONDS)
+        assertTrue("reconnected within 3 s", hello2 != null)
+        c.close()
+    }
 
     @Before fun up() { server = MockWebServer(); server.start() }
     @After fun down() {

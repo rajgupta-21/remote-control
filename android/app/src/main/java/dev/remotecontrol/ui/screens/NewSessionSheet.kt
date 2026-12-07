@@ -46,7 +46,7 @@ import dev.remotecontrol.ui.theme.Rc
 import dev.remotecontrol.ui.theme.RcType
 import java.io.File
 
-data class NewSessionArgs(val cwd: String, val task: String, val ask: AskBefore, val cli: String, val attachments: List<dev.remotecontrol.model.OutAttachment>, val worktree: Boolean)
+data class NewSessionArgs(val cwd: String, val task: String, val ask: AskBefore, val cli: String, val attachments: List<dev.remotecontrol.model.OutAttachment>, val worktree: Boolean, val title: String = "")
 
 private val ASK = listOf(AskBefore.everything to "Everything", AskBefore.risky to "Risky actions", AskBefore.nothing to "Nothing")
 
@@ -63,7 +63,7 @@ fun NewSessionSheet(
     onBrowse: () -> Unit,
     onStarted: (String) -> Unit,
     initialTask: String = "",
-    start: suspend (NewSessionArgs) -> String = { a -> Store.newSession(a.cwd, a.task, a.ask, cli = a.cli, attachments = a.attachments, worktree = a.worktree).id },
+    start: suspend (NewSessionArgs) -> String = { a -> Store.newSession(a.cwd, a.task, a.ask, cli = a.cli, attachments = a.attachments, worktree = a.worktree, title = a.title).id },
 ) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var project by rememberSaveable { mutableStateOf(initialProject) }
@@ -71,6 +71,7 @@ fun NewSessionSheet(
     var worktree by rememberSaveable { mutableStateOf(false) }
     var ask by rememberSaveable { mutableIntStateOf(ASK.indexOfFirst { it.first == defaultAsk }.coerceAtLeast(0)) }
     var task by rememberSaveable { mutableStateOf(initialTask) }
+    var name by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val photos = Store.newSessionPhotos // kept in the Store so a rotation doesn't drop picked photos
     LaunchedEffect(Unit) { Store.launch { recent = Store.listProjects() } }
@@ -92,7 +93,7 @@ fun NewSessionSheet(
                 busy = true
                 Store.launch {
                     try {
-                        onStarted(start(NewSessionArgs(project!!, task, ASK[ask].first, tool!!.id, photos.map { it.second }, worktree)))
+                        onStarted(start(NewSessionArgs(project!!, task, ASK[ask].first, tool!!.id, photos.map { it.second }, worktree, name)))
                         photos.clear()
                     } finally { busy = false }
                 }
@@ -132,11 +133,19 @@ fun NewSessionSheet(
                 Segmented(ASK.map { it.second }, ask) { ask = it }
             }
             Column {
+                Label("Name")
+                BasicTextField(
+                    name, { name = it.replace('\n', ' ') }, textStyle = RcType.body13, cursorBrush = SolidColor(Rc.accent), singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("session-name").clip(RoundedCornerShape(14.dp)).background(Rc.sunken).padding(12.dp),
+                    decorationBox = { inner -> if (name.isEmpty()) Text("Optional — e.g. Fix login bug", style = RcType.body13.copy(color = Rc.faint)); inner() },
+                )
+            }
+            Column {
                 Label("Task")
                 BasicTextField(
                     task, { task = it }, textStyle = RcType.body13, cursorBrush = SolidColor(Rc.accent), minLines = 3, maxLines = 8,
                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Rc.sunken).padding(12.dp),
-                    decorationBox = { inner -> if (task.isEmpty()) Text("Describe the task…", style = RcType.body13.copy(color = Rc.faint)); inner() },
+                    decorationBox = { inner -> if (task.isEmpty()) Text("Optional — first message to the agent…", style = RcType.body13.copy(color = Rc.faint)); inner() },
                 )
                 Row(Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Chip("Photo", icon = R.drawable.ic_image) { pick.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly)) }

@@ -6,6 +6,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.remotecontrol.data.Appearance
 import dev.remotecontrol.model.AppState
@@ -68,6 +71,28 @@ class SettingsScreenTest {
     @Test fun lidRefusedShowsTheReason() {
         lidRow(AwakeStatus(holding = true, lidProtected = false, method = "pmset", reason = "refused", detail = "The lid rule isn't installed"))
         rule.onNodeWithText("On, but not protected: The lid rule isn't installed").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun lidTimedOutSaysPaused() {
+        lidRow(AwakeStatus(holding = false, lidProtected = false, method = "powercfg", reason = "timed_out", lidTimeoutMin = 30))
+        rule.onNodeWithText("Paused · no phone for 30 min. Resumes when you connect.").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun lidTimeoutChoiceShowsOnlyWhenTheDaemonSupportsIt() {
+        var picked: Int? = -1
+        rule.smallPhone {
+            val st = state(true).let { it.copy(machine = it.machine!!.copy(awake = AwakeStatus(true, true, "powercfg", reason = "protected"), features = listOf("lidTimeout"))) }
+            SettingsScreen(st, NotifyPrefs(), Appearance(), AskBefore.risky, onPair = {}, onNavigate = {}, onNotify = {}, onAppearance = {}, onAskDefault = {}, onLidTimeout = { picked = it })
+        }
+        rule.onNodeWithText("Keep awake after you leave").performScrollTo().assertIsDisplayed()
+        // Robolectric lays this long screen out oddly (see ledger); trigger the segment's own click action.
+        rule.onNodeWithText("30m").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        assertEquals(30, picked)
+    }
+
+    @Test fun lidTimeoutHiddenOnOlderDaemon() {
+        lidRow(AwakeStatus(holding = true, lidProtected = true, method = "powercfg", reason = "protected"))
+        rule.onAllNodesWithText("Keep awake after you leave").assertCountEquals(0)
     }
 
     @Test fun lidOffSaysItSleeps() {

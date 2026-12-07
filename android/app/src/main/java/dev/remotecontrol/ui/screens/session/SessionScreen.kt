@@ -27,6 +27,7 @@ import dev.remotecontrol.model.AppState
 import dev.remotecontrol.model.CliInfo
 import dev.remotecontrol.model.OutAttachment
 import dev.remotecontrol.model.Picker
+import dev.remotecontrol.model.Item
 import dev.remotecontrol.model.SessionState
 import dev.remotecontrol.model.SessionSummary
 import dev.remotecontrol.model.SessionUi
@@ -128,11 +129,20 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit, onSearch: (St
     }
     val toChat: (String) -> Unit = { text -> draft = text; diffAt = null; fileAt = null; tab = "chat" }
     val mention: (String) -> Unit = { ref -> draft = (draft.trimEnd() + " @" + ref + " ").trimStart(); fileAt = null; tab = "chat" }
-    val dock: (@Composable () -> Unit)? = if (s.pending.isEmpty()) null else ({
-        ApprovalDock(s.pending, sum.project, agentName(sum.cli),
-            onAnswer = { rid, opt -> Store.launch { Store.answer(id, rid, opt) } },
-            onReplyInstead = { rid, reject, text -> Store.launch { Store.answer(id, rid, reject); if (text.isNotBlank()) Store.prompt(id, text) } })
-    })
+    val dock: (@Composable () -> Unit)? = when {
+        s.pending.isNotEmpty() -> ({
+            ApprovalDock(s.pending, sum.project, agentName(sum.cli),
+                onAnswer = { rid, opt -> Store.launch { Store.answer(id, rid, opt) } },
+                onReplyInstead = { rid, reject, text -> Store.launch { Store.answer(id, rid, reject); if (text.isNotBlank()) Store.prompt(id, text) } })
+        })
+        s.questions.isNotEmpty() -> ({
+            val q = s.questions.first()
+            androidx.compose.runtime.key(q.requestId) { QuestionCard(q, agentName(sum.cli)) { v -> Store.launch { Store.answerQuestion(id, q.requestId, v) } } }
+        })
+        else -> null
+    }
+    // A plain-text question at the end of a finished turn: the composer invites the answer.
+    val asksInProse = !working && !ended && (s.timeline.lastOrNull() as? Item.AgentText)?.takeIf { !it.thought }?.let { trailingQuestion(it.text) } != null
     diffAt?.let { path ->
         androidx.activity.compose.BackHandler { diffAt = null }
         DiffScreen(id, if (s.changes.any { it.path == path }) s.changes else listOf(dev.remotecontrol.model.ChangeFile(path, "M")), path, onClose = { diffAt = null }, onAsk = toChat, dock = dock)
@@ -150,7 +160,7 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit, onSearch: (St
     }
 
     RcScreen(
-        maxBottomFraction = if (s.pending.isNotEmpty()) APPROVAL_BOTTOM_FRACTION else 0.45f,
+        maxBottomFraction = if (s.pending.isNotEmpty() || s.questions.isNotEmpty()) APPROVAL_BOTTOM_FRACTION else 0.45f,
         header = {
             Column {
                 TopBar(sum.title, subtitle = sessionSubtitle(sum, state.machine?.clis.orEmpty()), onBack = onBack, onTitleClick = { switching = true }) {
@@ -173,7 +183,7 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit, onSearch: (St
             tab == "chat" || tab == "changes" ->
                 ChatComposer(
                     value = draft, onValueChange = { draft = it },
-                    placeholder = when { ended -> "This session has ended"; working -> "Queue a follow-up…"; else -> "Reply, @ a file, / for commands" },
+                    placeholder = when { ended -> "This session has ended"; working -> "Queue a follow-up…"; asksInProse -> "Answer…"; else -> "Reply, @ a file, / for commands" },
                     sendEnabled = canSend, onSend = send,
                     attachments = outgoing.map { it.first }, onRemoveAttachment = { outgoing.removeAt(it) }, onAttach = { attaching = true },
                     above = { if (draft.startsWith("/")) SlashMenu(s.commands, draft) { c -> draft = "/${c.name} " } },
@@ -195,7 +205,7 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit, onSearch: (St
     ) {
         Box(Modifier.fillMaxSize()) {
             when (tab) {
-                "chat" -> ChatTab(s)
+                "chat" -> ChatTab(s, sendNow = if (state.machine?.has(dev.remotecontrol.model.Feature.SEND_NOW) == true) { q -> Store.launch { Store.sendNow(id, q) } } else null)
                 "changes" -> ChangesTab(
                     s, onAsk = { text -> draft = text; tab = "chat" }, onOpen = { diffAt = it },
                     onSendReview = { text -> tab = "chat"; Store.launch { Store.prompt(id, text); Store.clearComments(id) } },

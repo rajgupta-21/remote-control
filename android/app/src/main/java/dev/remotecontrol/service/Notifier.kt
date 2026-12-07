@@ -72,6 +72,12 @@ class Notifier(private val ctx: Context) {
             is Note.Failed -> NotificationCompat.Builder(ctx, Constants.CHANNEL_EVENTS)
                 .setContentTitle("Stopped: ${n.title}")
                 .setContentText(n.message)
+            is Note.Asking -> NotificationCompat.Builder(ctx, Constants.CHANNEL_APPROVAL)
+                .setContentTitle("${n.title} is asking you")
+                .setContentText("Question: ${n.question}")
+                .setStyle(NotificationCompat.BigTextStyle().bigText("Question: ${n.question}"))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             is Note.Cancel -> return
         }
         b.setSmallIcon(R.drawable.ic_stat_rc).setColor(0xFF5B8CFF.toInt()).setAutoCancel(true).setContentIntent(openIntent(n.sessionId))

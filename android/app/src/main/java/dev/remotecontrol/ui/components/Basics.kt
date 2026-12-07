@@ -4,6 +4,7 @@ import dev.remotecontrol.ui.theme.pressScale
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -87,6 +88,7 @@ fun Group(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> 
     Column(modifier.padding(horizontal = Rc.gutter).fillMaxWidth().clip(RoundedCornerShape(Rc.groupRadius)).background(Rc.raised), content = content)
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun GroupItem(
     title: String,
@@ -100,12 +102,16 @@ fun GroupItem(
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
     onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val press = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Row(
         modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.pressScale(press, 0.985f).clickable(press, androidx.compose.material3.ripple(), onClick = onClick) else Modifier)
+            .then(
+                if (onLongClick != null) Modifier.pressScale(press, 0.985f).combinedClickable(press, androidx.compose.material3.ripple(), onLongClick = onLongClick, onClick = onClick ?: {})
+                else if (onClick != null) Modifier.pressScale(press, 0.985f).clickable(press, androidx.compose.material3.ripple(), onClick = onClick) else Modifier,
+            )
             .drawBehind { if (divider) drawLine(Rc.hair, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) }
             .padding(horizontal = Rc.itemPadH, vertical = Rc.itemPadV),
         verticalAlignment = Alignment.CenterVertically,

@@ -23,6 +23,8 @@ data class SessionUi(
     val timeline: List<Item> = emptyList(),
     /** Approvals waiting for an answer, oldest first. */
     val pending: List<PermissionRequest> = emptyList(),
+    /** Agent questions waiting for an answer, oldest first. */
+    val questions: List<Question> = emptyList(),
     /** Follow-ups waiting for the current turn. */
     val queued: Int = 0,
     /** Context window use from the agent's usage updates. */
@@ -46,7 +48,7 @@ sealed interface Item {
     data class UserMsg(override val id: String, val text: String, val attachments: List<AttachmentChip> = emptyList()) : Item
 
     /** A follow-up waiting on the daemon; replaced by the [UserMsg] when it starts. */
-    data class Queued(override val id: String, val text: String) : Item
+    data class Queued(override val id: String, val text: String, val queueId: String? = null) : Item
 
     /**
      * Streaming agent text. Chunks are appended to a shared, append-only buffer and each state keeps
