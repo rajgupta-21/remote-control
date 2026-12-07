@@ -34,11 +34,11 @@ cd daemon && npm install && npm link
 rc install
 ```
 
-`rc install` adds a per-user Windows start-up entry (no admin) that launches a hidden `wsl.exe … rc supervise` at login. That keeps Ubuntu running and restarts the daemon and the tunnel if they stop. While a task runs, a small PowerShell helper keeps Windows awake, and the daemon tries to set the lid action to "do nothing" (restored afterwards). If your company locks power settings, the app shows "keep the lid open".
+`rc install` adds a per-user Windows start-up entry (no admin) that launches a hidden `wsl.exe … rc supervise` at login. That keeps Ubuntu running and restarts the daemon and the tunnel if they stop. While close-lid protection is on (Settings, on by default), a small PowerShell helper keeps Windows awake and the daemon sets the lid action to "do nothing" — restored when you turn it off or the daemon stops. It reads the setting with `powercfg /qh`, because many laptops hide it. If your company locks power settings, the app shows "keep the lid open".
 
 ### Linux (desktop)
 
-Same as WSL without the Windows parts. With systemd, `rc install` creates two user units (`remote-control.service`, `remote-control-tunnel.service`); `loginctl enable-linger $USER` keeps them running when you log out. Without systemd it adds an autostart entry running `rc supervise`. Keep-awake and lid-close use `systemd-inhibit`; if your system refuses the lid part, the app says so.
+Same as WSL without the Windows parts. With systemd, `rc install` creates two user units (`remote-control.service`, `remote-control-tunnel.service`); `loginctl enable-linger $USER` keeps them running when you log out. Without systemd it adds an autostart entry running `rc supervise`. Keep-awake and lid-close use `systemd-inhibit`. Blocking the lid switch needs polkit permission, which a background user service may not get; then Settings says so. To always ignore the lid instead, set `HandleLidSwitch=ignore` (and `HandleLidSwitchExternalPower=ignore`) in `/etc/systemd/logind.conf` and run `sudo systemctl restart systemd-logind` (admin).
 
 ### Windows (no WSL)
 
@@ -104,7 +104,8 @@ Open the app and scan the QR from `rc install` (or run `rc pair` any time). Keep
 | `rc pair` says the tunnel isn't up | `rc status`; check `~/.remote-control/daemon.log`. On macOS/Linux the services restart it within seconds. |
 | App says "Not logged in — run kiro-cli login" | Run `kiro-cli login` (or `claude auth login`) on the computer. |
 | App says "Computer asleep" | It's asleep or offline. Open the lid / wake it. |
-| "Keep the lid open" in the app | Lid-close protection isn't allowed on this machine (no admin on macOS, or locked power settings). Keep the lid open while tasks run. |
+| Settings: "On, but not protected: …" | The text says why. macOS: run `rc install` and allow the lid rule (admin). Linux: polkit refused — see the logind note above. Windows: power settings locked by your company — keep the lid open. |
+| Lid closed, app says "Computer asleep" though protection was on | Check Settings shows "stays reachable". Wi-Fi must stay on with the lid closed: on battery some laptops still drop Wi-Fi; plug in to be sure. |
 | `rc status` warns about many wrong codes | Someone is guessing. Delete `~/.remote-control/config.json`, run `rc install`, and pair again (new token). |
 | Remove everything | `rc uninstall`; on macOS also `sudo rm /etc/sudoers.d/remote-control` if you added the lid rule. |
 

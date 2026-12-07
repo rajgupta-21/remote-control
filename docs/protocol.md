@@ -32,7 +32,7 @@ Wrong token → reply `unauthorized` then close with code 4401. Reply `ok` carri
 
 ```
 Machine        { id, name, os: "mac"|"linux"|"wsl"|"windows", clis: CliInfo[],
-                 awake: { holding: bool, lidProtected: bool, method: "pmset"|"systemd-inhibit"|"powercfg"|null },
+                 awake: { holding: bool, lidProtected: bool, method: "pmset"|"systemd-inhibit"|"powercfg"|null, lidWanted: bool, reason: "protected"|"off"|"idle"|"refused", detail?: string },
                  tunnel: { url: string|null, healthy: bool }, alarm?: true }
 CliInfo        { id: "kiro" | "claude", name: "kiro-cli" | "Claude Code", installed: bool, version?: string, loggedIn?: bool }
 SessionState   "starting" | "working" | "needs_you" | "idle" | "done" | "error" | "ended"
@@ -76,7 +76,7 @@ Images go to the agent as ACP image blocks when it supports them; otherwise they
 | `designDelete` | cwd, artifactId | — |
 | `designShare` | cwd, artifactId, version, hours? (24, max 168) | `{shareId, url, expiresAt}` — read-only link through its own tunnel, works while the computer is on |
 | `designUnshare` | shareId | — |
-| `setLidProtection` | on: boolean | — . Saves the choice (config `lidProtection`, default on) and applies it now; `machine.awake.lidWanted` reports it. `machine.stats` = `{cpu, mem, battery?, charging?, uptimeS}`, re-sent every 15 s while a phone is connected. Off = keep awake only while the lid is open. |
+| `setLidProtection` | on: boolean | — . Saves the choice (config `lidProtection`, default on) and applies it now; `machine.awake.lidWanted` reports it. `machine.stats` = `{cpu, mem, battery?, charging?, uptimeS}`, re-sent every 15 s while a phone is connected. On = stay reachable: kept awake with lid-close protection from daemon start until it stops, not only during turns. Off = keep awake (lid open) only while an agent works. `awake.reason`/`detail` say why the lid isn't protected. |
 | `listWorktrees` | — | `worktrees: {path, cwd, branch, base, repo, title, sessionId?}[]` — worktrees the computer remembers (kept, or from before a restart) whose folder still exists |
 | `finishWorktree` | path, action: `merge`\|`delete` | — . For a worktree with no running session (else `conflict`); same merge rules as `endSession`. |
 | `permission` | sessionId, requestId, optionId | — ; error `conflict` if already answered |
