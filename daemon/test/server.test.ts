@@ -233,7 +233,7 @@ test('hello reply carries os, tunnel and awake method', async () => {
   const r = await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
   assert.equal(r.machine.os, 'mac');
   assert.deepEqual(r.machine.tunnel, { url: 'https://a-b.trycloudflare.com', healthy: true });
-  assert.deepEqual(r.machine.awake, { holding: false, lidProtected: false, lidWanted: true, method: null });
+  assert.deepEqual(r.machine.awake, { holding: false, lidProtected: false, lidWanted: true, method: null, reason: 'refused', detail: "Keeping awake isn't supported on this computer" });
 });
 
 test('broadcastMachine pushes a machine event (used when the tunnel changes)', async () => {

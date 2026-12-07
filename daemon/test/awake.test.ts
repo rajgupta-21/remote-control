@@ -16,31 +16,31 @@ function fakeBackend(delayMs = 0) {
 
 test('init recovers leftovers from a crash', async () => {
   const { b, calls } = fakeBackend();
-  await new Awake(b).init();
+  await new Awake(b, { lid: false }).init();
   assert.deepEqual(calls, ['recover']);
 });
 
 test('set(true) twice engages once', async () => {
   const { b, calls } = fakeBackend();
-  const a = new Awake(b);
+  const a = new Awake(b, { lid: false });
   await a.set(true);
   await a.set(true);
   assert.deepEqual(calls, ['engage']);
-  assert.deepEqual(a.status(), { holding: true, lidProtected: true, lidWanted: true, method: 'pmset' });
+  assert.deepEqual(a.status(), { holding: true, lidProtected: true, lidWanted: false, method: 'pmset', reason: 'off' });
 });
 
-test('set(false) releases and status goes back to idle', async () => {
+test('lid off: set(false) releases and status goes back to idle', async () => {
   const { b, calls } = fakeBackend();
-  const a = new Awake(b);
+  const a = new Awake(b, { lid: false });
   await a.set(true);
   await a.set(false);
   assert.deepEqual(calls, ['engage', 'release']);
-  assert.deepEqual(a.status(), { holding: false, lidProtected: false, lidWanted: true, method: 'pmset' });
+  assert.deepEqual(a.status(), { holding: false, lidProtected: false, lidWanted: false, method: 'pmset', reason: 'off' });
 });
 
 test('racing set(true)/set(false) ends released', async () => {
   const { b, calls } = fakeBackend(15);
-  const a = new Awake(b);
+  const a = new Awake(b, { lid: false });
   await Promise.all([a.set(true), a.set(false)]);
   assert.equal(a.status().holding, false);
   if (calls.includes('engage')) assert.equal(calls.at(-1), 'release');
@@ -54,7 +54,7 @@ test('no backend reports nothing held', async () => {
   const a = new Awake(null);
   await a.init();
   await a.set(true);
-  assert.deepEqual(a.status(), { holding: false, lidProtected: false, lidWanted: true, method: null });
+  assert.deepEqual(a.status(), { holding: false, lidProtected: false, lidWanted: true, method: null, reason: 'refused', detail: 'Keeping awake isn\'t supported on this computer' });
 });
 
 test('lid protection is a choice: open-lid only engages without the lid, and switching re-engages', async () => {
@@ -79,4 +79,86 @@ test('lid protection is a choice: open-lid only engages without the lid, and swi
   await a.setLid(false); // idle: just remembered
   assert.deepEqual(calls, ['engage', 'release', 'engage', 'release']);
   assert.equal(a.status().lidWanted, false);
+});
+
+// ---- stay reachable: the lid switch keeps the computer awake even between turns ----
+
+function lidBackend(result: { holding: boolean; lidProtected: boolean; detail?: string } | null = null) {
+  const calls: string[] = [];
+  const seen: boolean[] = [];
+  const b: AwakeBackend = {
+    method: 'powercfg',
+    recover: async () => { calls.push('recover'); },
+    engage: async (lid = true) => { calls.push('engage'); seen.push(lid); return result ?? { holding: true, lidProtected: lid }; },
+    release: async () => { calls.push('release'); },
+  };
+  return { b, calls, seen };
+}
+
+test('lid on: engages at start-up with no activity', async () => {
+  const { b, calls, seen } = lidBackend();
+  const a = new Awake(b, { lid: true });
+  await a.init();
+  assert.deepEqual(calls, ['recover', 'engage']);
+  assert.deepEqual(seen, [true]);
+  assert.equal(a.status().reason, 'protected');
+});
+
+test('lid on: set(false) after a turn does not release', async () => {
+  const { b, calls } = lidBackend();
+  const a = new Awake(b, { lid: true });
+  await a.init();
+  await a.set(true);
+  await a.set(false);
+  assert.deepEqual(calls, ['recover', 'engage']);
+  assert.equal(a.status().reason, 'protected');
+});
+
+test('switching lid off with no activity releases', async () => {
+  const { b, calls } = lidBackend();
+  const a = new Awake(b, { lid: true });
+  await a.init();
+  await a.setLid(false);
+  assert.equal(calls.at(-1), 'release');
+  assert.deepEqual(a.status(), { holding: false, lidProtected: false, lidWanted: false, method: 'powercfg', reason: 'off' });
+});
+
+test('switching lid on with no activity engages at once', async () => {
+  const { b, calls, seen } = lidBackend();
+  const a = new Awake(b, { lid: false });
+  await a.init();
+  await a.setLid(true);
+  assert.deepEqual(calls, ['recover', 'engage']);
+  assert.deepEqual(seen, [true]);
+  assert.equal(a.status().reason, 'protected');
+});
+
+test('lid off: engages without lid only while active', async () => {
+  const { b, calls, seen } = lidBackend();
+  const a = new Awake(b, { lid: false });
+  await a.init();
+  assert.deepEqual(calls, ['recover']);
+  await a.set(true);
+  assert.deepEqual(seen, [false]);
+  await a.set(false);
+  assert.equal(calls.at(-1), 'release');
+  assert.equal(a.status().reason, 'off');
+});
+
+test('backend refuses lid: reason refused with detail', async () => {
+  const { b } = lidBackend({ holding: true, lidProtected: false, detail: 'no sudo rule' });
+  const a = new Awake(b, { lid: true });
+  await a.init();
+  assert.deepEqual(a.status(), { holding: true, lidProtected: false, lidWanted: true, method: 'powercfg', reason: 'refused', detail: 'no sudo rule' });
+});
+
+test('shutdown releases even while the lid switch is on, and later wishes are ignored', async () => {
+  const { b, calls } = lidBackend();
+  const a = new Awake(b, { lid: true });
+  await a.init();
+  await a.shutdown();
+  assert.equal(calls.at(-1), 'release');
+  await a.set(true);
+  assert.equal(calls.at(-1), 'release');
+  assert.equal(a.status().holding, false);
 });

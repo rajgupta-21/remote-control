@@ -49,7 +49,7 @@ async function start() {
     console.log('[rc] stopping');
     tunnel.stop();
     sessions.endAll();
-    await awake.set(false);
+    await awake.shutdown();
     await server!.close();
     process.exit(code);
   }
