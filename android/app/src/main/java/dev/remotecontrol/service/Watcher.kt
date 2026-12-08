@@ -8,6 +8,7 @@ import dev.remotecontrol.state.Store
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -15,7 +16,6 @@ import kotlinx.coroutines.launch
 /** Process-level observer: posts notifications on state changes and starts/stops [LiveService]. */
 object Watcher {
     private var started = false
-    private val ACTIVE = setOf(SessionState.working, SessionState.needs_you, SessionState.starting)
 
     fun start(ctx: Context) {
         if (started) return
@@ -42,7 +42,18 @@ object Watcher {
             }
         }
         scope.launch {
-            Store.state.map { s -> s.sessions.values.count { it.summary.state in ACTIVE } }.distinctUntilChanged().collect { n -> dev.remotecontrol.data.CrashLog.guard("keep-alive") { LiveService.update(app, n) } }
+            keepAliveCount(Store.state).collect { n -> dev.remotecontrol.data.CrashLog.guard("keep-alive") { LiveService.update(app, n) } }
         }
     }
 }
+
+/**
+ * Active-session count for the keep-alive service, settled: it only changes after staying the same for [settleMs].
+ * On reconnect the daemon replays every missed state change at once (working → idle → working …); without settling,
+ * each flip started and stopped the foreground service within milliseconds.
+ */
+@OptIn(kotlinx.coroutines.FlowPreview::class)
+internal fun keepAliveCount(states: kotlinx.coroutines.flow.Flow<AppState>, settleMs: Long = 1_500): kotlinx.coroutines.flow.Flow<Int> =
+    states.map { s -> s.sessions.values.count { it.summary.state in KEEP_ALIVE } }.distinctUntilChanged().debounce(settleMs).distinctUntilChanged()
+
+private val KEEP_ALIVE = setOf(SessionState.working, SessionState.needs_you, SessionState.starting)
