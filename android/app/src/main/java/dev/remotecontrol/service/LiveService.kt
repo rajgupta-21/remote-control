@@ -21,14 +21,25 @@ class LiveService : Service() {
         val count = intent?.getIntExtra(COUNT, 1) ?: 1
         val type = if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
         try {
-            ServiceCompat.startForeground(this, Constants.NOTIFY_ID_LIVE, Notifier(this).live(count), type)
+            // Every startForegroundService() is a promise to call startForeground() — keep it even when asked to stop.
+            ServiceCompat.startForeground(this, Constants.NOTIFY_ID_LIVE, Notifier(this).live(count.coerceAtLeast(1)), type)
         } catch (e: Exception) {
             // Android 12+ can refuse (app in background, or Android 15's daily dataSync budget used up). Without the
             // foreground promise the system would kill the app, so give up quietly instead.
             dev.remotecontrol.data.CrashLog.record(e, "keep-alive service refused")
             stopSelf()
+            return START_NOT_STICKY
+        }
+        if (count <= 0) {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            stopSelf()
         }
         return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        requested = false
+        super.onDestroy()
     }
 
     /** Android 15 gives dataSync services a daily time budget; stop promptly when it runs out instead of crashing. */
@@ -38,10 +49,20 @@ class LiveService : Service() {
 
     companion object {
         private const val COUNT = "count"
+        /** True from our first startForegroundService() until the service is destroyed. */
+        @Volatile private var requested = false
+
+        internal fun resetForTest() { requested = false }
+
+        /**
+         * Start, update or stop the keep-alive service. Stopping is sent to the service as count 0 rather than
+         * stopService(): stopService() before the service has called startForeground() makes Android kill the app
+         * (ForegroundServiceDidNotStartInTimeException) — which a reconnect's burst of replayed states used to do.
+         */
         fun update(ctx: Context, active: Int) {
-            val i = Intent(ctx, LiveService::class.java).putExtra(COUNT, active)
-            if (active > 0) runCatching { ContextCompat.startForegroundService(ctx, i) }
-            else ctx.stopService(i)
+            if (active <= 0 && !requested) return
+            val i = Intent(ctx, LiveService::class.java).putExtra(COUNT, active.coerceAtLeast(0))
+            runCatching { ContextCompat.startForegroundService(ctx, i) }.onSuccess { requested = true }
         }
     }
 }
