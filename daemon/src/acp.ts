@@ -15,6 +15,9 @@ export type { PermissionReq };
  * One ACP agent process. Wraps the official ACP library's client connection.
  * Events: 'update' (sessionId, update), 'permission' (req, respond), 'exit' (code).
  */
+/** The user's reply to an elicitation (ACP CreateElicitationResponse). */
+export type ElicitationAnswer = { action: 'accept'; content: Record<string, unknown> } | { action: 'decline' } | { action: 'cancel' };
+
 export class AcpAgent extends EventEmitter {
   caps: { loadSession: boolean; raw: any } = { loadSession: false, raw: {} };
   /** The agent accepts image content blocks in prompts. */
@@ -53,6 +56,20 @@ export class AcpAgent extends EventEmitter {
           if (a.listenerCount('permission') === 0) return respond(null);
           a.emit('permission', params as unknown as PermissionReq, respond);
         }),
+      )
+      // Questions with choices (Claude's AskUserQuestion, MCP forms). Without a listener, or for URL mode, cancel.
+      .onRequest(methods.client.elicitation.create, ({ params }) =>
+        new Promise((resolve) => {
+          let done = false;
+          const respond = (r: ElicitationAnswer) => {
+            if (done) return;
+            done = true;
+            resolve(r as any);
+          };
+          const p: any = params;
+          if (p?.mode !== 'form' || a.listenerCount('question') === 0) return respond({ action: 'cancel' });
+          a.emit('question', p, respond);
+        }),
       );
     child.stderr?.on('data', (d: Buffer) => {
       a.errTail = (a.errTail + d.toString('utf8')).slice(-STDERR_TAIL_BYTES);
@@ -73,7 +90,7 @@ export class AcpAgent extends EventEmitter {
     const init: any = await a.guard(
       a.conn.agent.request(methods.agent.initialize, {
         protocolVersion: 1,
-        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, elicitation: { form: {} } },
         clientInfo: CLIENT_INFO,
       } as any),
     );

@@ -73,4 +73,12 @@ class ToolChoiceTest {
         val arr = attachmentsJson(listOf(OutAttachment("image", mime = "image/png", dataB64 = "AAA", name = "s.png"), OutAttachment("file", path = "src/a.ts")))
         assertEquals("""[{"kind":"image","mime":"image/png","dataB64":"AAA","name":"s.png"},{"kind":"file","path":"src/a.ts"}]""", arr.toString())
     }
+
+    @Test fun machineWithoutFeaturesHasNone() {
+        val m = RcJson.decodeFromString(Machine.serializer(), """{"id":"m","name":"Mac"}""")
+        assertEquals(emptyList<String>(), m.features)
+        val n = RcJson.decodeFromString(Machine.serializer(), """{"id":"m","name":"Mac","features":["sendNow","questions"]}""")
+        assertTrue(n.has(Feature.SEND_NOW))
+        assertTrue(!n.has(Feature.LID_TIMEOUT))
+    }
 }

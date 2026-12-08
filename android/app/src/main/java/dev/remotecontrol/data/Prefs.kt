@@ -23,6 +23,7 @@ data class Appearance(val theme: ThemePref = ThemePref.graphite, val textSize: T
 class Prefs(private val ctx: Context) {
     private object K {
         val pairing = stringPreferencesKey("pairing_enc")
+        val computers = stringPreferencesKey("computers_enc")
         val lastProject = stringPreferencesKey("last_project")
         val notifyApproval = booleanPreferencesKey("notify_approval")
         val notifyDone = booleanPreferencesKey("notify_done")
@@ -42,6 +43,18 @@ class Prefs(private val ctx: Context) {
 
     val pairing: Flow<Pairing?> = ctx.store.data.map { p ->
         p[K.pairing]?.let { TokenCipher.decrypt(it) }?.let { runCatching { RcJson.decodeFromString(Pairing.serializer(), it) }.getOrNull() }
+    }
+    /** Every paired computer (encrypted list), with the old single pairing folded in. */
+    val computers: Flow<List<SavedComputer>> = ctx.store.data.map { p ->
+        val list = p[K.computers]?.let { TokenCipher.decrypt(it) }
+            ?.let { runCatching { RcJson.decodeFromString(kotlinx.serialization.builtins.ListSerializer(SavedComputer.serializer()), it) }.getOrNull() }
+            .orEmpty()
+        val legacy = p[K.pairing]?.let { TokenCipher.decrypt(it) }?.let { runCatching { RcJson.decodeFromString(Pairing.serializer(), it) }.getOrNull() }
+        Computers.migrate(list, legacy)
+    }
+    suspend fun saveComputers(list: List<SavedComputer>) = ctx.store.edit {
+        it[K.computers] = TokenCipher.encrypt(RcJson.encodeToString(kotlinx.serialization.builtins.ListSerializer(SavedComputer.serializer()), list))
+        it.remove(K.pairing) // migrated
     }
     val notify: Flow<NotifyPrefs> = ctx.store.data.map { p ->
         NotifyPrefs(p[K.notifyApproval] ?: true, p[K.notifyDone] ?: true, p[K.notifyFail] ?: false, p[K.notifyPreview] ?: false)

@@ -9,6 +9,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performClick
+import org.junit.Assert.assertEquals
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.remotecontrol.model.AskBefore
 import dev.remotecontrol.model.CliInfo
@@ -49,8 +51,18 @@ class NewSessionSheetTest {
     @Test fun typedTaskSurvivesRotation() {
         val restore = androidx.compose.ui.test.junit4.StateRestorationTester(rule)
         restore.setContent { dev.remotecontrol.ui.theme.RcTheme { NewSessionSheet("/p/storefront", clis, "claude", AskBefore.risky, onDismiss = {}, onBrowse = {}, onStarted = {}) } }
-        rule.onNodeWithText("Describe the task…").performTextInput("fix the tax rounding")
+        rule.onNodeWithText("Optional — first message to the agent…").performTextInput("fix the tax rounding")
         restore.emulateSavedInstanceStateRestore()
-        rule.onNodeWithText("fix the tax rounding").assertIsDisplayed()
+        rule.onNodeWithText("fix the tax rounding").assertExists() // restored (the field can sit below the fold of the small test window)
+    }
+
+    @Test fun nameIsSentSeparatelyFromTheTask() {
+        var got: NewSessionArgs? = null
+        rule.smallPhone { NewSessionSheet("/p/storefront", clis, "claude", AskBefore.risky, onDismiss = {}, onBrowse = {}, onStarted = {}, start = { a -> got = a; "s1" }) }
+        rule.onNodeWithTag("session-name").performTextInput("Tax rounding")
+        rule.onNodeWithTag("start-session").performClick()
+        rule.waitUntil(3_000) { got != null }
+        assertEquals("Tax rounding", got!!.title)
+        assertEquals("", got!!.task)
     }
 }

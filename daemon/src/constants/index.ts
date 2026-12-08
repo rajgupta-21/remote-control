@@ -24,6 +24,8 @@ export const TUNNEL_STATE_FILE = 'tunnel.json';
 export const TUNNEL_HEALTH_MS = 60_000;
 export const TUNNEL_FAILS_BEFORE_RESTART = 3;
 export const TUNNEL_FETCH_TIMEOUT_MS = 5_000;
+/** "Tunnel not found" replies before rc tunnel gives up on a quick tunnel Cloudflare has deleted. */
+export const TUNNEL_GONE_BEFORE_RESTART = 3;
 export const CLOUDFLARED_BIN = 'cloudflared';
 export const CLOUDFLARED_RELEASES = 'https://github.com/cloudflare/cloudflared/releases/latest/download/';
 export const RC_BIN_DIRNAME = 'bin';
@@ -79,6 +81,10 @@ export const CLAUDE_ACP_PACKAGE = '@agentclientprotocol/claude-agent-acp';
 
 // Keep-awake
 export const LID_STATE_FILE = 'lid.json';
+/** Minutes the phone may pick for "keep awake after you leave" (0 = always, stored as absent). */
+export const LID_TIMEOUT_CHOICES = [15, 30, 60, 120];
+/** Optional features this daemon offers; the phone shows their UI only when listed. */
+export const FEATURES = ['sendNow', 'lidTimeout', 'newSessionTitle', 'questions'];
 
 // Designs: Tailwind Play CDN, pinned and bundled into each version so designs render offline on the phone
 export const TAILWIND_URL = 'https://cdn.tailwindcss.com/3.4.17';

@@ -306,3 +306,60 @@ test('setLidProtection saves the choice, applies it and reports it in machine', 
   await until(() => c.frames.some((f) => f.type === 'event' && f.event?.kind === 'machine' && f.event.machine?.awake?.lidWanted === false));
   assert.equal((await c.req('setLidProtection', { on: 'yes' })).error?.code, 'bad_request');
 });
+
+test('hello advertises the new features; setLidTimeout accepts only the offered choices', async () => {
+  const { srv, config } = await boot();
+  const c = await connect(srv.port);
+  const r = await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
+  assert.deepEqual([...r.machine.features].sort(), ['lidTimeout', 'newSessionTitle', 'questions', 'sendNow']);
+  assert.equal((await c.req('setLidTimeout', { minutes: 30 })).ok, true);
+  assert.equal(config.lidTimeoutMin, 30);
+  assert.equal((await c.req('setLidTimeout', { minutes: 0 })).ok, true);
+  assert.equal(config.lidTimeoutMin, undefined);
+  assert.equal((await c.req('setLidTimeout', { minutes: 7 })).error.code, 'bad_request');
+  c.ws.terminate();
+  await srv.close();
+});
+
+test('newSession title, sendNow and answerQuestion work over the socket', async () => {
+  const { srv, config, sessions } = await boot();
+  const c = await connect(srv.port);
+  await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
+  const { session } = await c.req('newSession', { cwd: repo(), cli: 'fake', askBefore: 'risky', prompt: 'ask', title: 'Pick a db' });
+  assert.equal(session.title, 'Pick a db');
+  await until(() => events(c).some((f) => f.event.kind === 'question'));
+  const q = events(c).find((f) => f.event.kind === 'question').event.question;
+  const bad = await c.req('answerQuestion', { sessionId: session.id, requestId: q.requestId, action: 'maybe' });
+  assert.equal(bad.error.code, 'bad_request');
+  const ok = await c.req('answerQuestion', { sessionId: session.id, requestId: q.requestId, action: 'accept', values: { question_0: 'Redis' } });
+  assert.equal(ok.ok, true);
+  await until(() => events(c).some((f) => f.event.kind === 'turn_end'));
+  const nf = await c.req('sendNow', { sessionId: session.id, queueId: 'q-nope' });
+  assert.equal(nf.error.code, 'not_found');
+  sessions.endAll();
+  c.ws.terminate();
+  await srv.close();
+});
+
+test('a phone that drops while hello is being answered is not counted as connected', async () => {
+  const home = tempHome();
+  const config = { ...loadConfig(), port: 0 };
+  const sessions = new SessionManager({ adapters: [fakeAdapter], dir: join(home, 'sessions') });
+  const counts: number[] = [];
+  const awake = new (class extends Awake { setClients(n: number) { counts.push(n); return super.setClients(n); } })(null);
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const slow = { ...fakeAdapter, detect: async () => { await gate; return fakeAdapter.detect(); } };
+  const srv = await startServer({ config, sessions, awake, adapters: [slow], os: 'mac', tunnel: () => ({ url: null, healthy: false }) });
+  cleanups.push(() => sessions.endAll(), () => srv.close());
+  const c = await connect(srv.port);
+  c.ws.send(JSON.stringify({ id: 1, type: 'hello', token: config.token, protocol: 2, lastSeq: {} }));
+  await new Promise((r) => setTimeout(r, 50));
+  c.ws.terminate();
+  await c.closed;
+  await new Promise((r) => setTimeout(r, 50));
+  release();
+  await new Promise((r) => setTimeout(r, 100));
+  assert.ok(!counts.includes(1), `counts ${JSON.stringify(counts)}`);
+  await srv.close();
+});

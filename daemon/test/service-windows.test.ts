@@ -11,7 +11,7 @@ test('WSL launch command keeps the distro alive and runs rc supervise with the i
   const s2 = { ...spec, path: '/home/me/.local/bin:/usr/bin:/mnt/c/Program Files/x' };
   assert.equal(
     launchCommand(s2, 'wsl', 'Ubuntu-24.04'),
-    'wsl.exe -d "Ubuntu-24.04" --exec /usr/bin/env "PATH=/home/me/.local/bin:/usr/bin:/mnt/c/Program Files/x" /usr/bin/node /home/me/rc/daemon/bin/rc.ts supervise',
+    'wsl.exe -d Ubuntu-24.04 --exec /usr/bin/env "PATH=/home/me/.local/bin:/usr/bin:/mnt/c/Program Files/x" /usr/bin/node /home/me/rc/daemon/bin/rc.ts supervise',
   );
   assert.throws(() => launchCommand(s2, 'wsl', undefined), /WSL_DISTRO_NAME/);
   assert.equal(launchCommand({ ...spec, node: 'C:\\node\\node.exe', rc: 'C:\\rc\\bin\\rc.ts' }, 'windows', undefined), '"C:\\node\\node.exe" "C:\\rc\\bin\\rc.ts" supervise');
@@ -34,7 +34,7 @@ test('install writes start.vbs, adds the HKCU Run value and starts it now; unins
   });
   assert.equal(s.kind, 'run-key');
   await s.install(spec);
-  assert.match(readFileSync(join(linuxSide, 'remote-control', 'start.vbs'), 'utf8'), /wsl\.exe -d ""Ubuntu"" --exec \/usr\/bin\/env ""PATH=\/usr\/bin""/);
+  assert.match(readFileSync(join(linuxSide, 'remote-control', 'start.vbs'), 'utf8'), /wsl\.exe -d Ubuntu --exec \/usr\/bin\/env ""PATH=\/usr\/bin""/);
   const vbs = 'C:\\Users\\me\\AppData\\Local\\remote-control\\start.vbs';
   assert.deepEqual(runs, [
     `reg.exe add HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run /v RemoteControl /t REG_SZ /d wscript.exe "${vbs}" /f`,

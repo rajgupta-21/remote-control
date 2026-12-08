@@ -86,9 +86,19 @@ fun AppNav(startSession: String? = null) {
     LaunchedEffect(startSession) { startSession?.let { nav.navigate(Routes.session(it)) } }
     LaunchedEffect(error) { if (error != null) { delay(3500); Store.errors.value = null } }
 
-    // Wait for the saved pairing before choosing the first screen, so a paired phone never flashes the scanner.
-    val loaded by remember { Store.prefs.pairing.map { Optional.ofNullable(it) } }.collectAsState(initial = null)
-    val saved = loaded ?: run { Box(Modifier.fillMaxSize().background(Rc.base)); return }
+    // Wait for the saved computers before the first screen, so the picker decision is made once, with real data.
+    val loaded by remember { Store.prefs.computers.map { Optional.of(it) } }.collectAsState(initial = null)
+    loaded ?: run { Box(Modifier.fillMaxSize().background(Rc.base)); return }
+    val computers by Store.computers.collectAsState()
+    val active by Store.active.collectAsState()
+    /** "Choose a computer": offered once per launch, and from the banner / new-session when not connected. */
+    var picker by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        // Decide from the list just read above (Store.computers may not have caught up yet).
+        if (!Store.pickerOffered) { Store.pickerOffered = true; if (loaded!!.get().isNotEmpty() && Store.active.value == null) picker = true }
+    }
+    /** Not connected: choose a saved computer, or pair one if there are none. */
+    val connect: () -> Unit = { if (computers.isEmpty()) nav.navigate(Routes.PAIR) else picker = true }
     // Always open on Home: the app can be explored before (or without) pairing; connect when you choose.
     val start = Routes.HOME
     val open: (String) -> Unit = { id -> scope.launch { nav.navigate(Routes.session(id)) } }
@@ -103,7 +113,7 @@ fun AppNav(startSession: String? = null) {
             val mainRoute = route != Routes.PAIR && route != Routes.PAIR_MANUAL
             val bannerShown = mainRoute && (conn0 is Conn.Unpaired || (conn0 is Conn.Unreachable && !conn0.addressGone))
             if (mainRoute) when {
-                conn0 is Conn.Unpaired -> dev.remotecontrol.ui.components.ConnBanner("Not connected", "Connect a computer", { nav.navigate(Routes.PAIR) }, Modifier.statusBarsPadding())
+                conn0 is Conn.Unpaired -> dev.remotecontrol.ui.components.ConnBanner("Not connected", if (computers.isEmpty()) "Connect a computer" else "Choose", connect, Modifier.statusBarsPadding())
                 conn0 is Conn.Unreachable && !conn0.addressGone -> dev.remotecontrol.ui.components.ConnBanner("Can't reach ${state.machine?.name ?: "your computer"}", "Retry", { Store.reconnect() }, Modifier.statusBarsPadding())
             }
             NavHost(
@@ -115,9 +125,9 @@ fun AppNav(startSession: String? = null) {
                 popEnterTransition = { androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(dev.remotecontrol.ui.theme.Motion.MED, delayMillis = 60)) },
                 popExitTransition = { androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(dev.remotecontrol.ui.theme.Motion.FAST)) + androidx.compose.animation.slideOutVertically(androidx.compose.animation.core.tween(dev.remotecontrol.ui.theme.Motion.MED)) { it / 24 } },
             ) {
-                composable(Routes.HOME) { HomeScreen(state, pickedProject ?: lastProject, lastTool, onOpen = open, onNewSession = { if (state.conn is Conn.Unpaired) nav.navigate(Routes.PAIR) else sheet = true }, onNavigate = go, onSearch = { palette = "" }) }
+                composable(Routes.HOME) { HomeScreen(state, pickedProject ?: lastProject, lastTool, onOpen = open, onNewSession = { if (state.conn is Conn.Unpaired) connect() else sheet = true }, onNavigate = go, onSearch = { palette = "" }) }
                 composable(Routes.DESIGN) { dev.remotecontrol.ui.screens.design.DesignScreen(state, pickedProject ?: lastProject, onNavigate = go, onOpenSession = open) }
-                composable(Routes.SESSIONS) { SessionsScreen(state, onOpen = open, onNew = { if (state.conn is Conn.Unpaired) nav.navigate(Routes.PAIR) else sheet = true }, onNavigate = go) }
+                composable(Routes.SESSIONS) { SessionsScreen(state, onOpen = open, onNew = { if (state.conn is Conn.Unpaired) connect() else sheet = true }, onNavigate = go) }
                 composable(Routes.SETTINGS) {
                     val notify by Store.prefs.notify.collectAsState(initial = dev.remotecontrol.model.NotifyPrefs())
                     val voiceSettings by Store.prefs.voice.collectAsState(initial = dev.remotecontrol.voice.VoiceSettings())
@@ -130,6 +140,9 @@ fun AppNav(startSession: String? = null) {
                         onAskDefault = { v -> Store.launch { Store.prefs.setAskBefore(v.name) } },
                         voice = voiceSettings,
                         onVoice = { v -> Store.launch { Store.prefs.setVoice(v) } },
+                        computers = computers, activeId = active?.id,
+                        onSwitch = { id -> Store.launch { Store.choose(id) } },
+                        onForget = { id -> Store.launch { Store.forget(id) } },
                     )
                 }
                 composable(Routes.SESSION) { e -> SessionScreen(state, e.arguments?.getString("id") ?: "", onBack = { nav.popBackStack() }, onSearch = { palette = it },
@@ -169,6 +182,13 @@ fun AppNav(startSession: String? = null) {
                 }
             })
         }
+        val pickList = computers.ifEmpty { loaded?.get().orEmpty() }
+        if (picker && pickList.isNotEmpty()) dev.remotecontrol.ui.screens.ComputerPicker(
+            computers = pickList, conn = state.conn, activeId = active?.id,
+            onChoose = { id -> Store.launch { Store.choose(id) } },
+            onPairNew = { picker = false; nav.navigate(Routes.PAIR) },
+            onDismiss = { picker = false },
+        )
         if (sheet) NewSessionSheet(
             initialProject = pickedProject ?: lastProject,
             clis = state.machine?.clis.orEmpty(),

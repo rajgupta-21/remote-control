@@ -8,11 +8,13 @@ const RUN_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
 /**
  * What the Run entry starts. In WSL the long-lived wsl.exe also keeps the distro from shutting down.
  * `--exec` starts no login shell, so the install-time PATH (where kiro-cli/claude live) is passed explicitly.
+ * The distro name is left unquoted: when started from wscript, wsl.exe keeps the quotes and fails with
+ * WSL_E_DISTRO_NOT_FOUND. Distro names cannot contain spaces, so no quoting is needed.
  */
 export function launchCommand(s: ServiceSpec, os: OsKind, distro: string | undefined): string {
   if (os === 'wsl') {
     if (!distro) throw new Error('WSL_DISTRO_NAME is not set — run rc install from inside your WSL distro');
-    return `wsl.exe -d "${distro}" --exec /usr/bin/env "PATH=${s.path}" ${s.node} ${s.rc} supervise`;
+    return `wsl.exe -d ${distro} --exec /usr/bin/env "PATH=${s.path}" ${s.node} ${s.rc} supervise`;
   }
   return `"${s.node}" "${s.rc}" supervise`;
 }

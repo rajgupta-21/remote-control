@@ -143,4 +143,20 @@ class ReducerTest {
         st = reduce(st, f(acp("""{"sessionUpdate":"usage_update","used":30000,"size":1000000,"cost":{"amount":0.25,"currency":"USD"}}""")))
         assertEquals(0.25, st.s1().costUsd!!, 1e-9)
     }
+
+    @Test fun queuedItemKeepsItsQueueIdForSendNow() {
+        var st = start()
+        st = reduce(st, f(Event.Queued("also add tests", 1, queueId = "q7")))
+        assertEquals("q7", (st.s1().timeline.last() as Item.Queued).queueId)
+    }
+
+    @Test fun questionsArriveAndLeave() {
+        val q = dev.remotecontrol.model.Question("r1", "Which database?", listOf(dev.remotecontrol.model.QField("q0", "Which database?", options = listOf(dev.remotecontrol.model.QOption("Redis", "Redis")))))
+        var st = start()
+        st = reduce(st, f(Event.Question(q)))
+        st = reduce(st, f(Event.Question(q))) // replayed: no duplicate
+        assertEquals(listOf("r1"), st.s1().questions.map { it.requestId })
+        st = reduce(st, f(Event.QuestionResolved("r1")))
+        assertEquals(0, st.s1().questions.size)
+    }
 }

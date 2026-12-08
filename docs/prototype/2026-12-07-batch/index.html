@@ -1,0 +1,484 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>rc — design prototype (2026-12-07)</title>
+<style>
+  :root {
+    --base:#0E0F12; --raised:#17191E; --raised2:#1F2228; --sunken:#0A0B0D; --hair:#25282F;
+    --text:#ECEDF0; --soft:#9A9DA8; --faint:#5E626D;
+    --accent:#5B8CFF; --accentHi:#8FB0FF; --accentWash:rgba(91,140,255,.14);
+    --amber:#F2B45A; --amberWash:rgba(242,180,90,.13); --mint:#4FD08F; --mintWash:rgba(79,208,143,.12);
+    --coral:#F07272; --scrim:rgba(5,6,8,.6);
+    --ease:cubic-bezier(.4,0,.2,1); --slow:320ms; --med:200ms; --fast:120ms;
+    --gutter:16px;
+  }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; background:var(--base); color:var(--text); font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  button { font:inherit; color:inherit; background:none; border:0; cursor:pointer; padding:0; }
+  input,textarea { font:inherit; color:var(--text); }
+  :focus-visible { outline:2px solid var(--accentHi); outline-offset:2px; border-radius:8px; }
+
+  /* top nav */
+  header { position:sticky; top:0; z-index:20; background:var(--base); border-bottom:1px solid var(--hair); }
+  header h1 { font-size:13px; font-weight:600; color:var(--soft); margin:0; padding:12px var(--gutter) 6px; }
+  nav { display:flex; gap:6px; overflow-x:auto; padding:0 var(--gutter) 10px; scrollbar-width:none; }
+  nav::-webkit-scrollbar { display:none; }
+  nav button { flex:none; padding:7px 12px; border-radius:999px; background:var(--raised); color:var(--soft); font-size:13px; transition:background var(--med) var(--ease), color var(--med) var(--ease); }
+  nav button[aria-selected=true] { background:var(--accentWash); color:var(--accentHi); }
+
+  main { max-width:440px; margin:0 auto; padding:16px var(--gutter) 64px; }
+  section { display:none; }
+  section.on { display:block; animation:enter var(--slow) var(--ease); }
+  @keyframes enter { from { opacity:0; transform:translateY(6px);} to { opacity:1; transform:none; } }
+  .note { color:var(--soft); font-size:12.5px; margin:0 0 14px; }
+  .note b { color:var(--text); font-weight:600; }
+  .demo { display:flex; gap:8px; flex-wrap:wrap; margin:0 0 14px; }
+  .demo button { padding:6px 10px; border:1px solid var(--hair); border-radius:10px; font-size:12px; color:var(--soft); }
+
+  /* phone frame */
+  .phone { position:relative; background:var(--base); border:1px solid var(--hair); border-radius:28px; overflow:hidden; min-height:640px; display:flex; flex-direction:column; }
+  .bar { display:flex; align-items:center; gap:10px; padding:14px var(--gutter) 10px; }
+  .bar .t { font-size:16px; font-weight:600; }
+  .bar .s { font-size:12px; color:var(--soft); }
+  .tabs { display:flex; gap:18px; padding:0 var(--gutter); border-bottom:1px solid var(--hair); font-size:13.5px; color:var(--faint); }
+  .tabs span { padding:8px 0; }
+  .tabs .on { color:var(--text); box-shadow:inset 0 -2px var(--accent); }
+  .body { flex:1; padding:12px var(--gutter); display:flex; flex-direction:column; gap:10px; overflow:auto; }
+  .muted { color:var(--faint); font-size:12.5px; }
+  .tool { color:var(--soft); font-size:13px; display:flex; gap:8px; align-items:center; }
+  .tool i { font-style:normal; font-family:ui-monospace,monospace; color:var(--faint); }
+  .ubub { align-self:flex-end; max-width:78%; background:var(--raised); border-radius:16px 16px 4px 16px; padding:9px 12px; }
+  .composer { margin:8px 12px 12px; display:flex; align-items:center; gap:10px; background:var(--raised); border-radius:22px; padding:10px 10px 10px 16px; }
+  .composer .ph { flex:1; color:var(--faint); transition:color var(--med) var(--ease); }
+  .mic { width:36px; height:36px; border-radius:50%; background:var(--sunken); display:grid; place-items:center; color:var(--accentHi); }
+
+  /* A: sheet + fields */
+  .sheet { background:var(--raised); border-radius:22px 22px 0 0; padding:10px var(--gutter) 18px; }
+  .grab { width:36px; height:4px; border-radius:4px; background:var(--hair); margin:0 auto 12px; }
+  .sheet h2 { font-size:17px; margin:0 0 2px; font-weight:600; }
+  .lbl { font-size:11.5px; color:var(--soft); margin:14px 0 6px; display:flex; gap:6px; align-items:center; }
+  .new { font-size:10px; padding:1px 6px; border-radius:6px; background:var(--accentWash); color:var(--accentHi); }
+  .chips { display:flex; gap:6px; flex-wrap:wrap; }
+  .chip { padding:6px 11px; border-radius:999px; background:var(--raised2); color:var(--soft); font-size:12.5px; }
+  .chip.sel { background:var(--accentWash); color:var(--accentHi); }
+  .field { width:100%; background:var(--sunken); border:1px solid transparent; border-radius:14px; padding:12px; outline:none; transition:border-color var(--med) var(--ease); }
+  .field:focus { border-color:var(--accent); }
+  textarea.field { min-height:78px; resize:none; }
+  .seg { display:flex; background:var(--sunken); border-radius:12px; padding:3px; }
+  .seg button { flex:1; padding:7px 4px; border-radius:9px; font-size:12.5px; color:var(--soft); transition:background var(--med) var(--ease), color var(--med) var(--ease); }
+  .seg button.on { background:var(--raised2); color:var(--text); }
+  .btn { display:block; width:100%; margin-top:18px; padding:13px; border-radius:14px; background:var(--accent); color:#fff; font-weight:600; transition:transform var(--fast) var(--ease), opacity var(--med); }
+  .btn:active { transform:scale(.97); }
+  .btn:disabled { opacity:.4; }
+  .toast { position:absolute; left:50%; bottom:22px; transform:translate(-50%,12px); opacity:0; background:var(--raised2); border:1px solid var(--hair); padding:9px 14px; border-radius:12px; font-size:12.5px; transition:opacity var(--med) var(--ease), transform var(--med) var(--ease); pointer-events:none; white-space:nowrap; }
+  .toast.on { opacity:1; transform:translate(-50%,0); }
+
+  /* B: picker */
+  .home { padding:14px var(--gutter); }
+  .home .who { display:flex; align-items:center; gap:8px; color:var(--soft); font-size:13px; }
+  .dot { width:8px; height:8px; border-radius:50%; background:var(--faint); flex:none; }
+  .dot.ok { background:var(--mint); } .dot.bad { background:var(--amber); }
+  .home h3 { font-size:28px; margin:8px 0 4px; }
+  .banner { display:flex; align-items:center; gap:10px; margin:10px var(--gutter) 0; padding:10px 12px; border-radius:14px; background:var(--amberWash); color:var(--amber); font-size:13px; opacity:0; transform:translateY(-6px); transition:opacity var(--slow) var(--ease), transform var(--slow) var(--ease); }
+  .banner.on { opacity:1; transform:none; }
+  .banner button { margin-left:auto; color:var(--text); font-weight:600; }
+  .scrim { position:absolute; inset:0; background:var(--scrim); opacity:0; pointer-events:none; transition:opacity var(--slow) var(--ease); }
+  .scrim.on { opacity:1; pointer-events:auto; }
+  .bsheet { position:absolute; left:0; right:0; bottom:0; transform:translateY(105%); transition:transform var(--slow) var(--ease); }
+  .bsheet.on { transform:none; }
+  .pc { display:flex; align-items:center; gap:12px; width:100%; text-align:left; background:var(--raised2); border:1px solid transparent; border-radius:16px; padding:12px; margin-top:8px; transition:border-color var(--med) var(--ease), background var(--med) var(--ease), transform var(--fast) var(--ease); }
+  .pc:active { transform:scale(.98); }
+  .pc .ic { width:36px; height:36px; border-radius:10px; background:var(--sunken); display:grid; place-items:center; }
+  .pc .n { font-weight:600; } .pc .m { font-size:12px; color:var(--soft); }
+  .pc .go { margin-left:auto; color:var(--faint); }
+  .pc.busy { border-color:var(--accent); background:var(--accentWash); }
+  .pc.fail { border-color:var(--amber); }
+  .spin { width:16px; height:16px; border:2px solid var(--accentWash); border-top-color:var(--accentHi); border-radius:50%; animation:spin 800ms linear infinite; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  .link { display:block; width:100%; text-align:left; padding:14px 4px 4px; color:var(--accentHi); font-weight:600; }
+  .quiet { display:block; width:100%; padding:12px; color:var(--soft); text-align:center; }
+
+  /* settings */
+  .sect { font-size:11.5px; letter-spacing:.06em; color:var(--faint); margin:18px 4px 6px; text-transform:uppercase; }
+  .group { background:var(--raised); border-radius:16px; overflow:hidden; }
+  .row { display:flex; align-items:center; gap:12px; padding:12px 14px; }
+  .row + .row { border-top:1px solid var(--hair); }
+  .row .tt { font-size:14px; } .row .st { font-size:12px; color:var(--soft); }
+  .row .end { margin-left:auto; display:flex; align-items:center; gap:8px; }
+  .sw { width:42px; height:24px; border-radius:12px; background:var(--raised2); position:relative; transition:background var(--med) var(--ease); flex:none; }
+  .sw::after { content:""; position:absolute; top:3px; left:3px; width:18px; height:18px; border-radius:50%; background:var(--soft); transition:transform var(--med) var(--ease), background var(--med); }
+  .sw.on { background:var(--accent); } .sw.on::after { transform:translateX(18px); background:#fff; }
+  .small { font-size:12px; padding:5px 10px; border-radius:10px; background:var(--raised2); color:var(--text); }
+  .cap { font-size:12px; color:var(--faint); margin:6px 4px 0; }
+  .collapse { display:grid; grid-template-rows:0fr; opacity:0; transition:grid-template-rows var(--slow) var(--ease), opacity var(--slow) var(--ease); }
+  .collapse.on { grid-template-rows:1fr; opacity:1; }
+  .collapse > div { overflow:hidden; }
+
+  /* C: working line */
+  .working { display:flex; align-items:center; gap:8px; font-size:13px; color:var(--soft); padding:4px 0 2px; opacity:0; transform:translateY(6px); transition:opacity var(--slow) var(--ease), transform var(--slow) var(--ease); }
+  .working.on { opacity:1; transform:none; }
+  .working.off { opacity:0; transform:translateY(4px); transition-duration:var(--med); }
+  .glyph { color:var(--accentHi); display:inline-block; animation:breathe 1400ms var(--ease) infinite alternate; }
+  @keyframes breathe { from { opacity:.45; transform:scale(.9) rotate(0deg);} to { opacity:1; transform:scale(1.05) rotate(90deg);} }
+  .verbbox { position:relative; display:inline-grid; overflow:hidden; height:1.45em; transition:width var(--slow) var(--ease); }
+  .verb { grid-area:1/1; color:var(--accentHi); font-weight:600; white-space:nowrap; transition:opacity var(--slow) var(--ease), transform var(--slow) var(--ease); }
+  .verb.out { opacity:0; transform:translateY(-8px); transition-duration:var(--med); }
+  .verb.in { opacity:0; transform:translateY(8px); }
+  .phase { transition:opacity var(--med) var(--ease); }
+  .phase.fade { opacity:0; }
+  .el { font-variant-numeric:tabular-nums; color:var(--faint); }
+
+  /* D: queue */
+  .qwrap { align-self:flex-end; display:flex; flex-direction:column; align-items:flex-end; gap:4px; transition:opacity var(--slow) var(--ease); }
+  .qbub { max-width:78%; background:transparent; border:1px dashed var(--hair); border-radius:16px 16px 4px 16px; padding:9px 12px; color:var(--soft); transition:background var(--slow) var(--ease), border-color var(--slow) var(--ease), color var(--slow); }
+  .qbub.sent { background:var(--raised); border-color:transparent; border-style:solid; color:var(--text); }
+  .qmeta { font-size:11px; color:var(--faint); display:flex; gap:10px; align-items:center; }
+  .sendnow { color:var(--accentHi); font-weight:600; font-size:12px; padding:4px 8px; border-radius:8px; background:var(--accentWash); transition:opacity var(--med); }
+
+  /* E: question card */
+  .qcard { margin:8px 12px 12px; background:var(--raised); border-radius:18px; border-left:3px solid var(--accent); padding:12px 14px; max-height:60vh; overflow:auto; transform:translateY(10px); opacity:0; transition:transform var(--slow) var(--ease), opacity var(--slow) var(--ease); }
+  .qcard.on { transform:none; opacity:1; }
+  .qhead { display:flex; align-items:center; gap:8px; color:var(--accentHi); font-size:12px; font-weight:600; }
+  .qmark { width:20px; height:20px; border-radius:50%; background:var(--accentWash); display:grid; place-items:center; font-size:12px; }
+  .qtext { font-size:15.5px; font-weight:600; margin:8px 0 10px; }
+  .qhint { font-size:11.5px; color:var(--soft); font-weight:400; margin-left:6px; }
+  .qtag { font-size:10.5px; padding:2px 7px; border-radius:6px; background:var(--raised2); color:var(--soft); display:inline-block; margin-top:6px; }
+  .opt { display:flex; gap:10px; width:100%; text-align:left; padding:10px 12px; margin-top:6px; border-radius:12px; border:1px solid var(--hair); transition:border-color var(--med) var(--ease), background var(--med) var(--ease), transform var(--fast) var(--ease); }
+  .opt:active { transform:scale(.985); }
+  .opt.sel { border-color:var(--accent); background:var(--accentWash); }
+  .mark { width:18px; height:18px; flex:none; margin-top:1px; border:2px solid var(--faint); border-radius:50%; position:relative; transition:border-color var(--med); }
+  .mark.box { border-radius:5px; }
+  .opt.sel .mark { border-color:var(--accentHi); }
+  .opt.sel .mark::after { content:""; position:absolute; inset:3px; border-radius:inherit; background:var(--accentHi); }
+  .opt .ol { font-weight:600; } .opt .od { font-size:12px; color:var(--soft); }
+  .other { margin-top:6px; }
+  .qbtns { display:flex; gap:10px; margin-top:14px; position:sticky; bottom:-12px; background:var(--raised); padding:8px 0 4px; }
+  .qbtns .skip { padding:11px 16px; border-radius:12px; color:var(--soft); background:var(--raised2); }
+  .qbtns .btn { margin:0; flex:1; padding:11px; }
+  .callout { border-left:3px solid var(--amber); background:var(--amberWash); border-radius:12px; padding:10px 12px; animation:enter var(--slow) var(--ease); }
+  .callout .h { color:var(--amber); font-size:12px; font-weight:600; display:flex; gap:6px; align-items:center; }
+  .answered { color:var(--mint); font-size:12.5px; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation:none !important; transition:none !important; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>rc · design prototype — tap through each screen</h1>
+  <nav role="tablist">
+    <button role="tab" data-s="a" aria-selected="true">A · Name</button>
+    <button role="tab" data-s="b">B · Computers</button>
+    <button role="tab" data-s="c">C · Working</button>
+    <button role="tab" data-s="d">D · Send now</button>
+    <button role="tab" data-s="e">E · Questions</button>
+    <button role="tab" data-s="f">F · Lid timeout</button>
+    <button role="tab" data-s="g">G · Crash log</button>
+  </nav>
+</header>
+<main>
+
+<!-- A -->
+<section id="a" class="on">
+  <p class="note"><b>New session.</b> Name and Task are separate and both optional. Type a name and press Start.</p>
+  <div class="phone" style="justify-content:flex-end">
+    <div class="sheet">
+      <div class="grab"></div>
+      <h2>New session</h2>
+      <div class="lbl">Project</div>
+      <div class="chips"><span class="chip sel">📁 storefront</span><span class="chip">api</span><span class="chip">Browse</span></div>
+      <div class="lbl">Tool</div>
+      <div class="seg" data-seg><button class="on">Claude Code</button><button>Kiro</button></div>
+      <div class="lbl">Ask before</div>
+      <div class="seg" data-seg><button>Everything</button><button class="on">Risky</button><button>Nothing</button></div>
+      <div class="lbl">Name <span class="new">new</span></div>
+      <input id="aName" class="field" placeholder="Optional — e.g. Fix login bug" maxlength="60">
+      <div class="lbl">Task</div>
+      <textarea id="aTask" class="field" placeholder="Optional — first message to the agent…"></textarea>
+      <button class="btn" id="aStart">Start session</button>
+    </div>
+    <div class="toast" id="aToast"></div>
+  </div>
+</section>
+
+<!-- B -->
+<section id="b">
+  <p class="note"><b>Choose a computer</b> on every fresh launch. Nothing connects until you tap. "Home MacBook" is asleep, so tap it to see the failure state.</p>
+  <div class="demo"><button id="bReplay">↺ Reopen app</button></div>
+  <div class="phone" id="bPhone">
+    <div class="banner" id="bBanner"><span class="dot bad"></span>Not connected<button id="bChoose">Choose ›</button></div>
+    <div class="home">
+      <div class="who"><span class="dot" id="bDot"></span><span id="bWho">Not connected</span></div>
+      <h3>Today</h3>
+      <div class="muted">Nothing running. Describe a task below to start one.</div>
+    </div>
+    <div style="flex:1"></div>
+    <div class="composer"><span class="ph">Pick a project to start…</span><span class="mic">🎤</span></div>
+    <div class="scrim" id="bScrim"></div>
+    <div class="bsheet" id="bSheet">
+      <div class="sheet">
+        <div class="grab"></div>
+        <h2>Choose a computer</h2>
+        <div class="muted">Pick which one to connect to</div>
+        <button class="pc" data-pc="ok"><span class="ic">💻</span><span><div class="n">Work laptop</div><div class="m">Windows · last used 2 h ago</div></span><span class="go">›</span></button>
+        <button class="pc" data-pc="fail"><span class="ic">💻</span><span><div class="n">Home MacBook</div><div class="m">macOS · last used 3 d ago</div></span><span class="go">›</span></button>
+        <button class="link">⊕ Pair a new computer</button>
+        <button class="quiet" id="bLater">Not now</button>
+      </div>
+    </div>
+  </div>
+  <div class="sect">Settings → Computer</div>
+  <div class="group">
+    <div class="row"><span>💻</span><div><div class="tt">Work laptop</div><div class="st">Windows · connected · 42 ms</div></div><span class="end"><span class="dot ok"></span></span></div>
+    <div class="row"><span>💻</span><div><div class="tt">Home MacBook</div><div class="st">macOS · last used 3 d ago</div></div><span class="end"><button class="small">Switch</button></span></div>
+    <div class="row" style="color:var(--accentHi)"><span>⊕</span><div class="tt">Scan a new pairing code</div></div>
+  </div>
+  <div class="cap">Long-press a computer to forget it.</div>
+</section>
+
+<!-- C -->
+<section id="c">
+  <p class="note"><b>Live working line.</b> It runs through the phases automatically: just sent → thinking → running a tool → writing → done.</p>
+  <div class="demo"><button id="cReplay">↺ Send a prompt</button></div>
+  <div class="phone">
+    <div class="bar"><span>‹</span><div><div class="t">storefront</div><div class="s">storefront on main</div></div></div>
+    <div class="tabs"><span class="on">Chat</span><span>Agents</span><span>Changes</span><span>Git</span></div>
+    <div class="body" id="cBody">
+      <div class="ubub">Fix the tax rounding on the checkout page</div>
+      <div id="cStream"></div>
+      <div class="working" id="cLine" aria-live="polite">
+        <span class="glyph">✻</span>
+        <span class="verbbox" id="cVerbBox"><span class="verb" id="cVerb">Pondering…</span></span>
+        <span class="phase" id="cPhase"></span>
+        <span class="el">· <span id="cEl">0s</span></span>
+      </div>
+    </div>
+    <div class="composer"><span class="ph">Queue a follow-up…</span><span class="mic">🎤</span></div>
+  </div>
+</section>
+
+<!-- D -->
+<section id="d">
+  <p class="note"><b>Send now.</b> Stops the current turn, sends this message next, and keeps the rest of the queue in order.</p>
+  <div class="demo"><button id="dReplay">↺ Reset</button></div>
+  <div class="phone">
+    <div class="bar"><span>‹</span><div><div class="t">storefront</div><div class="s">working</div></div></div>
+    <div class="tabs"><span class="on">Chat</span><span>Agents</span><span>Changes</span><span>Git</span></div>
+    <div class="body" id="dBody"></div>
+    <div class="composer"><span class="ph">Queue a follow-up…</span><span class="mic">🎤</span></div>
+  </div>
+</section>
+
+<!-- E -->
+<section id="e">
+  <p class="note"><b>Agent questions.</b> E1 is Claude's question tool, with options you can tap. E2 is a question in plain text, which gets highlighted.</p>
+  <div class="demo"><button id="eSingle">E1 · one question</button><button id="eMulti">E1 · two questions</button><button id="eProse">E2 · plain-text question</button></div>
+  <div class="phone">
+    <div class="bar"><span>‹</span><div><div class="t">storefront</div><div class="s" style="color:var(--amber)">● Asking you</div></div></div>
+    <div class="tabs"><span class="on">Chat</span><span>Agents</span><span>Changes</span><span>Git</span></div>
+    <div class="body" id="eBody"></div>
+    <div id="eBottom"></div>
+  </div>
+</section>
+
+<!-- F -->
+<section id="f">
+  <p class="note"><b>Lid protection timeout.</b> Turn protection on to see the new row. "Simulate timeout" shows the paused state.</p>
+  <div class="demo"><button id="fSim">Simulate timeout</button></div>
+  <div class="sect">Keep awake</div>
+  <div class="group">
+    <div class="row"><div><div class="tt">While tasks are running</div><div class="st">Sleeps normally when nothing is running</div></div></div>
+    <div class="row" id="fLidRow" style="cursor:pointer"><div><div class="tt">Close-lid protection</div><div class="st" id="fSub">On · stays reachable with the lid closed</div></div><span class="end"><span class="sw on" id="fSw"></span></span></div>
+    <div class="collapse on" id="fMore"><div>
+      <div class="row" style="display:block">
+        <div class="tt">Keep awake after you leave <span class="new">new</span></div>
+        <div class="st" style="margin:2px 0 8px">No phone connected and nothing running</div>
+        <div class="seg" data-seg id="fSeg"><button class="on">Always</button><button>15m</button><button>30m</button><button>1h</button><button>2h</button></div>
+      </div>
+    </div></div>
+  </div>
+  <div class="cap" id="fCap">Stays awake as long as rc runs.</div>
+</section>
+
+<!-- G -->
+<section id="g">
+  <p class="note"><b>Crash report.</b> This row only appears after a crash. Tap the row to copy the report, and paste it to Claude.</p>
+  <div class="sect">About</div>
+  <div class="group" id="gGroup">
+    <div class="row"><div class="tt">Remote Control</div><span class="end st">1.4.0</span></div>
+    <div class="row" id="gRow" style="cursor:pointer"><div><div class="tt">Last crash report</div><div class="st">2026-12-07 14:02 UTC · crash on thread main — java.lang.IllegalStateException: … · tap to copy</div></div><span class="end"><button class="small" id="gClear">Clear</button></span></div>
+  </div>
+  <div class="toast" id="gToast" style="position:fixed">Crash report copied</div>
+</section>
+
+</main>
+<script>
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const wait = (ms) => new Promise((r) => setTimeout(r, reduce ? 0 : ms));
+
+// tabs
+$$('nav button').forEach((b) => b.onclick = () => {
+  $$('nav button').forEach((x) => x.setAttribute('aria-selected', x === b));
+  $$('section').forEach((s) => s.classList.toggle('on', s.id === b.dataset.s));
+  b.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
+  window.scrollTo({ top: 0 });
+  ({ b: openPicker, c: runWorking, d: resetQueue, e: () => showQuestion('single') })[b.dataset.s]?.();
+});
+// segmented controls
+$$('[data-seg]').forEach((seg) => $$('button', seg).forEach((b) => b.addEventListener('click', () => { $$('button', seg).forEach((x) => x.classList.toggle('on', x === b)); })));
+function toast(el, text, ms = 1800) { el.textContent = text; el.classList.add('on'); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('on'), ms); }
+
+// A
+$('#aStart').onclick = () => {
+  const n = $('#aName').value.trim(), t = $('#aTask').value.trim();
+  const title = n || (t ? t.slice(0, 60) : 'storefront');
+  toast($('#aToast'), t ? `“${title}” started · task sent` : `“${title}” started · waiting for your first message`, 2600);
+};
+
+// B
+function openPicker() {
+  $('#bBanner').classList.remove('on');
+  $$('.pc').forEach(resetPc);
+  $('#bScrim').classList.add('on'); $('#bSheet').classList.add('on');
+}
+function closePicker() { $('#bScrim').classList.remove('on'); $('#bSheet').classList.remove('on'); }
+function resetPc(p) { p.classList.remove('busy', 'fail'); $('.go', p).innerHTML = '›'; $('.m', p).textContent = p.dataset.pc === 'ok' ? 'Windows · last used 2 h ago' : 'macOS · last used 3 d ago'; }
+$$('.pc').forEach((p) => p.onclick = async () => {
+  resetPc(p); p.classList.add('busy'); $('.go', p).innerHTML = '<span class="spin"></span>'; $('.m', p).textContent = 'Connecting…';
+  await wait(p.dataset.pc === 'ok' ? 1200 : 2200);
+  if (p.dataset.pc === 'ok') {
+    closePicker(); $('#bDot').className = 'dot ok'; $('#bWho').textContent = 'Work laptop';
+  } else {
+    p.classList.remove('busy'); p.classList.add('fail'); $('.go', p).textContent = 'Retry'; $('.m', p).textContent = "Can't reach it — is it asleep?";
+  }
+});
+$('#bLater').onclick = $('#bScrim').onclick = () => { closePicker(); $('#bDot').className = 'dot'; $('#bWho').textContent = 'Not connected'; $('#bBanner').classList.add('on'); };
+$('#bChoose').onclick = openPicker;
+$('#bReplay').onclick = () => { $('#bDot').className = 'dot'; $('#bWho').textContent = 'Not connected'; openPicker(); };
+
+// C
+const VERBS = ['Tinkering', 'Untangling', 'Sketching', 'Brewing', 'Rummaging', 'Pondering', 'Whittling', 'Mulling', 'Noodling on it', 'Sifting', 'Piecing together', 'Tracing', 'Weighing', 'Polishing', 'Stitching', 'Mapping', 'Spelunking', 'Wrangling', 'Distilling', 'Assembling', 'Combing through', 'Calibrating', 'Hatching', 'Simmering', 'Puzzling', 'Shuffling', 'Sorting', 'Tuning', 'Kneading', 'Scribbling', 'Fiddling', 'Charting', 'Unravelling', 'Percolating', 'Juggling', 'Drafting', 'Lining up', 'Gathering', 'Sharpening', 'Composing'];
+let cTimers = [];
+function clearC() { cTimers.forEach(clearInterval); cTimers.forEach(clearTimeout); cTimers = []; }
+function pick(prev) { let v; do { v = VERBS[Math.floor(Math.random() * VERBS.length)]; } while (v === prev); return v + '…'; }
+function swapVerb() {
+  const box = $('#cVerbBox'), old = $('#cVerb');
+  const next = document.createElement('span'); next.className = 'verb in'; next.textContent = pick(old.textContent.replace('…', ''));
+  box.style.width = old.offsetWidth + 'px'; box.appendChild(next);
+  old.classList.add('out'); old.id = '';
+  requestAnimationFrame(() => requestAnimationFrame(() => { next.classList.remove('in'); next.id = 'cVerb'; box.style.width = next.offsetWidth + 'px'; }));
+  setTimeout(() => old.remove(), reduce ? 0 : 340);
+}
+function setPhase(t) { const p = $('#cPhase'); p.classList.add('fade'); setTimeout(() => { p.textContent = t ? '· ' + t : ''; p.classList.remove('fade'); }, reduce ? 0 : 200); }
+async function runWorking() {
+  clearC();
+  const line = $('#cLine'), stream = $('#cStream');
+  stream.innerHTML = ''; setPhase(''); $('#cEl').textContent = '0s';
+  line.className = 'working'; requestAnimationFrame(() => line.classList.add('on'));
+  const t0 = Date.now();
+  cTimers.push(setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); $('#cEl').textContent = s < 60 ? s + 's' : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`; }, 250));
+  cTimers.push(setInterval(swapVerb, 3000));
+  const add = (html, cls) => { const d = document.createElement('div'); d.className = cls; d.innerHTML = html; d.style.animation = 'enter 320ms cubic-bezier(.4,0,.2,1)'; stream.appendChild(d); };
+  const step = (ms, f) => new Promise((r) => cTimers.push(setTimeout(() => { f(); r(); }, ms)));
+  await step(3500, () => { setPhase('thinking'); add('The rounding happens before tax is applied, so cents drift…', 'muted'); });
+  await step(4000, () => { setPhase('Read cart/tax.ts'); add('<i>›_</i> Read cart/tax.ts', 'tool'); });
+  await step(3500, () => { setPhase('Edit cart/tax.ts'); add('<i>✎</i> Edit cart/tax.ts', 'tool'); });
+  await step(3500, () => { setPhase('writing'); add('Fixed: tax is now computed on the unrounded subtotal and rounded once at the end.', ''); });
+  await step(3500, () => { clearC(); line.classList.remove('on'); line.classList.add('off'); });
+}
+$('#cReplay').onclick = runWorking;
+
+// D
+function resetQueue() {
+  $('#dBody').innerHTML = `
+    <div class="ubub">Refactor the checkout form</div>
+    <div class="tool"><i>›_</i> Run Command</div>
+    <div class="working on"><span class="glyph">✻</span><span class="verb" style="position:static">Whittling…</span><span>· Edit Form.tsx</span><span class="el">· 41s</span></div>
+    ${q('also add tests for the form', 1)}${q('and update the README', 2)}`;
+  $$('#dBody .sendnow').forEach((b) => b.onclick = () => sendNow(b.closest('.qwrap')));
+}
+const q = (t, i) => `<div class="qwrap" data-i="${i}"><div class="qbub">${t}</div><div class="qmeta"><span class="qs">Queued · sends after this turn</span><button class="sendnow">⚡ Send now</button></div></div>`;
+async function sendNow(w) {
+  $$('#dBody .sendnow').forEach((b) => { b.disabled = true; b.style.opacity = .35; });
+  $('.qs', w).textContent = 'Stopping current turn…';
+  await wait(1300);
+  const work = $('#dBody .working'); work.classList.remove('on'); work.classList.add('off');
+  await wait(250); work.remove();
+  const body = $('#dBody'); body.insertBefore(w, body.querySelector('.qwrap'));
+  $('.qbub', w).classList.add('sent'); $('.qmeta', w).remove();
+  const nw = document.createElement('div'); nw.className = 'working'; nw.innerHTML = '<span class="glyph">✻</span><span class="verb" style="position:static">Sketching…</span><span class="el">· 1s</span>';
+  w.after(nw); requestAnimationFrame(() => nw.classList.add('on'));
+  $$('#dBody .sendnow').forEach((b) => { b.disabled = false; b.style.opacity = 1; });
+}
+$('#dReplay').onclick = resetQueue;
+
+// E
+const QS = {
+  single: [{ q: 'Which database should the cache use?', multi: false, opts: [['Redis', 'Fast, needs a server'], ['SQLite', 'No server, single machine'], ['In-memory', 'Simplest; lost on restart']] }],
+  multi: [
+    { tag: 'Database', q: 'Which database should the cache use?', multi: false, opts: [['Redis', 'Fast, needs a server'], ['SQLite', 'No server, single machine']] },
+    { tag: 'Checks', q: 'Which checks should run before commit?', multi: true, opts: [['Unit tests', ''], ['Lint', ''], ['E2E', 'Slow — about 4 min']] },
+  ],
+};
+function showQuestion(kind) {
+  const body = $('#eBody'), bottom = $('#eBottom');
+  body.innerHTML = `<div class="ubub">Add caching to the product API</div><div class="tool"><i>›_</i> Read api/products.ts</div><div>I can add a cache layer. A couple of choices first.</div>`;
+  if (kind === 'prose') {
+    body.innerHTML = `<div class="ubub">Update the login flow</div><div class="tool"><i>✎</i> Edit auth/login.ts</div><div>I've updated the login flow and added the tests.</div>
+      <div class="callout"><div class="h">? Waiting for your answer</div><div style="margin-top:4px">Should I also update the API docs?</div></div>`;
+    bottom.innerHTML = `<div class="composer"><span class="ph" style="color:var(--soft)">Answer…</span><span class="mic">🎤</span></div>`;
+    return;
+  }
+  const qs = QS[kind];
+  const picks = qs.map(() => new Set()), other = qs.map(() => '');
+  bottom.innerHTML = `<div class="qcard" id="qc"><div class="qhead"><span class="qmark">?</span>Claude is asking</div>${qs.map((x, i) => `
+      <div style="margin-top:${i ? 14 : 0}px">${x.tag ? `<span class="qtag">${x.tag}</span>` : ''}
+      <div class="qtext">${x.q}${x.multi ? '<span class="qhint">Pick any</span>' : ''}</div>
+      ${x.opts.map(([l, d], j) => `<button class="opt" data-q="${i}" data-o="${j}" role="${x.multi ? 'checkbox' : 'radio'}" aria-checked="false"><span class="mark ${x.multi ? 'box' : ''}"></span><span><div class="ol">${l}</div>${d ? `<div class="od">${d}</div>` : ''}</span></button>`).join('')}
+      <button class="opt" data-q="${i}" data-o="other"><span class="mark ${x.multi ? 'box' : ''}"></span><span class="ol">Other…</span></button>
+      <div class="collapse other" data-other="${i}"><div><input class="field" placeholder="Type your own answer" data-oi="${i}"></div></div></div>`).join('')}
+    <div class="qbtns"><button class="skip" id="qSkip">Skip</button><button class="btn" id="qSend" disabled>Send answer</button></div></div>`;
+  requestAnimationFrame(() => $('#qc').classList.add('on'));
+  const ok = () => qs.every((_, i) => [...picks[i]].some((p) => p !== 'other') || (picks[i].has('other') && other[i].trim()));
+  const sync = () => { $$('.opt', bottom).forEach((b) => { const on = picks[b.dataset.q].has(b.dataset.o); b.classList.toggle('sel', on); b.setAttribute('aria-checked', on); }); qs.forEach((_, i) => $(`[data-other="${i}"]`).classList.toggle('on', picks[i].has('other'))); $('#qSend').disabled = !ok(); };
+  $$('.opt', bottom).forEach((b) => b.onclick = () => {
+    const i = +b.dataset.q, o = b.dataset.o;
+    if (qs[i].multi) picks[i].has(o) ? picks[i].delete(o) : picks[i].add(o); else { picks[i].clear(); picks[i].add(o); }
+    sync(); if (o === 'other' && picks[i].has('other')) setTimeout(() => $(`[data-oi="${i}"]`).focus(), 200);
+  });
+  $$('[data-oi]', bottom).forEach((inp) => inp.oninput = () => { other[+inp.dataset.oi] = inp.value; sync(); });
+  const finish = (text) => { const c = $('#qc'); c.classList.remove('on'); setTimeout(() => { bottom.innerHTML = `<div class="composer"><span class="ph">Reply, @ a file, / for commands</span><span class="mic">🎤</span></div>`; const d = document.createElement('div'); d.className = 'answered'; d.textContent = text; d.style.animation = 'enter 320ms'; body.appendChild(d); }, reduce ? 0 : 320); };
+  $('#qSend').onclick = () => finish('✓ Answered: ' + qs.map((x, i) => [...picks[i]].map((p) => p === 'other' ? other[i].trim() : x.opts[p][0]).join(', ')).join(' · '));
+  $('#qSkip').onclick = () => finish('Skipped, so Claude will decide');
+}
+$('#eSingle').onclick = () => showQuestion('single');
+$('#eMulti').onclick = () => showQuestion('multi');
+$('#eProse').onclick = () => showQuestion('prose');
+
+// F
+let lidOn = true;
+const fCaps = ['Stays awake as long as rc runs.', 'After 15 min with no phone connected and nothing running, the laptop can sleep. Open the lid to reach it again.', 'After 30 min with no phone connected and nothing running, the laptop can sleep. Open the lid to reach it again.', 'After 1 h with no phone connected and nothing running, the laptop can sleep. Open the lid to reach it again.', 'After 2 h with no phone connected and nothing running, the laptop can sleep. Open the lid to reach it again.'];
+$$('#fSeg button').forEach((b, i) => b.addEventListener('click', () => { $('#fCap').textContent = fCaps[i]; $('#fSub').textContent = 'On · stays reachable with the lid closed'; }));
+$('#fLidRow').onclick = () => {
+  lidOn = !lidOn; $('#fSw').classList.toggle('on', lidOn); $('#fMore').classList.toggle('on', lidOn);
+  $('#fSub').textContent = lidOn ? 'On · stays reachable with the lid closed' : "Off · sleeps when the lid closes; runs only while it's open";
+  $('#fCap').style.opacity = lidOn ? 1 : 0;
+};
+$('#fSim').onclick = () => {
+  if (!lidOn) $('#fLidRow').click();
+  const i = $$('#fSeg button').findIndex((b) => b.classList.contains('on'));
+  if (i === 0) $$('#fSeg button')[2].click();
+  const label = $$('#fSeg button').find((b) => b.classList.contains('on')).textContent.replace('m', ' min');
+  $('#fSub').innerHTML = `<span style="color:var(--amber)">Paused · no phone for ${label}.</span> Resumes when you connect.`;
+};
+
+// G
+$('#gRow').onclick = (e) => { if (e.target.id === 'gClear') return; navigator.clipboard?.writeText('2026-12-07 14:02 UTC · crash on thread main\njava.lang.IllegalStateException: example').catch(() => {}); toast($('#gToast'), 'Crash report copied'); };
+$('#gClear').onclick = () => { const r = $('#gRow'); r.style.transition = 'opacity 200ms'; r.style.opacity = 0; setTimeout(() => r.remove(), 200); };
+</script>
+</body>
+</html>

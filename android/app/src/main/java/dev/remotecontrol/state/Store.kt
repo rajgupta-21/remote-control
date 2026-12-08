@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -46,7 +47,7 @@ import okhttp3.OkHttpClient
 
 /** Process-wide state holder. The UI reads [state]; actions call the daemon and the reducer applies events. */
 object Store {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + dev.remotecontrol.data.CrashLog.handler)
     private val _state = MutableStateFlow(AppState())
     val state: StateFlow<AppState> = _state
     lateinit var prefs: Prefs
@@ -62,30 +63,79 @@ object Store {
         client = RcClient(scope, OkHttpClient(), networkUp = {
             cm?.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
         })
+        dev.remotecontrol.data.CrashLog.onCaught = { t -> errors.value = t.message ?: "Something went wrong — see Settings → Last crash" }
+        watchNetwork(cm)
+        scope.launch { prefs.computers.collect { _computers.value = it } }
+        // Connect only to the computer the user chose this launch (never automatically to the last one).
         scope.launch {
-            prefs.pairing.distinctUntilChanged().collect { p ->
-                if (p == null) { client.close(); _state.update { AppState(conn = Conn.Unpaired) } }
-                else client.connect(p) { _state.value.sessions.mapValues { it.value.lastSeq } }
+            var lastId: String? = null
+            _active.collect { p ->
+                // Under the frame lock, so no frame from the old connection lands between the reset and the new connection.
+                frameLock.withLock {
+                    dev.remotecontrol.data.CrashLog.guard("switch computer") {
+                        if (p == null) { client.disconnect(); _state.update { AppState(conn = Conn.Unpaired) }; lastId = null }
+                        else {
+                            if (p.id != lastId) _state.update { AppState(conn = Conn.Connecting) } // another computer: drop the old one's sessions
+                            lastId = p.id
+                            client.connect(p) { _state.value.sessions.mapValues { it.value.lastSeq } }
+                        }
+                    }
+                }
             }
         }
         scope.launch { client.status.collect { c -> _state.update { it.copy(conn = c) } } }
-        scope.launch { client.hellos.collect { h -> onHello(h); refreshUsage() } }
         scope.launch {
-            client.inbound.collect { f ->
-                if (f !is Inbound.EventIn) return@collect
-                when (val e = f.frame.event) {
-                    // the buffers are read by the UI: mutate them on the main thread
-                    is dev.remotecontrol.model.Event.Term -> kotlinx.coroutines.withContext(Dispatchers.Main) { terminals.onData(e.termId, e.offset, e.data) }
-                    is dev.remotecontrol.model.Event.PreviewNet -> { previewNet.tryEmit(e.previewId to e.entry); kotlinx.coroutines.withContext(Dispatchers.Main) { previews.addNet(e.previewId, e.entry) } }
-                    is dev.remotecontrol.model.Event.TermExit -> kotlinx.coroutines.withContext(Dispatchers.Main) { terminals.onExit(e.termId, e.code) }
-                    else -> _state.update { reduce(it, f.frame) }
+            client.hellos.collect { t ->
+                val fresh = frameLock.withLock {
+                    if (t.gen != client.generation) false else { dev.remotecontrol.data.CrashLog.guard("hello") { onHello(t.value) }; true }
                 }
+                if (fresh) refreshUsage()
+            }
+        }
+        scope.launch {
+            client.inbound.collect { t ->
+                val f = t.value
+                if (f !is Inbound.EventIn) return@collect
+                frameLock.withLock { if (t.gen == client.generation) dev.remotecontrol.data.CrashLog.guard("event ${f.frame.event::class.simpleName}") { handleEvent(f) } }
             }
         }
     }
 
+    /** Serialises frame handling with computer switches (see [frameLock]). */
+    private val frameLock = kotlinx.coroutines.sync.Mutex()
+
+    private suspend fun handleEvent(f: Inbound.EventIn) {
+        when (val e = f.frame.event) {
+            // the buffers are read by the UI: mutate them on the main thread
+            is dev.remotecontrol.model.Event.Term -> kotlinx.coroutines.withContext(Dispatchers.Main) { terminals.onData(e.termId, e.offset, e.data) }
+            is dev.remotecontrol.model.Event.PreviewNet -> { previewNet.tryEmit(e.previewId to e.entry); kotlinx.coroutines.withContext(Dispatchers.Main) { previews.addNet(e.previewId, e.entry) } }
+            is dev.remotecontrol.model.Event.TermExit -> kotlinx.coroutines.withContext(Dispatchers.Main) { terminals.onExit(e.termId, e.code) }
+            else -> _state.update { reduce(it, f.frame) }
+        }
+    }
+
+    /** Reconnect as soon as Android switches the phone to another network, instead of waiting for pings to time out. */
+    private fun watchNetwork(cm: android.net.ConnectivityManager?) {
+        cm ?: return
+        var last: android.net.Network? = runCatching { cm.activeNetwork }.getOrNull()
+        runCatching {
+            cm.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: android.net.Network) {
+                    if (network == last) return
+                    val hadOne = last != null
+                    last = network
+                    if (hadOne || _state.value.conn !is Conn.Online) client.networkChanged()
+                }
+                override fun onLost(network: android.net.Network) { if (network == last) last = null }
+            })
+        }.onFailure { dev.remotecontrol.data.CrashLog.record(it, "network watch") }
+    }
+
     private fun onHello(h: HelloOk) {
+        val chosen = _active.value ?: return
+        if (h.machine.id != chosen.id) return // a reply from a computer we already switched away from
         _state.update { mergeHello(it, h) }
+        scope.launch { saveComputers(dev.remotecontrol.data.Computers.touch(_computers.value, h.machine.id, System.currentTimeMillis(), h.machine.os)) }
         scope.launch(Dispatchers.Main) { terminals.onHello(h.terminals); h.terminals.forEach { t -> terminals.requestReplay(t.termId) } }
     }
 
@@ -127,12 +177,39 @@ object Store {
     val newSessionPhotos = androidx.compose.runtime.mutableStateListOf<Pair<dev.remotecontrol.ui.components.AttachmentPreview, OutAttachment>>()
 
     /** Drop the current attempt and dial again now (Reconnect → Try again). */
-    fun reconnect() = scope.launch { prefs.pairing.first()?.let { p -> client.connect(p) { _state.value.sessions.mapValues { it.value.lastSeq } } } }
+    fun reconnect() = scope.launch { _active.value?.let { p -> client.connect(p) { _state.value.sessions.mapValues { it.value.lastSeq } } } }
 
-    // ---- pairing ----
-    suspend fun pair(p: Pairing) = prefs.savePairing(p)
-    suspend fun unpair() = prefs.clearPairing()
-    suspend fun currentPairing(): Pairing? = prefs.pairing.first()
+    // ---- computers ----
+    private val _computers = MutableStateFlow<List<dev.remotecontrol.data.SavedComputer>>(emptyList())
+    /** Every paired computer, most recently used first. */
+    val computers: StateFlow<List<dev.remotecontrol.data.SavedComputer>> = _computers
+    private val _active = MutableStateFlow<Pairing?>(null)
+    /** The computer chosen this launch; null = not connected. */
+    val active: StateFlow<Pairing?> = _active
+    /** The "Choose a computer" sheet is offered once per app launch. */
+    var pickerOffered = false
+
+    private suspend fun saveComputers(list: List<dev.remotecontrol.data.SavedComputer>) { _computers.value = list; prefs.saveComputers(list) }
+
+    /** Connect to a saved computer. */
+    suspend fun choose(id: String) {
+        if (_computers.value.isEmpty()) _computers.value = prefs.computers.first() // startup: the collector may not have run yet
+        val c = _computers.value.firstOrNull { it.pairing.id == id } ?: return
+        saveComputers(dev.remotecontrol.data.Computers.touch(_computers.value, id, System.currentTimeMillis()))
+        if (_active.value == c.pairing) reconnect() else _active.value = c.pairing
+    }
+    /** A freshly scanned code: remember it (replacing that computer's old address) and connect. */
+    suspend fun pair(p: Pairing) {
+        saveComputers(dev.remotecontrol.data.Computers.upsert(_computers.value, p, System.currentTimeMillis()))
+        _active.value = p
+    }
+    suspend fun forget(id: String) {
+        saveComputers(dev.remotecontrol.data.Computers.forget(_computers.value, id))
+        if (_active.value?.id == id) _active.value = null
+    }
+    fun disconnect() { _active.value = null }
+    suspend fun unpair() { _active.value?.id?.let { forget(it) } }
+    suspend fun currentPairing(): Pairing? = _active.value
 
     // ---- requests ----
     private suspend fun <T> call(type: String, s: KSerializer<T>, body: JsonObject = JsonObject(emptyMap()), timeoutMs: Long? = null): T =
@@ -153,12 +230,20 @@ object Store {
         }
     }
 
-    suspend fun newSession(cwd: String, prompt: String?, askBefore: AskBefore = AskBefore.risky, model: String? = null, agent: String? = null, cli: String = "kiro", attachments: List<OutAttachment> = emptyList(), worktree: Boolean = false): SessionSummary {
-        val body = obj("cwd" to cwd, "cli" to cli, "askBefore" to askBefore.name, "prompt" to prompt?.takeIf { it.isNotBlank() }, "model" to model, "agent" to agent, "worktree" to (if (worktree) true else null))
+    suspend fun newSession(cwd: String, prompt: String?, askBefore: AskBefore = AskBefore.risky, model: String? = null, agent: String? = null, cli: String = "kiro", attachments: List<OutAttachment> = emptyList(), worktree: Boolean = false, title: String? = null): SessionSummary {
+        val plan = titlePlan(title, _state.value.machine?.has(dev.remotecontrol.model.Feature.NEW_SESSION_TITLE) == true)
+        val body = obj("cwd" to cwd, "cli" to cli, "askBefore" to askBefore.name, "prompt" to prompt?.takeIf { it.isNotBlank() }, "model" to model, "agent" to agent, "worktree" to (if (worktree) true else null),
+            "title" to (plan as? TitlePlan.InRequest)?.title)
         val r = call("newSession", SessionReply.serializer(), if (attachments.isEmpty()) body else JsonObject(body + ("attachments" to attachmentsJson(attachments))))
         prefs.setLastProject(cwd)
         prefs.setLastTool(cli)
         _state.update { s -> if (r.session.id in s.sessions) s else s.copy(sessions = s.sessions + (r.session.id to SessionUi(r.session))) }
+        if (plan is TitlePlan.RenameAfter) {
+            // The session exists either way; a failed rename only costs the name.
+            return runCatching { renameSession(r.session.id, plan.title) }
+                .onFailure { errors.value = "Started, but couldn't set the name: ${it.message}" }
+                .getOrDefault(r.session)
+        }
         return r.session
     }
     suspend fun prompt(id: String, text: String, attachments: List<OutAttachment> = emptyList()) {
@@ -166,6 +251,13 @@ object Store {
         fire("prompt", if (attachments.isEmpty()) body else JsonObject(body + ("attachments" to attachmentsJson(attachments))))
     }
     suspend fun cancel(id: String) = fire("cancel", obj("sessionId" to id))
+    /** Answer an agent question; [values] null = skip (decline). */
+    suspend fun answerQuestion(id: String, requestId: String, values: JsonObject?) = fire("answerQuestion", buildJsonObject {
+        put("sessionId", id); put("requestId", requestId); put("action", if (values == null) "decline" else "accept")
+        if (values != null) put("values", values)
+    })
+    /** Stop the current turn and send this queued follow-up next; the rest of the queue keeps its order. */
+    suspend fun sendNow(id: String, queueId: String) = fire("sendNow", obj("sessionId" to id, "queueId" to queueId))
     suspend fun listAllSessions(cursor: String? = null, cli: String? = null, state: String? = null) =
         call("listAllSessions", dev.remotecontrol.model.AllSessionsReply.serializer(), obj("cursor" to cursor, "cli" to cli, "state" to state, "limit" to 50))
     suspend fun renameSession(id: String, title: String) = call("renameSession", SessionReply.serializer(), obj("sessionId" to id, "title" to title)).session
@@ -184,6 +276,8 @@ object Store {
     suspend fun designShare(cwd: String, id: String, version: Int, hours: Int = 24) = call("designShare", dev.remotecontrol.model.ShareReply.serializer(), obj("cwd" to cwd, "artifactId" to id, "version" to version, "hours" to hours), timeoutMs = 60_000)
     suspend fun designUnshare(shareId: String) = fire("designUnshare", obj("shareId" to shareId))
     suspend fun setLidProtection(on: Boolean) = fire("setLidProtection", obj("on" to on))
+    /** [minutes]: 0 = always keep awake; else pause lid protection after that long with no phone and nothing running. */
+    suspend fun setLidTimeout(minutes: Int) = fire("setLidTimeout", obj("minutes" to minutes))
     suspend fun listWorktrees() = call("listWorktrees", dev.remotecontrol.model.WorktreesReply.serializer(), obj()).worktrees
     suspend fun finishWorktree(path: String, action: String) = fire("finishWorktree", obj("path" to path, "action" to action))
     suspend fun endSession(id: String, worktree: String? = null) = fire("endSession", obj("sessionId" to id, "worktree" to worktree))

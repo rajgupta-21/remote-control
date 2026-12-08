@@ -42,11 +42,13 @@ private fun applyEvent(u: SessionUi, ev: Event, seq: Long, now: Long): SessionUi
         val base = if (q >= 0) u.timeline.filterIndexed { i, _ -> i != q } else u.timeline
         u.copy(timeline = base + Item.UserMsg("u$seq", ev.text, ev.attachments), lastError = null)
     }
-    is Event.Queued -> u.copy(timeline = u.timeline + Item.Queued("q$seq", ev.text), queued = ev.position)
+    is Event.Queued -> u.copy(timeline = u.timeline + Item.Queued("q$seq", ev.text, ev.queueId), queued = ev.position)
     is Event.QueueCleared -> u.copy(timeline = u.timeline.filterNot { it is Item.Queued }, queued = 0)
     is Event.Acp -> applyAcp(u, ev.update, seq, now)
     is Event.Permission -> if (u.pending.any { it.requestId == ev.request.requestId }) u else u.copy(pending = u.pending + ev.request)
     is Event.PermissionResolved -> u.copy(pending = u.pending.filterNot { it.requestId == ev.requestId })
+    is Event.Question -> if (u.questions.any { it.requestId == ev.question.requestId }) u else u.copy(questions = u.questions + ev.question)
+    is Event.QuestionResolved -> u.copy(questions = u.questions.filterNot { it.requestId == ev.requestId })
     is Event.TurnEnd -> u.copy(activeToolId = null)
     is Event.Changes -> u.copy(changes = ev.files)
     is Event.Error -> u.copy(timeline = u.timeline + Item.Notice("e$seq", ev.message, error = true), lastError = ev.message, activeToolId = null)

@@ -2,7 +2,8 @@ import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { basename, isAbsolute, normalize, relative, sep } from 'node:path';
-import { AcpAgent } from './acp.ts';
+import { AcpAgent, type ElicitationAnswer } from './acp.ts';
+import { parseQuestion, toContent, type Question } from './questions.ts';
 import { EventLog } from './eventlog.ts';
 import { decide, ruleFor } from './policy.ts';
 import * as git from './git.ts';
@@ -58,11 +59,21 @@ type Sess = {
   turn: boolean;
   /** Follow-ups sent while a turn was running; started one by one when it ends. */
   queue: QueuedPrompt[];
+  /** Questions the agent is waiting on (form elicitations), oldest first. */
+  questions: Map<string, { q: Question; req: any; respond: (r: ElicitationAnswer) => void }>;
+  /** Set by sendNow: the turn is being stopped on purpose, so keep the queue whatever the agent replies. */
+  keepQueue?: boolean;
   refreshing: Promise<void>;
   realCwd: string;
 };
 
-type QueuedPrompt = { text: string; attachments?: Attachment[] };
+type QueuedPrompt = { id: string; text: string; attachments?: Attachment[] };
+
+/** A typed name: whitespace collapsed, trimmed, capped; empty → undefined. */
+function cleanTitle(t: string | undefined): string | undefined {
+  const v = t?.replace(/\s+/g, ' ').trim().slice(0, TITLE_MAX_CHARS);
+  return v || undefined;
+}
 
 export class SessionManager extends EventEmitter {
   private readonly adapters: CliAdapter[];
@@ -71,6 +82,7 @@ export class SessionManager extends EventEmitter {
   private readonly endedTtlMs: number;
   private readonly sessions = new Map<string, Sess>();
   private active = false;
+  private queueSeq = 0;
 
   constructor(o: { adapters: CliAdapter[]; dir: string; idleMs?: number; endedTtlMs?: number }) {
     super();
@@ -116,7 +128,7 @@ export class SessionManager extends EventEmitter {
     const s: Sess = {
       summary: {
         id,
-        title: o.prompt ? o.prompt.trim().slice(0, TITLE_MAX_CHARS) : basename(o.cwd),
+        title: cleanTitle(o.title) || (o.prompt ? o.prompt.trim().slice(0, TITLE_MAX_CHARS) : basename(o.cwd)),
         cwd: o.cwd,
         project: basename(o.cwd),
         branch: await git.branch(o.cwd),
@@ -142,6 +154,7 @@ export class SessionManager extends EventEmitter {
       prior: await git.snapshot(o.cwd),
       rules: [],
       pending: new Map(),
+      questions: new Map(),
       tools: new Map(),
       turn: false,
       queue: [],
@@ -176,7 +189,7 @@ export class SessionManager extends EventEmitter {
           askBefore: 'risky', state: 'starting', createdAt: now, updatedAt: now, lastSeq: 0, added: 0, removed: 0, filesChanged: 0, savedId,
         },
         adapter, agent: null, acpId: savedId, log: new EventLog(id, this.dir), touched: new Set(),
-        prior: await git.snapshot(hit.cwd), rules: [], pending: new Map(), tools: new Map(), turn: false, queue: [], refreshing: Promise.resolve(), realCwd: realCwd(hit.cwd),
+        prior: await git.snapshot(hit.cwd), rules: [], pending: new Map(), questions: new Map(), tools: new Map(), turn: false, queue: [], refreshing: Promise.resolve(), realCwd: realCwd(hit.cwd),
       };
       this.sessions.set(id, s);
       this.attach(s, agent);
@@ -189,8 +202,9 @@ export class SessionManager extends EventEmitter {
   async prompt(id: string, text: string, attachments: Attachment[] = [], fromQueue = false): Promise<void> {
     const s = this.must(id);
     if (s.summary.state === 'ended') throw new Error('session ended');
-    if (s.turn) return this.enqueue(s, { text, attachments });
+    if (s.turn) return this.enqueue(s, { id: `q${++this.queueSeq}`, text, attachments });
     s.turn = true; // claim the turn before any await so a second prompt can't race a revive
+    s.keepQueue = false; // a send-now from an earlier turn never applies to this one
     if (!s.agent) {
       try {
         await this.revive(s);
@@ -217,11 +231,21 @@ export class SessionManager extends EventEmitter {
       const r = await agent.prompt(s.acpId, blocks);
       await s.refreshing; // report this turn's file changes before saying it ended
       s.turn = false;
+      s.keepQueue = false;
       this.append(s, { kind: 'turn_end', stopReason: r.stopReason });
       this.setState(s, r.stopReason === 'end_turn' ? 'done' : 'idle');
       this.drain(s);
     } catch (e) {
       s.turn = false;
+      const intentional = s.keepQueue && !!s.agent;
+      s.keepQueue = false;
+      if (intentional) {
+        // sendNow stopped this turn on purpose and the agent answered with an error: carry on with the queue.
+        this.append(s, { kind: 'turn_end', stopReason: 'cancelled' });
+        this.setState(s, 'idle');
+        this.drain(s);
+        return;
+      }
       this.clearQueue(s);
       const now = s.summary.state as SessionState; // may have changed while awaiting (exit handler)
       if (now !== 'error' && now !== 'ended') {
@@ -245,11 +269,38 @@ export class SessionManager extends EventEmitter {
     s.agent?.cancel(s.acpId);
   }
 
+  /**
+   * "Send now": stop the current turn and send this queued follow-up next. The rest of the queue keeps its order
+   * (unlike cancel, which clears it). Waiting approvals and questions are cancelled, as with Stop.
+   */
+  sendNow(id: string, queueId: string): void {
+    const s = this.must(id);
+    const i = s.queue.findIndex((q) => q.id === queueId);
+    if (i < 0) throw new NotFound('queued message not found');
+    const [item] = s.queue.splice(i, 1);
+    s.queue.unshift(item);
+    if (!s.turn) return this.drain(s);
+    s.keepQueue = true;
+    this.cancelPending(s);
+    s.agent?.cancel(s.acpId);
+  }
+
+  /** The user's answer to an agent question; [action] decline = skipped. */
+  answerQuestion(id: string, requestId: string, action: 'accept' | 'decline', values: Record<string, unknown> = {}): void {
+    const s = this.must(id);
+    const w = s.questions.get(requestId);
+    if (!w) throw new ConflictError('question already answered');
+    s.questions.delete(requestId);
+    w.respond(action === 'accept' ? { action: 'accept', content: toContent(w.req, values) } : { action: 'decline' });
+    this.append(s, { kind: 'question_resolved', requestId, action, by: 'phone' });
+    if (s.pending.size === 0 && s.questions.size === 0 && s.turn) this.setState(s, 'working');
+  }
+
   private enqueue(s: Sess, q: QueuedPrompt): void {
     if (s.queue.length >= PROMPT_QUEUE_MAX) throw new ConflictError(`at most ${PROMPT_QUEUE_MAX} follow-ups can wait`);
     s.queue.push(q);
     s.summary.queued = s.queue.length;
-    this.append(s, { kind: 'queued', text: q.text, position: s.queue.length });
+    this.append(s, { kind: 'queued', text: q.text, position: s.queue.length, queueId: q.id });
     this.setState(s, s.summary.state as SessionState); // broadcast the new count
   }
 
@@ -275,6 +326,11 @@ export class SessionManager extends EventEmitter {
       this.append(s, { kind: 'permission_resolved', requestId: rid, optionId: null, by: 'cancel' });
     }
     s.pending.clear();
+    for (const [rid, w] of s.questions) {
+      w.respond({ action: 'cancel' });
+      this.append(s, { kind: 'question_resolved', requestId: rid, action: 'cancel', by: 'cancel' });
+    }
+    s.questions.clear();
   }
 
   /** Rename a live or ended session; the new title is logged so history and search see it. */
@@ -313,7 +369,7 @@ export class SessionManager extends EventEmitter {
     if (opt.kind === 'allow_always') s.rules.push(ruleFor(p.toolKind, p.toolTitle));
     p.respond(optionId);
     this.append(s, { kind: 'permission_resolved', requestId, optionId, by: 'phone' });
-    if (s.pending.size === 0 && s.turn) this.setState(s, 'working');
+    if (s.pending.size === 0 && s.questions.size === 0 && s.turn) this.setState(s, 'working');
   }
 
   async setModel(id: string, v: string): Promise<void> {
@@ -348,7 +404,7 @@ export class SessionManager extends EventEmitter {
 
   private view(s: Sess): SessionSummary {
     const pending = [...s.pending.values()].map((p) => p.req); // Map keeps insertion order: oldest first
-    return { ...s.summary, lastSeq: s.log.lastSeq, pending, pendingPermission: pending[0] };
+    return { ...s.summary, lastSeq: s.log.lastSeq, pending, pendingPermission: pending[0], questions: [...s.questions.values()].map((w) => w.q) };
   }
 
   private append(s: Sess, event: object): number {
@@ -379,7 +435,7 @@ export class SessionManager extends EventEmitter {
   }
 
   private idleOut(s: Sess): void {
-    if (s.turn || s.pending.size) return;
+    if (s.turn || s.pending.size || s.questions.size) return;
     const canLoad = !!s.agent?.caps.loadSession;
     const a = s.agent;
     s.agent = null;
@@ -410,14 +466,14 @@ export class SessionManager extends EventEmitter {
       if (req.sessionId !== s.acpId || s.agent !== agent) return respond(null);
       this.onPermission(s, req, respond);
     });
+    agent.on('question', (req: any, respond: (r: ElicitationAnswer) => void) => {
+      if (req.sessionId !== s.acpId || s.agent !== agent) return respond({ action: 'cancel' });
+      this.onQuestion(s, req, respond);
+    });
     agent.on('exit', () => {
       if (s.agent !== agent) return; // intentional stop
       s.agent = null;
-      for (const [rid, p] of s.pending) {
-        p.respond(null);
-        this.append(s, { kind: 'permission_resolved', requestId: rid, optionId: null, by: 'cancel' });
-      }
-      s.pending.clear();
+      this.cancelPending(s);
       if (s.turn || ACTIVE.includes(s.summary.state)) {
         s.turn = false;
         this.append(s, { kind: 'error', message: 'The coding agent stopped unexpectedly.' });
@@ -463,6 +519,15 @@ export class SessionManager extends EventEmitter {
 
   private rel(s: Sess, p: string | undefined): string | undefined {
     return relInside(s.summary.cwd, p, s.realCwd);
+  }
+
+  private onQuestion(s: Sess, req: any, respond: (r: ElicitationAnswer) => void): void {
+    const requestId = randomUUID();
+    const q = parseQuestion(requestId, req);
+    if (!q) return respond({ action: 'cancel' });
+    s.questions.set(requestId, { q, req, respond });
+    this.append(s, { kind: 'question', question: q });
+    this.setState(s, 'needs_you');
   }
 
   private onPermission(s: Sess, req: PermissionReq, respond: (o: string | null) => void): void {

@@ -5,7 +5,7 @@ import { homedir, hostname } from 'node:os';
 import { join } from 'node:path';
 
 import type { Config } from './types/index.ts';
-import { CONFIG_FILE, DEFAULT_PORT, RC_HOME_DIRNAME } from './constants/index.ts';
+import { CONFIG_FILE, DEFAULT_PORT, LID_TIMEOUT_CHOICES, RC_HOME_DIRNAME } from './constants/index.ts';
 
 export type { Config };
 
@@ -30,6 +30,7 @@ export function loadConfig(): Config {
       port: c.port ?? DEFAULT_PORT,
       recentProjects: c.recentProjects ?? [],
       ...(typeof c.lidProtection === 'boolean' ? { lidProtection: c.lidProtection } : {}),
+      ...(typeof c.lidTimeoutMin === 'number' && LID_TIMEOUT_CHOICES.includes(c.lidTimeoutMin) ? { lidTimeoutMin: c.lidTimeoutMin } : {}),
     };
   }
   const c: Config = {

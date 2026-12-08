@@ -6,6 +6,7 @@
 //   "slow"     -> waits until session/cancel, then stopReason cancelled
 //   "blocks…"  -> replies with the prompt's content block types, e.g. "text,image"
 //   "two"      -> asks two permissions at once (like two sub-agents), replies with both choices
+//   "ask"      -> asks a form question (elicitation/create) and replies "<action>:<content json>"
 import { agent, ndJsonStream, methods } from '@agentclientprotocol/sdk/unstable';
 import { Readable, Writable } from 'node:stream';
 import { writeFileSync } from 'node:fs';
@@ -96,10 +97,22 @@ const app = agent({ name: 'fake' })
       await say('quiet now');
       return { stopReason: 'end_turn' };
     }
+    if (text === 'ask') {
+      const r: any = await client.request(methods.client.elicitation.create, {
+        mode: 'form', sessionId: params.sessionId, message: 'Which database?',
+        requestedSchema: { type: 'object', properties: {
+          question_0: { type: 'string', title: 'Database', oneOf: [{ const: 'Redis', title: 'Redis' }, { const: 'SQLite', title: 'SQLite' }] },
+          question_0_custom: { type: 'string', title: 'Other' },
+        } },
+      } as any);
+      await say(r.action === 'accept' ? `accept:${JSON.stringify(r.content)}` : r.action);
+      return { stopReason: 'end_turn' };
+    }
     if (text === 'crash') {
       setTimeout(() => process.exit(1), 10);
       await new Promise(() => {});
     }
+    if (text === 'fail') throw new Error('model refused');
     if (text === 'slow') {
       await new Promise<void>((r) => (s.cancel = r));
       return { stopReason: 'cancelled' };

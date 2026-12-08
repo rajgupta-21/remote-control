@@ -1,6 +1,10 @@
 package dev.remotecontrol.ui.screens.session
 
 import androidx.compose.foundation.background
+import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.clickable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,25 +48,94 @@ import dev.remotecontrol.ui.theme.RcType
 
 /** The conversation: user bubbles, agent text, one quiet line per tool call, the plan, and queued follow-ups. */
 @Composable
-fun ChatTab(s: SessionUi, modifier: Modifier = Modifier) {
+fun ChatTab(s: SessionUi, modifier: Modifier = Modifier, sendNow: ((queueId: String) -> Unit)? = null) {
+    /** Queued items the user pushed with "Send now", until the daemon starts them. */
+    var pushed by remember { mutableStateOf(emptySet<String>()) }
     val list = rememberLazyListState()
-    val atBottom by remember { derivedStateOf { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index?.let { it >= list.layoutInfo.totalItemsCount - 2 } ?: true } }
+    val noAnim = dev.remotecontrol.ui.components.animationsOff()
+    val rise = with(androidx.compose.ui.platform.LocalDensity.current) { 6.dp.roundToPx() }
+    val settle = with(androidx.compose.ui.platform.LocalDensity.current) { 4.dp.roundToPx() }
+    val working = workingLine(s)
+    // When this turn's working line first appeared (reset per user message), for its elapsed time.
+    val turnKey = s.timeline.lastOrNull { it is Item.UserMsg }?.id
+    val startedAt = remember(turnKey, working != null) { System.currentTimeMillis() }
+
+    // Follow the newest output until the user drags up to read; scrolling back to the end follows again.
+    var follow by remember { mutableStateOf(true) }
+    var dragging by remember { mutableStateOf(false) }
+    LaunchedEffect(list) {
+        list.interactionSource.interactions.collect { i ->
+            when (i) {
+                is androidx.compose.foundation.interaction.DragInteraction.Start -> dragging = true
+                is androidx.compose.foundation.interaction.DragInteraction.Stop, is androidx.compose.foundation.interaction.DragInteraction.Cancel -> dragging = false
+            }
+        }
+    }
+    LaunchedEffect(list) {
+        androidx.compose.runtime.snapshotFlow { list.canScrollForward to dragging }.collect { (more, drag) ->
+            if (!more) follow = true else if (drag) follow = false
+        }
+    }
     val last = s.timeline.lastOrNull()
     val lastKey = last?.let { it.id + ((it as? Item.AgentText)?.length ?: 0) }
-    LaunchedEffect(lastKey) { if (atBottom && s.timeline.isNotEmpty()) list.scrollToItem(s.timeline.lastIndex) }
+    val total = s.timeline.size + 1 // + the working-line slot
+    // Scroll to the very end (offset past the last item is clamped), so a long final message shows its end.
+    LaunchedEffect(lastKey, total, follow, working) { if (follow && s.timeline.isNotEmpty()) list.scrollToItem(total - 1, Int.MAX_VALUE) }
 
     if (s.timeline.isEmpty()) { Box(modifier.fillMaxSize()) { EmptyState("Nothing here yet. Send a message below.") }; return }
-    LazyColumn(modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(horizontal = Rc.gutter, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Box(modifier.fillMaxSize()) {
+    LazyColumn(Modifier.fillMaxSize().testTag("chat-list"), state = list, contentPadding = PaddingValues(horizontal = Rc.gutter, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(s.timeline, key = { it.id }) { item ->
             when (item) {
                 is Item.UserMsg -> UserBubble(item.text, item.attachments)
-                is Item.Queued -> QueuedBubble(item.text)
-                is Item.AgentText -> if (item.thought) Text(item.text, style = RcType.small11_5.copy(color = Rc.faint)) else MarkdownView(item.text)
+                is Item.Queued -> QueuedBubble(
+                    item.text,
+                    onSendNow = item.queueId?.takeIf { sendNow != null && it !in pushed }?.let { q -> { pushed = pushed + q; sendNow!!(q) } },
+                    stopping = item.queueId != null && item.queueId in pushed,
+                )
+                is Item.AgentText -> when {
+                    item.thought -> Text(item.text, style = RcType.small11_5.copy(color = Rc.faint))
+                    item === last && working == null && s.summary.state != SessionState.ended && trailingQuestion(item.text) != null -> {
+                        val q = trailingQuestion(item.text)!!
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item.text.trimEnd().removeSuffix(q).trimEnd().takeIf { it.isNotEmpty() }?.let { MarkdownView(it) }
+                            ProseQuestion(q)
+                        }
+                    }
+                    else -> MarkdownView(item.text)
+                }
                 is Item.Tool -> ToolLine(item, active = item.id == s.activeToolId)
                 is Item.PlanItem -> PlanBlock(item.entries)
                 is Item.Notice -> Text(item.text, style = RcType.small11_5.copy(color = if (item.error) Rc.coral else Rc.soft))
             }
         }
+        item(key = "working") {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = working != null,
+                enter = if (noAnim) androidx.compose.animation.EnterTransition.None else
+                    androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(dev.remotecontrol.ui.theme.Motion.SLOW, easing = androidx.compose.animation.core.FastOutSlowInEasing)) +
+                        androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(dev.remotecontrol.ui.theme.Motion.SLOW, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { rise },
+                exit = if (noAnim) androidx.compose.animation.ExitTransition.None else
+                    androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(dev.remotecontrol.ui.theme.Motion.MED, easing = androidx.compose.animation.core.FastOutSlowInEasing)) +
+                        androidx.compose.animation.slideOutVertically(androidx.compose.animation.core.tween(dev.remotecontrol.ui.theme.Motion.MED, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { settle },
+            ) {
+                // Keep the last shown phase while fading out.
+                val shown = remember { mutableStateOf(Working(null)) }
+                if (working != null) shown.value = working
+                WorkingLine(shown.value, startedAt, noAnim)
+            }
+        }
+    }
+    androidx.compose.animation.AnimatedVisibility(
+        visible = !follow, modifier = Modifier.align(Alignment.BottomEnd).padding(end = Rc.gutter, bottom = 12.dp),
+        enter = androidx.compose.animation.fadeIn(), exit = androidx.compose.animation.fadeOut(),
+    ) {
+        Text(
+            "↓ Latest", style = RcType.label13.copy(color = Rc.accentHi),
+            modifier = Modifier.testTag("jump-latest").clip(RoundedCornerShape(999.dp)).background(Rc.raised2)
+                .clickable { follow = true }.padding(horizontal = 12.dp, vertical = 7.dp),
+        )
+    }
     }
 }
 
@@ -81,11 +154,30 @@ private fun UserBubble(text: String, attachments: List<AttachmentChip>) {
     }
 }
 
+/** A plain-text question the agent ended its turn with, highlighted so it isn't missed. */
 @Composable
-private fun QueuedBubble(text: String) {
+private fun ProseQuestion(q: String) {
+    Column(
+        Modifier.fillMaxWidth().testTag("prose-question").clip(RoundedCornerShape(12.dp)).background(Rc.amberWash)
+            .drawBehind { drawRect(Rc.amber, Offset.Zero, androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height)) }
+            .padding(start = 14.dp, end = 12.dp, top = 9.dp, bottom = 10.dp),
+    ) {
+        Text("? Waiting for your answer", style = RcType.tiny11.copy(color = Rc.amber, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold))
+        Text(q, style = RcType.body13, modifier = Modifier.padding(top = 3.dp))
+    }
+}
+
+@Composable
+private fun QueuedBubble(text: String, onSendNow: (() -> Unit)? = null, stopping: Boolean = false) {
     Column(Modifier.fillMaxWidth().padding(start = 46.dp), horizontalAlignment = Alignment.End) {
         Text(text, style = RcType.body13.copy(color = Rc.soft), modifier = Modifier.widthIn(max = 320.dp).clip(RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp)).background(Rc.sunken).padding(horizontal = 12.dp, vertical = 9.dp))
-        Text("Queued · sends after this turn", style = RcType.tiny11.copy(color = Rc.faint), modifier = Modifier.padding(top = 3.dp, end = 4.dp))
+        Row(Modifier.padding(top = 3.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(if (stopping) "Stopping current turn…" else "Queued · sends after this turn", style = RcType.tiny11.copy(color = Rc.faint))
+            if (onSendNow != null) Text(
+                "Send now", style = RcType.tiny11.copy(color = Rc.accentHi, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
+                modifier = Modifier.testTag("send-now").clip(RoundedCornerShape(8.dp)).background(Rc.accentWash).clickable(onClick = onSendNow).padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
     }
 }
 

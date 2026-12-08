@@ -287,3 +287,69 @@ test('a first prompt that cannot start leaves the session idle with an error, no
   assert.notEqual(m.get(s.id)!.state, 'starting');
   m.end(s.id);
 });
+
+test('a name given at creation is the title, and the task still runs as the first message', async () => {
+  const { m, events, cwd } = setup();
+  const s = await m.create({ cwd, cli: 'fake', askBefore: 'risky', prompt: 'echo hi', title: '  Fix   login  ' });
+  assert.equal(s.title, 'Fix login');
+  await until(() => events.some((e) => e.event.kind === 'turn_end'));
+  assert.ok(events.some((e) => e.event.kind === 'user' && e.event.text === 'echo hi'));
+  m.end(s.id);
+});
+
+test('queued items carry ids; sendNow stops the turn and sends that one next, keeping the rest in order', async () => {
+  const { m, events, cwd } = setup();
+  const s = await m.create({ cwd, cli: 'fake', askBefore: 'risky' });
+  m.prompt(s.id, 'slow').catch(() => {});
+  await until(() => m.get(s.id)!.state === 'working');
+  await m.prompt(s.id, 'echo one');
+  await m.prompt(s.id, 'echo two');
+  const ids = events.filter((e) => e.event.kind === 'queued').map((e) => e.event.queueId);
+  assert.equal(ids.length, 2);
+  assert.ok(ids.every(Boolean) && ids[0] !== ids[1]);
+  m.sendNow(s.id, ids[1]);
+  await until(() => events.filter((e) => e.event.kind === 'turn_end').length === 3);
+  const users = events.filter((e) => e.event.kind === 'user').map((e) => e.event.text);
+  assert.deepEqual(users, ['slow', 'echo two', 'echo one']);
+  assert.ok(!events.some((e) => e.event.kind === 'queue_cleared'));
+  assert.throws(() => m.sendNow(s.id, 'nope'), /queued message not found/);
+  m.end(s.id);
+});
+
+test('an agent question is pending until answered; the answer goes back to the agent', async () => {
+  const { m, events, cwd } = setup();
+  const s = await m.create({ cwd, cli: 'fake', askBefore: 'risky', prompt: 'ask' });
+  await until(() => (m.get(s.id)!.questions?.length ?? 0) === 1);
+  assert.equal(m.get(s.id)!.state, 'needs_you');
+  const q = events.find((e) => e.event.kind === 'question')!.event.question;
+  assert.equal(q.fields[0].options[1].value, 'SQLite');
+  m.answerQuestion(s.id, q.requestId, 'accept', { question_0: 'SQLite' });
+  await until(() => events.some((e) => e.event.kind === 'turn_end'));
+  assert.ok(events.some((e) => e.event.kind === 'question_resolved' && e.event.requestId === q.requestId));
+  assert.ok(events.some((e) => e.event.update?.content?.text === 'accept:{"question_0":"SQLite"}'));
+  assert.equal(m.get(s.id)!.questions?.length, 0);
+  assert.throws(() => m.answerQuestion(s.id, q.requestId, 'accept', {}), /already answered/);
+  m.end(s.id);
+});
+
+test('stopping a turn cancels a waiting question', async () => {
+  const { m, events, cwd } = setup();
+  const s = await m.create({ cwd, cli: 'fake', askBefore: 'risky', prompt: 'ask' });
+  await until(() => (m.get(s.id)!.questions?.length ?? 0) === 1);
+  m.cancel(s.id);
+  await until(() => events.some((e) => e.event.update?.content?.text === 'cancel'));
+  m.end(s.id);
+});
+
+test('a stale send-now flag never makes a later real failure look intentional', async () => {
+  const { m, events, cwd } = setup();
+  const s = await m.create({ cwd, cli: 'fake', askBefore: 'risky' });
+  await until(() => m.get(s.id)!.state === 'idle');
+  (m as any).sessions.get(s.id).keepQueue = true; // what a send-now whose turn died on another path could leave behind
+  const before = events.length;
+  await m.prompt(s.id, 'fail').catch(() => {});
+  await until(() => m.get(s.id)!.state !== 'working');
+  assert.equal(m.get(s.id)!.state, 'error');
+  assert.ok(events.slice(before).some((e) => e.event.kind === 'error'));
+  m.end(s.id);
+});

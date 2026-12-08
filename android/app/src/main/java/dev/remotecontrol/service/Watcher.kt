@@ -22,13 +22,13 @@ object Watcher {
         started = true
         val app = ctx.applicationContext
         val notifier = Notifier(app).also { it.ensureChannels() }
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + dev.remotecontrol.data.CrashLog.handler)
         var prefs = NotifyPrefs()
         scope.launch { Store.prefs.notify.collect { prefs = it } }
         scope.launch {
             var prev: AppState? = null
             Store.state.collect { next ->
-                prev?.let { p -> notificationFor(p, next, prefs).forEach(notifier::post) }
+                prev?.let { p -> notificationFor(p, next, prefs).forEach { n -> dev.remotecontrol.data.CrashLog.guard("notify") { notifier.post(n) } } }
                 prev = next
             }
         }
@@ -38,11 +38,11 @@ object Watcher {
                 if (!prefs.previewErrors) return@collect
                 val port = Store.previewPorts[pid] ?: return@collect
                 val now = System.currentTimeMillis()
-                previewErrorNotice(entry, port, last[pid], now)?.let { last[pid] = now; notifier.previewError(pid, it) }
+                previewErrorNotice(entry, port, last[pid], now)?.let { last[pid] = now; dev.remotecontrol.data.CrashLog.guard("preview notice") { notifier.previewError(pid, it) } }
             }
         }
         scope.launch {
-            Store.state.map { s -> s.sessions.values.count { it.summary.state in ACTIVE } }.distinctUntilChanged().collect { LiveService.update(app, it) }
+            Store.state.map { s -> s.sessions.values.count { it.summary.state in ACTIVE } }.distinctUntilChanged().collect { n -> dev.remotecontrol.data.CrashLog.guard("keep-alive") { LiveService.update(app, n) } }
         }
     }
 }

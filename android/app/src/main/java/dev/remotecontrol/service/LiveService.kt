@@ -20,7 +20,14 @@ class LiveService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val count = intent?.getIntExtra(COUNT, 1) ?: 1
         val type = if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
-        ServiceCompat.startForeground(this, Constants.NOTIFY_ID_LIVE, Notifier(this).live(count), type)
+        try {
+            ServiceCompat.startForeground(this, Constants.NOTIFY_ID_LIVE, Notifier(this).live(count), type)
+        } catch (e: Exception) {
+            // Android 12+ can refuse (app in background, or Android 15's daily dataSync budget used up). Without the
+            // foreground promise the system would kill the app, so give up quietly instead.
+            dev.remotecontrol.data.CrashLog.record(e, "keep-alive service refused")
+            stopSelf()
+        }
         return START_NOT_STICKY
     }
 
