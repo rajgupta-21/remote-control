@@ -105,3 +105,52 @@ test('startFrame picks a frame with no incoming arrow; nextSpot goes to the righ
   assert.deepEqual(P.nextSpot(board.frames), { x: 380, y: 0 });
   assert.deepEqual(P.nextSpot([]), { x: 0, y: 0 });
 });
+
+test('snapFrame: edges and centres of other frames attract, within the threshold only', () => {
+  const frames = [{ id: 'a', x: 0, y: 0, w: 100, h: 100 }, { id: 'b', x: 300, y: 50, w: 100, h: 100 }];
+  const near = P.snapFrame(frames, 'b', 103, 52, 100, 100, 6); // b's left is 3 from a's right edge (100); its top is 2 from a's centre line (50)
+  assert.deepEqual([near.x, near.y], [100, 50]);
+  assert.deepEqual(near.guides, [{ axis: 'x', at: 100 }, { axis: 'y', at: 50 }]);
+  const far = P.snapFrame(frames, 'b', 160, 160, 100, 100, 6);
+  assert.deepEqual([far.x, far.y, far.guides.length], [160, 160, 0]);
+  const alone = P.snapFrame([frames[0]], 'a', 2, 2, 100, 100, 6); // a frame never snaps to itself
+  assert.deepEqual([alone.x, alone.y, alone.guides.length], [2, 2, 0]);
+});
+
+test('zoomAround keeps the chosen point still and clamps the zoom', () => {
+  const v = { x: 100, y: 50, k: 1 };
+  const z = P.zoomAround(v, 2, 300, 250);
+  assert.equal(z.k, 2);
+  assert.equal((300 - z.x) / z.k, (300 - v.x) / v.k); // the world point under (300, 250) did not move
+  assert.equal((250 - z.y) / z.k, (250 - v.y) / v.k);
+  assert.equal(P.zoomAround(v, 99, 0, 0).k, 3);
+  assert.equal(P.zoomAround(v, 0.001, 0, 0).k, 0.05);
+});
+
+test('resizeRect: the opposite corner stays put and the size has a minimum', () => {
+  const r = { x: 100, y: 100, w: 200, h: 200 };
+  assert.deepEqual(P.resizeRect(r, 'se', 50, 20), { x: 100, y: 100, w: 250, h: 220 });
+  assert.deepEqual(P.resizeRect(r, 'nw', 50, 20), { x: 150, y: 120, w: 150, h: 180 });
+  assert.deepEqual(P.resizeRect(r, 'ne', 10, -30), { x: 100, y: 70, w: 210, h: 230 });
+  assert.deepEqual(P.resizeRect(r, 'sw', -500, 0), { x: -400, y: 100, w: 700, h: 200 });
+  const tiny = P.resizeRect(r, 'nw', 500, 500); // dragged past the opposite corner: stops at the minimum, bottom-right stays at (300, 300)
+  assert.deepEqual(tiny, { x: 260, y: 260, w: 40, h: 40 });
+});
+
+test('filterFrames matches titles without regard to case', () => {
+  const frames = [{ title: 'Login' }, { title: 'Home page' }, { title: 'Log out' }];
+  assert.deepEqual(P.filterFrames(frames, 'LOG').map((f: any) => f.title), ['Login', 'Log out']);
+  assert.equal(P.filterFrames(frames, '  ').length, 3);
+  assert.equal(P.filterFrames(frames, 'zzz').length, 0);
+});
+
+test('every element the script looks up by id exists in the markup, and every icon used is defined', () => {
+  const markup = html.slice(0, html.indexOf('<script>'));
+  const ids = new Set([...markup.matchAll(/\bid="([A-Za-z0-9_-]+)"/g)].map((m) => m[1]));
+  const used = [...script.matchAll(/\$\('([A-Za-z0-9_-]+)'\)/g)].map((m) => m[1]!);
+  assert.deepEqual(used.filter((id) => !ids.has(id)), []);
+  const a = script.indexOf('const ICONS = {'), b = script.indexOf('function icon(');
+  const icons = vm.runInNewContext(`(${script.slice(a + 'const ICONS = '.length, b).trim().replace(/;$/, '')})`);
+  const wanted = [...[...markup.matchAll(/data-ic="([a-z]+)"/g)].map((m) => m[1]!), 'phone', 'tablet', 'desktop', 'image', 'design'];
+  assert.deepEqual(wanted.filter((n) => !icons[n]), []);
+});

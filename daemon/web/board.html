@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Board</title>
 <style>
-:root{--bg:#0f1115;--panel:#171a21;--line:#2a2f3a;--text:#e7e9ee;--muted:#9aa3b2;--accent:#5b8cff;--ok:#2fb36d;--warn:#e6a23c;--bad:#e5484d;--paper:#fff;--wire:#8a8f98;--wirefill:#eceef1;--r:8px;--hit:40px}
-@media (prefers-color-scheme: light){:root{--bg:#f3f4f6;--panel:#fff;--line:#d9dce3;--text:#14161a;--muted:#5d6470}}
+:root{--bg:#0f1115;--canvas:#14161b;--panel:#171a21;--panel2:#1e222b;--line:#2a2f3a;--text:#e7e9ee;--muted:#9aa3b2;--accent:#5b8cff;--ok:#2fb36d;--warn:#e6a23c;--bad:#e5484d;--paper:#fff;--wire:#8a8f98;--wirefill:#eceef1;--dot:rgba(255,255,255,.1);--shadow:0 8px 28px rgba(0,0,0,.4);--r:8px;--hit:40px;--top:48px;--lw:0px;--rw:0px}
+@media (prefers-color-scheme: light){:root{--bg:#f3f4f6;--canvas:#e8eaee;--panel:#fff;--panel2:#f4f5f7;--line:#d9dce3;--text:#14161a;--muted:#5d6470;--dot:rgba(0,0,0,.13);--shadow:0 8px 28px rgba(20,22,26,.16)}}
 *{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
 button,input,select,textarea{font:inherit;color:inherit}
 button{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);min-height:36px;padding:6px 12px;cursor:pointer}
@@ -17,16 +17,17 @@ button.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 
 input,select,textarea{background:var(--bg);border:1px solid var(--line);border-radius:var(--r);padding:8px;min-height:36px;width:100%}
 textarea{resize:vertical;min-height:72px}
 label{display:block;font-size:12px;color:var(--muted);margin:8px 0 4px}
-#top{position:fixed;inset:0 0 auto 0;height:52px;display:flex;align-items:center;gap:8px;padding:0 8px;background:var(--panel);border-bottom:1px solid var(--line);z-index:20}
-#title{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0}
-#tools{display:flex;gap:4px}
-#stage{position:fixed;inset:52px 0 0 0;overflow:hidden;touch-action:none;cursor:grab}
+#top{position:fixed;inset:0 0 auto 0;height:var(--top);display:flex;align-items:center;gap:6px;padding:0 8px;background:var(--panel);border-bottom:1px solid var(--line);z-index:20}
+#title{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0;padding:6px 8px;border-radius:6px}
+#title.rename{cursor:text}#title.rename:hover{background:var(--panel2)}
+#stage{position:fixed;inset:var(--top) 0 0 0;overflow:hidden;touch-action:none;cursor:grab;background-color:var(--canvas)}
 #stage.panning{cursor:grabbing}
 #world{position:absolute;left:0;top:0;transform-origin:0 0}
 #links{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
-.frame{position:absolute;background:var(--paper);border-radius:6px;box-shadow:0 1px 3px rgba(0,0,0,.3);outline:2px solid transparent}
+.frame{position:absolute;background:var(--paper);border-radius:4px;box-shadow:0 1px 3px rgba(0,0,0,.3),0 8px 24px rgba(0,0,0,.18);outline:calc(2px*var(--inv,1)) solid transparent}
+.frame:hover{outline-color:color-mix(in srgb,var(--accent) 55%,transparent)}
 .frame.sel{outline-color:var(--accent)}
-.frame .head{position:absolute;left:0;bottom:100%;margin-bottom:6px;display:flex;gap:6px;align-items:center;white-space:nowrap;font-size:13px;color:var(--text);cursor:move;max-width:100%}
+.frame .head{position:absolute;left:0;bottom:100%;margin-bottom:calc(6px*var(--inv,1));display:flex;gap:6px;align-items:center;white-space:nowrap;font-size:13px;color:var(--text);cursor:move;max-width:calc(100%*var(--k,1));transform:scale(var(--inv,1));transform-origin:0 100%}
 .frame .head .t{overflow:hidden;text-overflow:ellipsis;font-weight:600}
 .chip{font-size:11px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
 .chip.approved{color:var(--ok);border-color:var(--ok)}.chip.changes_requested{color:var(--bad);border-color:var(--bad)}.chip.in_review{color:var(--warn);border-color:var(--warn)}
@@ -36,17 +37,26 @@ label{display:block;font-size:12px;color:var(--muted);margin:8px 0 4px}
 .frame .over{position:absolute;inset:0}
 .frame .missing{display:flex;align-items:center;justify-content:center;height:100%;color:#666;font-size:16px;text-align:center;padding:24px}
 .frame img{width:100%;height:100%;object-fit:contain;display:block}
-.frame .rz{position:absolute;right:-10px;bottom:-10px;width:22px;height:22px;border-radius:50%;background:var(--accent);cursor:nwse-resize;display:none}
+.frame .rz{position:absolute;width:calc(10px*var(--inv,1));height:calc(10px*var(--inv,1));background:#fff;border:calc(1.5px*var(--inv,1)) solid var(--accent);border-radius:calc(2px*var(--inv,1));transform:translate(-50%,-50%);display:none;z-index:3}
+.frame .rz::after{content:"";position:absolute;inset:-9px}
+.frame .rz.nw{left:0;top:0;cursor:nwse-resize}.frame .rz.ne{left:100%;top:0;cursor:nesw-resize}.frame .rz.sw{left:0;top:100%;cursor:nesw-resize}.frame .rz.se{left:100%;top:100%;cursor:nwse-resize}
+@media (pointer:coarse){.frame .rz{width:calc(16px*var(--inv,1));height:calc(16px*var(--inv,1))}}
 .frame.sel .rz{display:block}
-.pin{position:absolute;transform:translate(-50%,-100%);min-width:26px;height:26px;border-radius:13px 13px 13px 2px;background:var(--accent);color:#fff;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;padding:0 6px;cursor:pointer;border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.4)}
+.frame .dim{position:absolute;left:0;right:0;top:100%;display:none;justify-content:center;pointer-events:none;margin-top:calc(8px*var(--inv,1))}
+.frame .dim span{transform:scale(var(--inv,1));transform-origin:50% 0;background:var(--accent);color:#fff;font-size:11px;padding:2px 7px;border-radius:4px;white-space:nowrap}
+.frame.sel .dim{display:flex}
+.guide{position:absolute;background:#f0447b;pointer-events:none;z-index:4}
+.guide.x{top:-50000px;height:100000px;width:calc(1px*var(--inv,1))}.guide.y{left:-50000px;width:100000px;height:calc(1px*var(--inv,1))}
+.pin{position:absolute;transform:translate(-50%,-100%) scale(var(--inv,1));transform-origin:50% 100%;min-width:26px;height:26px;border-radius:13px 13px 13px 2px;background:var(--accent);color:#fff;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;padding:0 6px;cursor:pointer;border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.4)}
 .pin.resolved{background:#8a8f98}.pin.moved{background:var(--warn)}
 .cursor{position:absolute;pointer-events:none;font-size:11px;color:#fff;padding:1px 6px;border-radius:4px;white-space:nowrap;transform:translate(8px,8px);z-index:5}
-#panel{position:fixed;right:0;top:52px;bottom:0;width:360px;max-width:100%;background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;z-index:15;transition:transform .18s ease-out}
+#panel{position:fixed;right:0;top:var(--top);bottom:0;width:360px;max-width:100%;background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;z-index:15;transition:transform .18s ease-out}
 #panel.closed{transform:translateX(100%)}
 @media (max-width:720px){#panel{top:auto;left:0;width:auto;height:58%;border-left:0;border-top:1px solid var(--line);border-radius:14px 14px 0 0}#panel.closed{transform:translateY(100%)}}
 @media (prefers-reduced-motion: reduce){#panel{transition:none}}
-#tabs{display:flex;gap:4px;padding:8px;border-bottom:1px solid var(--line);overflow-x:auto}
-#tabs button{flex:none}
+#tabs{display:flex;gap:2px;padding:0 8px;border-bottom:1px solid var(--line);overflow-x:auto}
+#tabs button{flex:none;border:0;border-bottom:2px solid transparent;border-radius:0;background:none;color:var(--muted);min-height:40px}
+#tabs button.on{color:var(--text);border-bottom-color:var(--accent);background:none}
 #pbody{overflow:auto;padding:12px;flex:1}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .row.end{justify-content:flex-end}
@@ -66,27 +76,71 @@ label{display:block;font-size:12px;color:var(--muted);margin:8px 0 4px}
 #compare iframe{border:1px solid var(--line);background:#fff;flex:none}
 #gate{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:var(--bg);z-index:60;padding:16px}
 #gate .box{width:360px;max-width:100%}
-#loading{position:fixed;inset:52px 0 0 0;display:flex;align-items:center;justify-content:center;color:var(--muted);z-index:10}
+#loading{position:fixed;inset:var(--top) 0 0 0;display:flex;align-items:center;justify-content:center;color:var(--muted);z-index:10}
 .edit-tools{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px}
 .layer{display:flex;justify-content:space-between;align-items:center;padding:6px 8px!important;cursor:pointer}
 .layer.sel{border-color:var(--accent)!important}
 .handle{fill:#fff;stroke:#5b8cff;stroke-width:1.5}
+/* icons, toolbar, zoom, frames sidebar, menus */
+svg.ic{flex:none;display:block}
+button.icon svg,#dock button svg{pointer-events:none}
+#dock,#zoom{position:fixed;bottom:16px;display:flex;align-items:center;gap:2px;padding:4px;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);z-index:12}
+#dock{left:calc(var(--lw) + (100vw - var(--lw) - var(--rw)) / 2);transform:translateX(-50%)}
+#zoom{right:calc(var(--rw) + 16px)}
+#dock button,#zoom button{border:0;background:transparent;min-width:40px;min-height:40px;padding:0 6px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center}
+#zoom #zPct{min-width:52px;font-size:12px;font-variant-numeric:tabular-nums}
+#dock button:hover,#zoom button:hover{background:var(--panel2)}
+#dock button.on{background:var(--accent);color:#fff}
+#dock .sep{width:1px;align-self:stretch;background:var(--line);margin:6px 4px}
+@media (max-width:720px){#zoom{display:none}body.sheet #dock{bottom:calc(58% + 12px)}}
+#layers{position:fixed;left:0;top:var(--top);bottom:0;width:232px;background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;z-index:14;transition:transform .18s ease-out}
+#layers.closed{transform:translateX(-100%)}
+@media (max-width:720px){#layers{display:none}}
+@media (prefers-reduced-motion: reduce){#layers{transition:none}}
+.lhead{display:flex;align-items:center;justify-content:space-between;padding:12px 12px 6px}
+.lsearch{padding:0 8px 8px}.lsearch input{min-height:32px;padding:5px 8px}
+#llist{overflow:auto;flex:1;padding-bottom:12px}
+.lrow{display:flex;align-items:center;gap:8px;padding:7px 10px;margin:1px 6px;border-radius:6px;cursor:pointer;color:var(--text)}
+.lrow:hover{background:var(--panel2)}.lrow.sel{background:color-mix(in srgb,var(--accent) 22%,var(--panel))}
+.lrow svg{color:var(--muted)}
+.grow{flex:1;min-width:0}.ell{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sdot{width:8px;height:8px;border-radius:50%;flex:none}
+#pop{position:fixed;display:none;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);padding:4px;z-index:30;min-width:200px}
+#pop .pi{display:flex;gap:10px;align-items:center;width:100%;text-align:left;border:0;background:none;border-radius:6px;padding:8px 10px;min-height:36px}
+#pop .pi:hover{background:var(--panel2)}
+#pop .psep{height:1px;background:var(--line);margin:4px 0}
+kbd{font:11px ui-monospace,Menlo,monospace;background:var(--panel2);border:1px solid var(--line);border-radius:4px;padding:1px 6px;color:var(--muted)}
+#emptyb{position:fixed;left:calc(var(--lw) + (100vw - var(--lw) - var(--rw)) / 2);top:50%;transform:translate(-50%,-50%);text-align:center;display:none;z-index:5;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px 24px;box-shadow:var(--shadow);max-width:min(440px,92vw)}
+#emptyb .row button{display:inline-flex;align-items:center;gap:8px}
+.grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}.grid4 label{margin:0 0 2px}.grid4 input{min-height:30px;padding:4px 6px}
+.srow{display:flex;justify-content:space-between;gap:16px;padding:6px 0;border-bottom:1px solid var(--line)}
 </style>
 </head>
 <body>
 <div id="top">
-  <button class="icon" id="bPanel" title="Show or hide the side panel" aria-label="Panel">☰</button>
+  <button class="icon" id="bLayers" data-ic="layers" title="Show or hide the frames list" aria-label="Frames"></button>
   <div id="title">Board</div>
   <div id="presence" class="row"></div>
-  <div id="tools">
-    <button class="icon on" id="tSelect" title="Select and move (V)" aria-label="Select">⬚</button>
-    <button class="icon" id="tComment" title="Add a comment (C)" aria-label="Comment">💬</button>
-    <button class="icon" id="tLink" title="Draw an arrow between two frames (L)" aria-label="Link">➝</button>
-    <button class="icon" id="tPresent" title="Present (P)" aria-label="Present">▶</button>
-    <button class="icon" id="tFit" title="Fit the board on screen (F)" aria-label="Fit">⤢</button>
-  </div>
+  <button class="primary" id="bShare" style="display:none">Share</button>
+  <button class="icon" id="bHelp" data-ic="help" title="Keyboard shortcuts (?)" aria-label="Shortcuts"></button>
+  <button class="icon" id="bPanel" data-ic="panel" title="Show or hide the side panel" aria-label="Panel"></button>
 </div>
 <div id="stage"><div id="world"><svg id="links"><defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5b8cff"/></marker></defs></svg></div></div>
+<aside id="layers" class="closed" aria-label="Frames"><div class="lhead"><strong>Frames</strong><span class="chip" id="lcount">0</span></div><div class="lsearch"><input id="lq" placeholder="Search frames" aria-label="Search frames"></div><div id="llist"></div></aside>
+<div id="dock" role="toolbar" aria-label="Board tools">
+  <button class="icon on" id="tSelect" data-ic="select" title="Select and move (V)" aria-label="Select"></button>
+  <button class="icon" id="tComment" data-ic="comment" title="Add a comment (C)" aria-label="Comment"></button>
+  <button class="icon" id="tLink" data-ic="arrow" title="Draw an arrow between two frames (L)" aria-label="Arrow"></button>
+  <span class="sep"></span>
+  <button class="icon" id="tAdd" data-ic="plus" title="Add a frame" aria-label="Add a frame"></button>
+  <span class="sep"></span>
+  <button class="icon" id="tFit" data-ic="fit" title="Fit the board on screen (F)" aria-label="Fit"></button>
+  <button class="icon" id="tPresent" data-ic="play" title="Present (P)" aria-label="Present"></button>
+</div>
+<div id="zoom"><button class="icon" id="zOut" data-ic="minus" title="Zoom out (-)" aria-label="Zoom out"></button><button id="zPct" title="Zoom options" aria-label="Zoom level">50%</button><button class="icon" id="zIn" data-ic="plus" title="Zoom in (+)" aria-label="Zoom in"></button></div>
+<div id="emptyb"></div>
+<div id="pop" role="menu"></div>
+<input type="file" id="imgIn" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
 <div id="loading">Loading the board…</div>
 <aside id="panel" class="closed" aria-label="Board panel"><div id="tabs"></div><div id="pbody"></div></aside>
 <div id="toast" role="status" aria-live="polite"></div>
@@ -197,7 +251,44 @@ const Pure = (() => {
   }
   /** Where a new frame goes: to the right of everything. */
   function nextSpot(frames) { const b = bounds(frames); return frames.length ? { x: b.x + b.w + 80, y: b.y } : { x: 0, y: 0 }; }
-  return { snap, moveNodes, resizeNode, align, group, ungroup, duplicate, history, srcdoc, startFrame, bounds, nextSpot };
+  /**
+   * Snaps a moving frame's left/centre/right and top/middle/bottom to the same lines of the other frames, within
+   * [th] world units. Returns the new x, y and the lines to draw as guides.
+   */
+  function snapFrame(frames, id, x, y, w, h, th) {
+    const xs = [], ys = [];
+    for (const f of frames) { if (f.id === id) continue; xs.push(f.x, f.x + f.w / 2, f.x + f.w); ys.push(f.y, f.y + f.h / 2, f.y + f.h); }
+    const best = (lines, lo, size) => {
+      let shift = 0, at = null, d = th + 1;
+      for (const off of [0, size / 2, size]) for (const c of lines) { const dd = c - (lo + off); if (Math.abs(dd) <= th && Math.abs(dd) < d) { d = Math.abs(dd); shift = dd; at = c; } }
+      return { shift, at };
+    };
+    const bx = best(xs, x, w), by = best(ys, y, h);
+    const guides = [];
+    if (bx.at !== null) guides.push({ axis: 'x', at: bx.at });
+    if (by.at !== null) guides.push({ axis: 'y', at: by.at });
+    return { x: x + bx.shift, y: y + by.shift, guides };
+  }
+  /** The view after zooming to [k] while the point (cx, cy) stays where it is on screen. */
+  function zoomAround(view, k, cx, cy) {
+    const nk = Math.min(3, Math.max(0.05, k));
+    return { k: nk, x: cx - (cx - view.x) * (nk / view.k), y: cy - (cy - view.y) * (nk / view.k) };
+  }
+  /** A rectangle dragged by one of its corners: 'nw', 'ne', 'sw' or 'se'. The opposite corner stays put. */
+  function resizeRect(r, corner, dx, dy, min = 40) {
+    let { x, y, w, h } = r;
+    if (corner.includes('e')) w = Math.max(min, r.w + dx);
+    if (corner.includes('w')) { w = Math.max(min, r.w - dx); x = r.x + r.w - w; }
+    if (corner.includes('s')) h = Math.max(min, r.h + dy);
+    if (corner.includes('n')) { h = Math.max(min, r.h - dy); y = r.y + r.h - h; }
+    return { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) };
+  }
+  /** Frames whose title contains [q] (ignoring case); everything when [q] is empty. */
+  function filterFrames(frames, q) {
+    const t = String(q || '').trim().toLowerCase();
+    return t ? frames.filter((f) => String(f.title).toLowerCase().includes(t)) : frames;
+  }
+  return { snap, moveNodes, resizeNode, align, group, ungroup, duplicate, history, srcdoc, startFrame, bounds, nextSpot, snapFrame, zoomAround, resizeRect, filterFrames };
 })();
 if (typeof module !== 'undefined') module.exports = Pure;
 
@@ -291,6 +382,43 @@ function modal(build) {
 $('modal').addEventListener('click', (e) => { if (e.target === $('modal')) $('modal').style.display = 'none'; });
 const ago = (iso) => { const d = (Date.now() - new Date(iso).getTime()) / 60000; return d < 1 ? 'just now' : d < 60 ? `${Math.floor(d)} min ago` : d < 1440 ? `${Math.floor(d / 60)} h ago` : new Date(iso).toLocaleDateString(); };
 const uid = () => Math.random().toString(16).slice(2, 10);
+/** Line icons, 24 x 24. Each entry is a list of SVG path strings. */
+const ICONS = {
+  select: ['M5 3l14 7-6 2-2 6z'], comment: ['M4 5h16v11H9l-5 4z'], arrow: ['M5 12h14', 'M13 6l6 6-6 6'],
+  plus: ['M12 5v14', 'M5 12h14'], minus: ['M5 12h14'], play: ['M7 5l12 7-12 7z'],
+  fit: ['M4 9V4h5', 'M20 9V4h-5', 'M4 15v5h5', 'M20 15v5h-5'], layers: ['M12 3l9 5-9 5-9-5z', 'M3 13l9 5 9-5'],
+  panel: ['M4 5h16v14H4z', 'M15 5v14'], help: ['M9.5 9a2.5 2.5 0 115 0c0 1.5-2.5 2-2.5 4', 'M12 17v.5'],
+  phone: ['M8 3h8a1 1 0 011 1v16a1 1 0 01-1 1H8a1 1 0 01-1-1V4a1 1 0 011-1z', 'M11 18h2'],
+  tablet: ['M6 3h12a1 1 0 011 1v16a1 1 0 01-1 1H6a1 1 0 01-1-1V4a1 1 0 011-1z', 'M11 18h2'],
+  desktop: ['M3 5h18v11H3z', 'M8 20h8', 'M12 16v4'], image: ['M4 5h16v14H4z', 'M4 15l5-5 4 4 3-3 4 4'],
+  design: ['M4 4h7v7H4z', 'M13 4h7v7h-7z', 'M4 13h7v7H4z', 'M13 13h7v7h-7z'],
+};
+function icon(name, size = 18) {
+  const svg = s('svg', { class: 'ic', viewBox: '0 0 24 24', width: size, height: size, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' });
+  for (const d of ICONS[name] || []) svg.append(s('path', { d }));
+  return svg;
+}
+function mountIcons() { document.querySelectorAll('[data-ic]').forEach((b) => b.prepend(icon(b.dataset.ic))); }
+let popClose = null;
+/** A small menu next to [anchor]. Items are {label, icon?, hint?, run} or '-' for a divider. Tapping the anchor again closes it. */
+function popMenu(anchor, items) {
+  const wasOpen = popClose && $('pop').dataset.anchor === anchor.id;
+  if (popClose) popClose();
+  if (wasOpen) return;
+  const pop = $('pop'); pop.replaceChildren(); pop.dataset.anchor = anchor.id;
+  const away = (e) => { if (!pop.contains(e.target) && !anchor.contains(e.target)) close(); };
+  const close = () => { pop.style.display = 'none'; document.removeEventListener('pointerdown', away, true); popClose = null; };
+  popClose = close;
+  for (const it of items) {
+    if (it === '-') { pop.append(el('div', { class: 'psep' })); continue; }
+    pop.append(el('button', { class: 'pi', role: 'menuitem', onclick: () => { close(); it.run(); } }, it.icon ? icon(it.icon, 16) : null, el('span', { class: 'grow', text: it.label }), it.hint ? el('kbd', { text: it.hint }) : null));
+  }
+  pop.style.display = 'block';
+  const a = anchor.getBoundingClientRect(), pw = pop.offsetWidth, ph = pop.offsetHeight;
+  pop.style.left = `${Math.max(8, Math.min(innerWidth - pw - 8, a.left + a.width / 2 - pw / 2))}px`;
+  pop.style.top = `${Math.max(8, a.top - ph - 8)}px`;
+  document.addEventListener('pointerdown', away, true);
+}
 const DEVICE_SIZE = { phone: { w: 390, h: 844 }, tablet: { w: 820, h: 1180 }, desktop: { w: 1440, h: 900 } };
 const STATUS = { draft: 'Draft', in_review: 'In review', changes_requested: 'Changes requested', approved: 'Approved' };
 
@@ -366,15 +494,47 @@ function onEvent(e) {
 
 // ===================== Canvas =====================
 const world = $('world'), stage = $('stage');
-function applyView() { world.style.transform = `translate(${S.view.x}px,${S.view.y}px) scale(${S.view.k})`; renderCursors(); }
+function applyView() {
+  const { x, y, k } = S.view;
+  world.style.transform = `translate(${x}px,${y}px) scale(${k})`;
+  world.style.setProperty('--k', String(k)); world.style.setProperty('--inv', String(1 / k)); // titles, handles and pins keep one size on screen
+  const g = 24 * k; // the dot grid moves and scales with the canvas, and is dropped when it would be too dense
+  stage.style.backgroundSize = `${g}px ${g}px`; stage.style.backgroundPosition = `${x}px ${y}px`;
+  stage.style.backgroundImage = g < 7 ? 'none' : 'radial-gradient(circle, var(--dot) 1px, transparent 1.4px)';
+  $('zPct').textContent = `${Math.round(k * 100)}%`;
+  renderCursors();
+}
+/** How much of the screen the sidebars cover: the frames list (left), the panel (right), and a phone's bottom sheet. */
+function chrome() {
+  const wide = innerWidth > 720, open = !$('panel').classList.contains('closed');
+  return { lw: wide && !$('layers').classList.contains('closed') ? 232 : 0, rw: wide && open ? 360 : 0, bh: !wide && open ? innerHeight * 0.58 : 0 };
+}
+function syncChrome() {
+  const c = chrome(), root = document.documentElement.style;
+  root.setProperty('--lw', `${c.lw}px`); root.setProperty('--rw', `${c.rw}px`);
+  document.body.classList.toggle('sheet', c.bh > 0);
+}
+addEventListener('resize', syncChrome);
+/** Zooms to [k] around a point of the stage (its centre by default). */
+function zoomTo(k, cx, cy) {
+  const r = stage.getBoundingClientRect();
+  S.view = Pure.zoomAround(S.view, k, cx ?? r.width / 2, cy ?? r.height / 2); applyView(); renderLinks();
+}
+const zoomBy = (f) => zoomTo(S.view.k * f);
+/** Centres a frame in the part of the screen the sidebars leave free; [zoom] also fits it. */
+function focusFrame(f, zoom) {
+  const r = stage.getBoundingClientRect(), c = chrome(), w = r.width - c.lw - c.rw, h = r.height - c.bh;
+  const k = zoom ? Math.max(0.05, Math.min(1.5, (w - 80) / f.w, (h - 120) / f.h)) : S.view.k;
+  S.view = { k, x: c.lw + w / 2 - (f.x + f.w / 2) * k, y: h / 2 - (f.y + f.h / 2) * k }; applyView(); renderLinks();
+}
 function toWorld(cx, cy) { const r = stage.getBoundingClientRect(); return { x: (cx - r.left - S.view.x) / S.view.k, y: (cy - r.top - S.view.y) / S.view.k }; }
 function fit() {
   if (!S.board) return;
-  const b = Pure.bounds(S.board.frames), r = stage.getBoundingClientRect();
-  const pw = $('panel').classList.contains('closed') || innerWidth <= 720 ? 0 : 360;
-  const k = Math.min(1, (r.width - pw - 80) / (b.w + 40), (r.height - 100) / (b.h + 80));
-  S.view = { k: Math.max(0.05, k), x: 40 - b.x * Math.max(0.05, k), y: 60 - b.y * Math.max(0.05, k) };
-  applyView();
+  const b = Pure.bounds(S.board.frames), r = stage.getBoundingClientRect(), c = chrome();
+  const w = r.width - c.lw - c.rw, h = r.height - c.bh;
+  const k = Math.max(0.05, Math.min(1, (w - 80) / (b.w + 40), (h - 120) / (b.h + 80)));
+  S.view = { k, x: c.lw + (w - b.w * k) / 2 - b.x * k, y: (h - b.h * k) / 2 - b.y * k };
+  applyView(); renderLinks();
 }
 const canEdit = () => S.owner || S.role === 'editor';
 const canComment = () => S.owner || S.role === 'commenter' || S.role === 'editor';
@@ -409,16 +569,18 @@ function render() {
       const root = el('div', { class: 'frame', 'data-frame': f.id });
       const head = el('div', { class: 'head' });
       const over = el('div', { class: 'over' });
-      const rz = el('div', { class: 'rz', title: 'Resize' });
-      root.append(head, el('div'), over, rz);
+      const rz = ['nw', 'ne', 'sw', 'se'].map((c) => el('div', { class: `rz ${c}`, 'data-corner': c, title: 'Resize' }));
+      const dim = el('div', { class: 'dim' }, el('span'));
+      root.append(head, el('div'), over, dim, ...rz);
       world.append(root);
-      rec = { root, head, over, rz, key: '' };
+      rec = { root, head, over, rz, dim, key: '' };
       frameEls.set(f.id, rec);
       wireFrame(rec, f.id);
     }
     const { root, head, over } = rec;
     Object.assign(root.style, { left: `${f.x}px`, top: `${f.y}px`, width: `${f.w}px`, height: `${f.h}px` });
     root.classList.toggle('sel', S.sel === f.id);
+    rec.dim.firstChild.textContent = `${f.w} × ${f.h}`;
     head.replaceChildren(el('span', { class: 't', text: f.title }), el('span', { class: `chip ${f.status}`, text: STATUS[f.status] || f.status }), f.task?.pr ? el('span', { class: 'chip', text: 'PR' }) : null);
     const key = sourceKey(f);
     if (key !== rec.key) { root.children[1].replaceWith(frameBody(f)); rec.key = key; }
@@ -428,9 +590,44 @@ function render() {
     if (S.edit?.frameId === f.id) editorOverlay(rec, f);
   }
   for (const [id, rec] of frameEls) if (!seen.has(id)) { rec.root.remove(); frameEls.delete(id); }
+  $('tAdd').style.display = canEdit() ? '' : 'none';
+  $('bShare').style.display = S.owner ? '' : 'none';
+  $('title').classList.toggle('rename', S.owner);
   renderLinks();
   renderPanel();
   renderPresence();
+  renderLayers();
+  updateEmpty();
+}
+const STATUS_COLOR = { draft: 'var(--muted)', in_review: 'var(--warn)', changes_requested: 'var(--bad)', approved: 'var(--ok)' };
+function selectFrame(id) {
+  const f = S.board.frames.find((x) => x.id === id); if (!f) return;
+  S.sel = id; S.tab = S.tab === 'comments' ? 'comments' : 'frame';
+  focusFrame(f); render();
+}
+/** The frames as a list: one row per frame with its device, name, open comments and status colour. */
+function layerRows() {
+  const rows = Pure.filterFrames(S.board.frames, S.layerQ).map((f) => {
+    const open = S.comments.filter((c) => c.frameId === f.id && !c.resolved).length;
+    return el('div', { class: `lrow${S.sel === f.id ? ' sel' : ''}`, role: 'button', tabindex: 0, 'data-layer': f.id, onclick: () => selectFrame(f.id), onkeydown: (e) => { if (e.key === 'Enter') selectFrame(f.id); } },
+      icon(f.device, 14), el('span', { class: 'grow ell', text: f.title }), open ? el('span', { class: 'chip', text: open, title: `${open} open comment(s)` }) : null,
+      el('span', { class: 'sdot', title: STATUS[f.status] || f.status, style: { background: STATUS_COLOR[f.status] || 'var(--muted)' } }));
+  });
+  return rows.length ? rows : [el('div', { class: 'empty small', text: S.layerQ ? 'No frame matches.' : 'No frames yet.' })];
+}
+function renderLayers() {
+  $('lcount').textContent = S.board.frames.length;
+  $('llist').replaceChildren(...layerRows());
+  $('llist').querySelector('.lrow.sel')?.scrollIntoView({ block: 'nearest' });
+}
+$('lq').oninput = () => { S.layerQ = $('lq').value; if (S.board) renderLayers(); };
+function updateEmpty() {
+  const box = $('emptyb'), none = !S.board.frames.length;
+  box.style.display = none ? 'block' : 'none';
+  if (!none) return;
+  box.replaceChildren(el('h3', { text: 'This board is empty', style: { margin: '0 0 4px' } }),
+    el('p', { class: 'muted', text: canEdit() ? 'Add a first screen to start.' : 'Nothing has been added yet.' }),
+    canEdit() ? el('div', { class: 'row', style: { justifyContent: 'center' } }, ...addActions().map((a) => el('button', { onclick: a.run }, icon(a.icon, 16), a.label))) : null);
 }
 function pinsFor(f) {
   const list = S.comments.filter((c) => c.frameId === f.id && (S.filter === 'all' || (S.filter === 'open' ? !c.resolved : c.resolved)));
@@ -531,26 +728,47 @@ function wireFrame(rec, id) {
     }
   });
   rec.over.addEventListener('dblclick', () => { const fr = f(); if (fr && fr.source.kind === 'wireframe' && canEdit()) startEdit(fr); });
-  // move by the title, resize by the corner
-  const drag = (handle, mode) => handle.addEventListener('pointerdown', (e) => {
-    if (!canEdit() || S.tool !== 'select') return;
-    e.stopPropagation(); e.preventDefault(); handle.setPointerCapture(e.pointerId);
-    const fr = f(), start = toWorld(e.clientX, e.clientY), orig = { x: fr.x, y: fr.y, w: fr.w, h: fr.h };
-    S.sel = id;
+  // Move by the title, or by dragging the frame itself (mouse and pen; a finger pans the canvas instead). Resize from any corner.
+  // Other frames' edges and centres attract the moving frame; hold Alt to move freely.
+  const drag = (handle, mode, threshold = 0) => handle.addEventListener('pointerdown', (e) => {
+    if (!canEdit() || S.tool !== 'select' || S.edit?.frameId === id || e.button > 0) return;
+    if (threshold && e.pointerType === 'touch') return;
+    const fr = f(); if (!fr) return;
+    if (!threshold) { e.stopPropagation(); e.preventDefault(); S.sel = id; }
+    handle.setPointerCapture(e.pointerId);
+    const start = toWorld(e.clientX, e.clientY), orig = { x: fr.x, y: fr.y, w: fr.w, h: fr.h };
+    let moved = false;
     const move = (ev) => {
       const p = toWorld(ev.clientX, ev.clientY), dx = p.x - start.x, dy = p.y - start.y;
-      if (mode === 'move') { fr.x = Math.round(orig.x + dx); fr.y = Math.round(orig.y + dy); } else { fr.w = Math.max(40, Math.round(orig.w + dx)); fr.h = Math.max(40, Math.round(orig.h + dy)); }
+      if (!moved && Math.hypot(dx, dy) * S.view.k < threshold) return;
+      moved = true; S.sel = id;
+      let r, guides = [];
+      if (mode === 'move') {
+        r = { ...orig, x: orig.x + dx, y: orig.y + dy };
+        if (!ev.altKey) { const sn = Pure.snapFrame(S.board.frames, id, r.x, r.y, r.w, r.h, 6 / S.view.k); r = { ...r, x: sn.x, y: sn.y }; guides = sn.guides; }
+        r = { ...r, x: Math.round(r.x), y: Math.round(r.y) };
+      } else r = Pure.resizeRect(orig, mode, dx, dy);
+      Object.assign(fr, r);
       Object.assign(rec.root.style, { left: `${fr.x}px`, top: `${fr.y}px`, width: `${fr.w}px`, height: `${fr.h}px` });
-      renderLinks();
+      rec.dim.firstChild.textContent = `${fr.w} × ${fr.h}`;
+      drawGuides(guides); renderLinks();
     };
     const up = () => {
-      handle.removeEventListener('pointermove', move); handle.removeEventListener('pointerup', up);
+      handle.removeEventListener('pointermove', move); handle.removeEventListener('pointerup', up); handle.removeEventListener('pointercancel', up);
+      drawGuides([]);
+      if (!moved) { if (!threshold) render(); return; }
       if (fr.x !== orig.x || fr.y !== orig.y || fr.w !== orig.w || fr.h !== orig.h) applyOps([{ op: 'updateFrame', frameId: id, set: { x: fr.x, y: fr.y, w: fr.w, h: fr.h } }]);
       else render();
     };
-    handle.addEventListener('pointermove', move); handle.addEventListener('pointerup', up);
+    handle.addEventListener('pointermove', move); handle.addEventListener('pointerup', up); handle.addEventListener('pointercancel', up);
   });
-  drag(rec.head, 'move'); drag(rec.rz, 'resize');
+  drag(rec.head, 'move'); drag(rec.over, 'move', 4);
+  for (const h of rec.rz) drag(h, h.dataset.corner);
+}
+/** Pink lines shown while a frame snaps to another frame's edge or centre. */
+function drawGuides(list) {
+  world.querySelectorAll('.guide').forEach((g) => g.remove());
+  for (const g of list) world.append(el('div', { class: `guide ${g.axis}`, style: g.axis === 'x' ? { left: `${g.at}px` } : { top: `${g.at}px` } }));
 }
 async function applyOps(ops, done) {
   const r = await act(() => call('boardApply', { ops }));
@@ -726,17 +944,86 @@ function thread(c) {
 }
 
 // ===================== Panel =====================
-function openPanel() { $('panel').classList.remove('closed'); }
-$('bPanel').onclick = () => { $('panel').classList.toggle('closed'); };
+function openPanel() { $('panel').classList.remove('closed'); syncChrome(); }
+function openLayers() { $('layers').classList.remove('closed'); syncChrome(); }
+$('bPanel').onclick = () => { $('panel').classList.toggle('closed'); syncChrome(); };
+// The frames list is a sidebar on a wide screen and a tab of the panel on a phone.
+$('bLayers').onclick = () => {
+  if (innerWidth > 720) { $('layers').classList.toggle('closed'); syncChrome(); } else { S.tab = 'frames'; openPanel(); renderPanel(); }
+};
+$('bShare').onclick = () => { S.tab = 'share'; openPanel(); renderPanel(); };
+$('bHelp').onclick = () => shortcuts();
+$('title').onclick = () => { if (S.owner && S.board) renameBoard(); };
+$('zIn').onclick = () => zoomBy(1.25);
+$('zOut').onclick = () => zoomBy(0.8);
+$('zPct').onclick = () => popMenu($('zPct'), [
+  { label: 'Zoom to fit', hint: 'F', run: fit },
+  { label: 'Zoom to selection', hint: 'Shift 2', run: () => { const f = S.board.frames.find((x) => x.id === S.sel); if (f) focusFrame(f, true); else toast('Select a frame first'); } },
+  '-',
+  { label: 'Zoom to 50%', run: () => zoomTo(0.5) }, { label: 'Zoom to 100%', hint: 'Shift 0', run: () => zoomTo(1) }, { label: 'Zoom to 200%', run: () => zoomTo(2) },
+]);
+$('tAdd').onclick = () => popMenu($('tAdd'), addActions());
+function renameBoard() {
+  modal((box, close) => {
+    const i = el('input', { value: S.board.title, maxlength: 200, 'aria-label': 'Board name' });
+    box.append(el('h3', { text: 'Rename board', style: { marginTop: 0 } }), i, el('div', { class: 'row end', style: { marginTop: '12px' } },
+      el('button', { text: 'Cancel', onclick: close }), el('button', { class: 'primary', text: 'Rename', onclick: () => { close(); applyOps([{ op: 'rename', title: i.value }]); } })));
+  });
+}
+function shortcuts() {
+  const rows = [['Select and move', 'V'], ['Comment', 'C'], ['Arrow between two frames', 'L'], ['Present', 'P'], ['Fit the board', 'F'], ['Zoom in or out', '+  /  -'], ['Zoom to 100%', 'Shift 0'],
+    ['Zoom to the selected frame', 'Shift 2'], ['Duplicate the selected frame', 'Ctrl D'], ['Remove the selected frame', 'Delete'], ['Nudge the selected frame', 'Arrow keys (Shift = 10)'],
+    ['Move a frame without snapping', 'Hold Alt while dragging'], ['Deselect or close', 'Esc']];
+  modal((box, close) => box.append(el('h3', { text: 'Keyboard shortcuts', style: { marginTop: 0 } }), ...rows.map(([a, k]) => el('div', { class: 'srow' }, el('span', { text: a }), el('kbd', { text: k }))),
+    el('div', { class: 'row end', style: { marginTop: '12px' } }, el('button', { text: 'Close', onclick: close }))));
+}
+/** Adds a frame to the right of everything, then selects it and brings it into view. */
+async function addFrame(frame, msg) {
+  const id = uid();
+  await applyOps([{ op: 'addFrame', frame: { ...Pure.nextSpot(S.board.frames), id, ...frame } }], msg);
+  const f = S.board.frames.find((x) => x.id === id);
+  if (f) { S.sel = id; S.tab = 'frame'; focusFrame(f); render(); }
+}
+function dupFrame(f) {
+  const id = uid();
+  applyOps([{ op: 'addFrame', frame: { id, title: `${f.title} copy`, device: f.device, x: f.x + f.w + 80, y: f.y, w: f.w, h: f.h, source: JSON.parse(JSON.stringify(f.source)) } }], 'Frame duplicated')
+    .then(() => { if (S.board.frames.some((x) => x.id === id)) { S.sel = id; render(); } });
+}
+let nudgeTimer;
+/** Arrow keys move the selected frame; the change is saved once, shortly after the last key press. */
+function nudge(f, dx, dy) {
+  f.x += dx; f.y += dy; render();
+  clearTimeout(nudgeTimer);
+  nudgeTimer = setTimeout(() => applyOps([{ op: 'updateFrame', frameId: f.id, set: { x: f.x, y: f.y } }]), 500);
+}
+function pickImage() { $('imgIn').click(); }
+$('imgIn').onchange = () => {
+  const fl = $('imgIn').files[0]; $('imgIn').value = ''; if (!fl) return;
+  if (fl.size > 1.4 * 1024 * 1024) return toast('That image is too large (max about 1.4 MB).');
+  const rd = new FileReader(); rd.onload = () => addFrame({ title: fl.name.slice(0, 60), source: { kind: 'image', dataUrl: rd.result } }, 'Image added'); rd.readAsDataURL(fl);
+};
+/** What can be added: one list for the + menu, the empty board and the panel. Images and designs are for the owner only (board links cap messages at 64 KB). */
+function addActions() {
+  const out = ['phone', 'tablet', 'desktop'].map((d) => ({ label: `${d[0].toUpperCase()}${d.slice(1)} wireframe`, icon: d, run: () => addFrame({ title: 'New screen', device: d, source: { kind: 'wireframe', nodes: [] } }, 'Frame added') }));
+  if (S.owner) out.push({ label: 'Image…', icon: 'image', run: pickImage }, { label: 'Design from Design Studio…', icon: 'design', run: pickDesign });
+  return out;
+}
 function renderPanel() {
   if (!S.board) return;
   const tabs = [['comments', `Comments (${S.comments.filter((c) => !c.resolved).length})`], ['frame', 'Frame']];
   if (S.owner) tabs.push(['share', 'Share'], ['more', 'More']);
   else if (canEdit()) tabs.push(['add', 'Add']);
+  if (innerWidth <= 720) tabs.splice(1, 0, ['frames', `Frames (${S.board.frames.length})`]);
   $('tabs').replaceChildren(...tabs.map(([k, label]) => el('button', { class: S.tab === k ? 'on' : '', text: label, onclick: () => { S.tab = k; renderPanel(); } })));
   const body = $('pbody');
-  const content = S.tab === 'frame' ? framePanel() : S.tab === 'share' ? sharePanel() : S.tab === 'more' ? morePanel() : S.tab === 'add' ? addPanel() : commentsPanel();
+  const content = S.tab === 'frames' ? framesPanel() : S.tab === 'frame' ? framePanel() : S.tab === 'share' ? sharePanel() : S.tab === 'more' ? morePanel() : S.tab === 'add' ? addPanel() : commentsPanel();
   body.replaceChildren(...content.filter(Boolean));
+}
+function framesPanel() {
+  const list = el('div'), fill = () => list.replaceChildren(...layerRows());
+  const q = el('input', { placeholder: 'Search frames', 'aria-label': 'Search frames', value: S.layerQ || '', oninput: () => { S.layerQ = q.value; fill(); } });
+  fill();
+  return [q, el('div', { style: { marginTop: '8px' } }, list)];
 }
 function framePanel() {
   const f = S.board.frames.find((x) => x.id === S.sel);
@@ -752,8 +1039,15 @@ function framePanel() {
   if (canEdit()) {
     const title = el('input', { value: f.title, maxlength: 200, 'aria-label': 'Frame name' });
     const dev = el('select', { 'aria-label': 'Device' }, ...['phone', 'tablet', 'desktop'].map((d) => el('option', { value: d, text: d, selected: f.device === d })));
+    const num = (key) => {
+      const i = el('input', { type: 'number', value: f[key], 'aria-label': key === 'x' ? 'X position' : key === 'y' ? 'Y position' : key === 'w' ? 'Width' : 'Height' });
+      i.onchange = () => { const v = Math.round(Number(i.value)); if (Number.isFinite(v)) applyOps([{ op: 'updateFrame', frameId: f.id, set: { [key]: key === 'w' || key === 'h' ? Math.max(40, v) : v } }]); else i.value = f[key]; };
+      return el('div', {}, el('label', { text: key.toUpperCase() }), i);
+    };
+    out.push(el('label', { text: 'Position and size' }), el('div', { class: 'grid4' }, num('x'), num('y'), num('w'), num('h')));
     out.push(el('label', { text: 'Name' }), title, el('label', { text: 'Device' }), dev,
       el('div', { class: 'row', style: { marginTop: '12px' } },
+        el('button', { text: 'Duplicate', onclick: () => dupFrame(f) }),
         el('button', { text: 'Save', onclick: () => applyOps([{ op: 'updateFrame', frameId: f.id, set: { title: title.value, ...(dev.value !== f.device ? { device: dev.value, ...DEVICE_SIZE[dev.value] } : {}) } }], 'Saved') }),
         f.source.kind === 'wireframe' ? el('button', { class: 'primary', text: 'Edit wireframe', onclick: () => startEdit(f) }) : null,
         el('button', { class: 'danger', text: 'Remove frame', onclick: () => confirmName(`Remove the frame "${f.title}"?`, 'Remove frame', () => applyOps([{ op: 'removeFrame', frameId: f.id }], 'Frame removed')) })),
@@ -781,20 +1075,7 @@ function confirmName(q, verb, fn) {
   modal((box, close) => box.append(el('p', { text: q }), el('div', { class: 'row end' }, el('button', { text: 'Cancel', onclick: close }), el('button', { class: 'danger', text: verb, onclick: () => { close(); fn(); } }))));
 }
 function addPanel() {
-  const spot = Pure.nextSpot(S.board.frames);
-  const add = (frame, msg) => applyOps([{ op: 'addFrame', frame: { ...spot, ...frame } }], msg);
-  const file = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif', style: { display: 'none' }, onchange: () => {
-    const fl = file.files[0]; if (!fl) return;
-    if (fl.size > 1.4 * 1024 * 1024) return toast('That image is too large (max about 1.4 MB).');
-    const rd = new FileReader(); rd.onload = () => add({ title: fl.name.slice(0, 60), source: { kind: 'image', dataUrl: rd.result } }, 'Image added'); rd.readAsDataURL(fl);
-  } });
-  const out = [el('label', { text: 'Add a frame' }), el('div', { class: 'row' },
-    ...['phone', 'tablet', 'desktop'].map((d) => el('button', { text: `Wireframe (${d})`, onclick: () => add({ title: 'New screen', device: d, source: { kind: 'wireframe', nodes: [] } }, 'Frame added') })),
-    S.owner ? el('button', { text: 'Image…', onclick: () => file.click() }) : null, S.owner ? file : null)]; // board links cap messages at 64 KB
-  if (S.owner) {
-    out.push(el('button', { text: 'Add a design from Design Studio…', style: { marginTop: '8px' }, onclick: pickDesign }));
-  }
-  return out;
+  return [el('label', { text: 'Add a frame' }), el('div', { class: 'row' }, ...addActions().map((a) => el('button', { text: a.label, onclick: a.run })))];
 }
 async function pickDesign() {
   const r = await act(() => call('designList'));
@@ -877,7 +1158,7 @@ function copy(text) {
 }
 function morePanel() {
   const out = [el('label', { text: 'Board' }), el('div', { class: 'row' },
-    el('button', { text: 'Rename', onclick: () => { modal((box, close) => { const i = el('input', { value: S.board.title, maxlength: 200, 'aria-label': 'Board name' }); box.append(el('h3', { text: 'Rename board', style: { marginTop: 0 } }), i, el('div', { class: 'row end', style: { marginTop: '12px' } }, el('button', { text: 'Cancel', onclick: close }), el('button', { class: 'primary', text: 'Rename', onclick: () => { close(); applyOps([{ op: 'rename', title: i.value }]); } }))); }); } }),
+    el('button', { text: 'Rename', onclick: renameBoard }),
     el('button', { text: 'History', onclick: history }),
     el('button', { text: 'Sign-off sheet', onclick: async () => { const r = await act(() => call('boardExport')); if (r) openHtml(`${S.board.title} sign-off.html`, r.html); } }),
     el('button', { text: 'Export as HTML', onclick: async () => { const r = await act(() => call('boardExportSite')); if (r) openHtml(`${S.board.title}.html`, r.html); } }))];
@@ -973,7 +1254,14 @@ function compare(f) {
 // ===================== Keyboard =====================
 addEventListener('keydown', (e) => {
   if (e.target.closest('input,textarea,select')) return;
-  if (e.key === 'Escape') { if ($('modal').style.display === 'flex') $('modal').style.display = 'none'; else if (S.edit) stopEdit(); else if (S.tool !== 'select') setTool('select'); return; }
+  if (e.key === 'Escape') {
+    if (popClose) popClose();
+    else if ($('modal').style.display === 'flex') $('modal').style.display = 'none';
+    else if (S.edit) stopEdit();
+    else if (S.tool !== 'select') setTool('select');
+    else if (S.sel) { S.sel = null; render(); }
+    return;
+  }
   if (S.edit) {
     const E = S.edit, mod = e.ctrlKey || e.metaKey;
     if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? E.hist.redo() : E.hist.undo(); commitSave(); return; }
@@ -983,7 +1271,19 @@ addEventListener('keydown', (e) => {
     if (arrows[e.key] && E.sel.length) { e.preventDefault(); const [dx, dy] = arrows[e.key].map((v) => v * (e.shiftKey ? 8 : 1)); commitNodes(Pure.moveNodes(E.hist.get(), E.sel, dx, dy, false)); return; }
     return;
   }
-  const k = e.key.toLowerCase();
+  if (!S.board) return;
+  const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey, sel = S.board.frames.find((f) => f.id === S.sel);
+  if (mod && k === 'd') { if (sel && canEdit()) { e.preventDefault(); dupFrame(sel); } return; }
+  if (mod || e.altKey) return; // leave copy, paste and the browser's own shortcuts alone
+  if (e.key === '?') return shortcuts();
+  if (e.key === '+' || e.key === '=') return zoomBy(1.25);
+  if (e.key === '-' || e.key === '_') return zoomBy(0.8);
+  if (e.shiftKey && e.code === 'Digit0') return zoomTo(1);
+  if (e.shiftKey && e.code === 'Digit1') return fit();
+  if (e.shiftKey && e.code === 'Digit2') { if (sel) focusFrame(sel, true); return; }
+  if ((e.key === 'Delete' || e.key === 'Backspace') && sel && canEdit()) { e.preventDefault(); confirmName(`Remove the frame "${sel.title}"?`, 'Remove frame', () => applyOps([{ op: 'removeFrame', frameId: sel.id }], 'Frame removed')); return; }
+  const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+  if (arrows[e.key] && sel && canEdit()) { e.preventDefault(); const [dx, dy] = arrows[e.key].map((v) => v * (e.shiftKey ? 10 : 1)); nudge(sel, dx, dy); return; }
   if (k === 'v') setTool('select'); else if (k === 'c' && canComment()) setTool('comment'); else if (k === 'l' && canEdit()) setTool('link'); else if (k === 'p') $('tPresent').click(); else if (k === 'f') fit();
 });
 
@@ -1006,8 +1306,9 @@ async function startClient() {
       const h = rc.hello;
       S.role = h.role; S.suggest = h.suggest; S.assetKey = h.assetKey; S.visitors = h.visitors || [];
       $('gate').style.display = 'none';
-      setData(h); fit();
-      if (innerWidth > 720) openPanel();
+      setData(h);
+      if (innerWidth > 720) { openPanel(); openLayers(); }
+      fit();
     } catch (e) {
       $('gGo').disabled = false;
       if (e.code === 'unauthorized' || e.code === 'passcode_required') { $('gPassWrap').style.display = 'block'; $('gErr').textContent = e.code === 'passcode_required' ? 'This board needs a passcode.' : 'Wrong passcode.'; $('gPass').focus(); }
@@ -1020,7 +1321,7 @@ async function startClient() {
 }
 async function startOwner() {
   rc = bridge(); S.owner = true; S.role = 'owner';
-  try { await load(); fit(); if (innerWidth > 720) openPanel(); }
+  try { await load(); if (innerWidth > 720) { openPanel(); openLayers(); } fit(); }
   catch (e) { $('loading').textContent = `Couldn't open the board: ${e.message}`; }
 }
 /** An exported board (boardExportSite): read-only, data embedded in the page. */
@@ -1028,10 +1329,10 @@ function startStatic() {
   const D = window.RC_STATIC;
   rc = { owner: false, inline: true, req: async (type, body) => (type === 'boardGet' ? { ok: true, board: D.board, comments: [], approvals: [] } : type === 'designGet' ? { ok: true, files: D.designs[`${body.artifactId}@${body.version}`] || {} } : { ok: false, error: { message: 'This is an exported copy.' } }) };
   S.role = 'viewer';
-  for (const id of ['tComment', 'tLink', 'bPanel']) $(id).style.display = 'none';
+  for (const id of ['tComment', 'tLink', 'bPanel', 'bLayers', 'bHelp']) $(id).style.display = 'none';
   load().then(() => { fit(); present(Pure.startFrame(S.board)); });
 }
-applyView();
+mountIcons(); syncChrome(); applyView();
 if (window.RC_STATIC) startStatic();
 else if (window.RcBridge) startOwner(); else if (/\/b\/[0-9a-f]{64}\//.test(location.pathname)) startClient(); else $('loading').textContent = 'Open this board from the Remote Control app or a board link.';
 </script>
