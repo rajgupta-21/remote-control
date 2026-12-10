@@ -214,7 +214,8 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit, onSearch: (St
                     val uri = androidx.compose.ui.platform.LocalUriHandler.current
                     dev.remotecontrol.ui.screens.session.git.GitTab(id, agentName(sum.cli), onOpenDiff = { diffAt = it }, onAsk = toChat, onOpenCommit = { commitAt = it }, onOpenUrl = { runCatching { uri.openUri(it) } })
                 }
-                "preview" -> dev.remotecontrol.ui.screens.session.preview.PreviewTab(id, agentName(sum.cli), state.machine?.devServers.orEmpty(), onAsk = toChat, onScreenshot = { pv, att -> outgoing += pv to att; tab = "chat" })
+                "preview" -> dev.remotecontrol.ui.screens.session.preview.PreviewTab(id, agentName(sum.cli), state.machine?.devServers.orEmpty(), onAsk = toChat, onScreenshot = { pv, att -> outgoing += pv to att; tab = "chat" },
+                    boardCwd = sum.cwd.takeIf { state.machine?.has(dev.remotecontrol.model.Feature.BOARDS) == true })
                 "terminal" -> dev.remotecontrol.ui.screens.session.term.TerminalTab(id, onAsk = toChat, onOpenFile = { p, n -> fileAt = p; fileLine = n })
                 "files" -> FilesTab(id, s.changes, onOpenFile = { p, l -> fileAt = p; fileLine = l }, onAsk = toChat, onAttach = mention)
                 "agents" -> AgentsTab(s)

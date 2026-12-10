@@ -48,6 +48,7 @@ import dev.remotecontrol.ui.screens.session.SessionScreen
 import dev.remotecontrol.ui.theme.Rc
 import dev.remotecontrol.ui.theme.RcType
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.util.Optional
@@ -84,6 +85,37 @@ fun AppNav(startSession: String? = null) {
     val route = back?.destination?.route
 
     LaunchedEffect(startSession) { startSession?.let { nav.navigate(Routes.session(it)) } }
+
+    // "While you were away": remember when the app leaves the screen; on return after ≥ 10 min, ask for a recap.
+    val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
+    androidx.compose.runtime.DisposableEffect(lifecycle) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            when (e) {
+                androidx.lifecycle.Lifecycle.Event.ON_START -> Store.launch {
+                    Store.recap.onForeground(Store.prefs.lastForeground.first())
+                    val st = Store.state.value
+                    Store.recap.maybeFetch(st.machine, st.conn is Conn.Online)
+                }
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> Store.launch { Store.prefs.setLastForeground(java.time.Instant.now().toString()) }
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(obs)
+        onDispose { lifecycle.removeObserver(obs) }
+    }
+    val online = state.conn is Conn.Online
+    LaunchedEffect(state.machine?.id, state.machine?.features, online) { Store.recap.maybeFetch(state.machine, online) }
+    val recapItems by Store.recap.items.collectAsState()
+    val sessionsBoard by Store.prefs.sessionsBoard.collectAsState(initial = false)
+    /** The computer's time zone for Home's "Next scheduled run", asked once per computer when it has a next run. */
+    var scheduleZone by remember(state.machine?.id) { mutableStateOf<String?>(null) }
+    val hasNextRun = state.machine?.nextRun != null
+    LaunchedEffect(state.machine?.id, hasNextRun, online) {
+        if (hasNextRun && online && scheduleZone == null) scheduleZone = try { dev.remotecontrol.ui.screens.StoreSchedules.list().timeZone.ifBlank { null } }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
+    }
+    /** Home's next-run row opens Sessions on this segment. */
+    var sessionsTab by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(error) { if (error != null) { delay(3500); Store.errors.value = null } }
 
     // Wait for the saved computers before the first screen, so the picker decision is made once, with real data.
@@ -125,9 +157,13 @@ fun AppNav(startSession: String? = null) {
                 popEnterTransition = { androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(dev.remotecontrol.ui.theme.Motion.MED, delayMillis = 60)) },
                 popExitTransition = { androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(dev.remotecontrol.ui.theme.Motion.FAST)) + androidx.compose.animation.slideOutVertically(androidx.compose.animation.core.tween(dev.remotecontrol.ui.theme.Motion.MED)) { it / 24 } },
             ) {
-                composable(Routes.HOME) { HomeScreen(state, pickedProject ?: lastProject, lastTool, onOpen = open, onNewSession = { if (state.conn is Conn.Unpaired) connect() else sheet = true }, onNavigate = go, onSearch = { palette = "" }) }
+                composable(Routes.HOME) { HomeScreen(state, pickedProject ?: lastProject, lastTool, onOpen = open, onNewSession = { if (state.conn is Conn.Unpaired) connect() else sheet = true }, onNavigate = go, onSearch = { palette = "" },
+                    recap = recapItems, onDismissRecap = { Store.recap.dismiss() }, scheduleTimeZone = scheduleZone,
+                    onOpenSchedules = { sessionsTab = dev.remotecontrol.ui.screens.SCHEDULES_TAB; go(Tab.Sessions) }) }
                 composable(Routes.DESIGN) { dev.remotecontrol.ui.screens.design.DesignScreen(state, pickedProject ?: lastProject, onNavigate = go, onOpenSession = open) }
-                composable(Routes.SESSIONS) { SessionsScreen(state, onOpen = open, onNew = { if (state.conn is Conn.Unpaired) connect() else sheet = true }, onNavigate = go) }
+                composable(Routes.SESSIONS) { SessionsScreen(state, onOpen = open, onNew = { if (state.conn is Conn.Unpaired) connect() else sheet = true }, onNavigate = go,
+                    board = sessionsBoard, onBoardChange = { on -> Store.launch { Store.prefs.setSessionsBoard(on) } },
+                    requestedTab = sessionsTab, onTabRequestDone = { sessionsTab = null }) }
                 composable(Routes.SETTINGS) {
                     val notify by Store.prefs.notify.collectAsState(initial = dev.remotecontrol.model.NotifyPrefs())
                     val voiceSettings by Store.prefs.voice.collectAsState(initial = dev.remotecontrol.voice.VoiceSettings())

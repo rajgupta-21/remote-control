@@ -46,6 +46,15 @@ import dev.remotecontrol.ui.homeSubline
 import dev.remotecontrol.ui.theme.Rc
 import dev.remotecontrol.ui.theme.RcType
 import java.io.File
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.testTag
+import dev.remotecontrol.model.RecapItem
+import dev.remotecontrol.state.formatWhen
+import dev.remotecontrol.state.recapCounts
+import dev.remotecontrol.state.recapStateWords
+import dev.remotecontrol.state.sortRecap
+import dev.remotecontrol.state.zoneOf
 
 fun connDot(c: Conn): SessionState = when (c) {
     is Conn.Online -> SessionState.done
@@ -56,7 +65,15 @@ fun connDot(c: Conn): SessionState = when (c) {
 }
 
 @Composable
-fun HomeScreen(state: AppState, lastProject: String?, lastTool: String?, onOpen: (String) -> Unit, onNewSession: () -> Unit, onNavigate: (Tab) -> Unit, onSearch: () -> Unit = {}) {
+fun HomeScreen(
+    state: AppState, lastProject: String?, lastTool: String?, onOpen: (String) -> Unit, onNewSession: () -> Unit, onNavigate: (Tab) -> Unit, onSearch: () -> Unit = {},
+    /** "While you were away" (feature `recap`); empty = not shown. */
+    recap: List<RecapItem> = emptyList(),
+    onDismissRecap: () -> Unit = {},
+    /** The computer's time zone (from `listSchedules`) for the next scheduled run; null = the phone's. */
+    scheduleTimeZone: String? = null,
+    onOpenSchedules: () -> Unit = {},
+) {
     val m = homeModel(state)
     RcScreen(
         onRefresh = { if (state.conn is dev.remotecontrol.model.Conn.Online) runCatching { Store.refreshUsage() } else Store.reconnect() },
@@ -89,6 +106,20 @@ fun HomeScreen(state: AppState, lastProject: String?, lastTool: String?, onOpen:
         },
     ) {
         LazyColumn(Modifier.fillMaxSize()) {
+            if (recap.isNotEmpty()) item { RecapCard(recap, onOpen, onDismissRecap) }
+            nextRunText(state.machine?.nextRun, scheduleTimeZone)?.let { next ->
+                item {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = Rc.gutter).padding(top = 10.dp).testTag("next-run").clip(RoundedCornerShape(12.dp)).background(Rc.raised)
+                            .clickable(onClick = onOpenSchedules).padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        RcIcon(R.drawable.ic_clock, tint = Rc.faint, size = 14.dp)
+                        Text("Next scheduled run: $next", style = RcType.body13, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        RcIcon(R.drawable.ic_right, tint = Rc.faint, size = 14.dp)
+                    }
+                }
+            }
             state.machine?.stats?.let { st -> item { SectionTitle("Computer") }; item { ComputerHealth(st, (state.conn as? dev.remotecontrol.model.Conn.Online)?.latencyMs) } }
             if (m.needsYou.isNotEmpty()) {
                 item { SectionTitle("Needs you") }
@@ -185,6 +216,40 @@ fun HomeScreen(state: AppState, lastProject: String?, lastTool: String?, onOpen:
                 }
             }
             item { Spacer(Modifier.size(16.dp)) }
+        }
+    }
+}
+
+/** "Today 09:00" in the computer's zone, or null when there is no next run (or it can't be read). */
+internal fun nextRunText(nextRun: String?, timeZone: String?): String? = formatWhen(nextRun, zoneOf(timeZone))
+
+/** "While you were away": each session that did something, needing-you first; tap opens it, × hides the card. */
+@Composable
+private fun RecapCard(items: List<RecapItem>, onOpen: (String) -> Unit, onDismiss: () -> Unit) {
+    Column(Modifier.testTag("recap")) {
+        Row(Modifier.fillMaxWidth().padding(start = Rc.gutter, end = Rc.gutter - 8.dp, top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("While you were away", style = RcType.section13, modifier = Modifier.weight(1f))
+            IconBtn(R.drawable.ic_x, "Dismiss while you were away", onDismiss, Modifier.testTag("recap-dismiss"))
+        }
+        Group {
+            sortRecap(items).forEachIndexed { i, it ->
+                val st = runCatching { SessionState.valueOf(it.state) }.getOrDefault(SessionState.idle)
+                val hair = Rc.hair
+                Row(
+                    Modifier.fillMaxWidth().testTag("recap-${it.sessionId}").clickable { onOpen(it.sessionId) }
+                        .drawBehind { if (i > 0) drawLine(hair, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) }
+                        .padding(horizontal = Rc.itemPadH, vertical = Rc.itemPadV),
+                    horizontalArrangement = Arrangement.spacedBy(11.dp),
+                ) {
+                    StatusDot(if (it.needsYou) SessionState.needs_you else st, Modifier.padding(top = 3.dp), pulse = false)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(it.title, style = RcType.label13, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${it.project} · ${recapStateWords(it.state, it.needsYou)}", style = RcType.small11_5.copy(color = if (it.needsYou) Rc.amber else Rc.soft), maxLines = 1)
+                        Text(recapCounts(it), style = RcType.small11_5.copy(color = Rc.faint), maxLines = 1)
+                        it.last?.takeIf { l -> l.isNotBlank() }?.let { l -> Text(l, style = RcType.small11_5, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                    }
+                }
+            }
         }
     }
 }

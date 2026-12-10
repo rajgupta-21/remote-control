@@ -63,3 +63,17 @@ fun previewErrorNotice(entry: dev.remotecontrol.model.NetSummary, port: Int, las
     if (lastAt != null && now - lastAt < PREVIEW_NOTICE_GAP_MS) return null
     return "Preview :$port — ${entry.method} ${entry.url} $what"
 }
+
+/** What a notice notification says. */
+data class NoticeText(val title: String, val text: String)
+
+/** Pure: notification text for a daemon notice, or null for a topic this app version does not know. */
+fun noticeText(e: dev.remotecontrol.model.Event.Notice): NoticeText? {
+    val fallback = when (e.topic) {
+        dev.remotecontrol.model.NoticeTopic.SCHEDULE_RUN -> "Scheduled task"
+        dev.remotecontrol.model.NoticeTopic.BOARD_COMMENT -> "New comment"
+        dev.remotecontrol.model.NoticeTopic.UPDATE_AVAILABLE -> "Update available"
+        else -> return null
+    }
+    return NoticeText(e.title.ifBlank { fallback }, e.text)
+}

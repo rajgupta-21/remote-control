@@ -69,4 +69,14 @@ class NotifierReplayTest {
         val n = notificationFor(ui(SessionState.working, 42, 42), ui(SessionState.done, 43, 42), NotifyPrefs(true, true, true))
         assertEquals(1, n.size)
     }
+
+    @Test fun knownNoticeTopicsBecomeNotificationText() {
+        val e = dev.remotecontrol.model.Event.Notice("board_comment", "Login screen", "Ana: make the button bigger", "b1")
+        assertEquals(NoticeText("Login screen", "Ana: make the button bigger"), noticeText(e))
+        assertEquals(NoticeText("Update available", ""), noticeText(dev.remotecontrol.model.Event.Notice("update_available")))
+    }
+
+    @Test fun unknownNoticeTopicFromANewerDaemonIsIgnored() {
+        assertEquals(null, noticeText(dev.remotecontrol.model.Event.Notice("something_new", "t", "x")))
+    }
 }

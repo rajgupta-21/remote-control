@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -93,7 +94,9 @@ fun ChatTab(s: SessionUi, modifier: Modifier = Modifier, sendNow: ((queueId: Str
                     onSendNow = item.queueId?.takeIf { sendNow != null && it !in pushed }?.let { q -> { pushed = pushed + q; sendNow!!(q) } },
                     stopping = item.queueId != null && item.queueId in pushed,
                 )
-                is Item.AgentText -> when {
+                // Messages are selectable in place (long-press a word, drag the handles, Copy). One container per
+                // message: a lazy list drops off-screen items, so selection across messages can't work anyway.
+                is Item.AgentText -> SelectionContainer { when {
                     item.thought -> Text(item.text, style = RcType.small11_5.copy(color = Rc.faint))
                     item === last && working == null && s.summary.state != SessionState.ended && trailingQuestion(item.text) != null -> {
                         val q = trailingQuestion(item.text)!!
@@ -103,10 +106,10 @@ fun ChatTab(s: SessionUi, modifier: Modifier = Modifier, sendNow: ((queueId: Str
                         }
                     }
                     else -> MarkdownView(item.text)
-                }
+                } }
                 is Item.Tool -> ToolLine(item, active = item.id == s.activeToolId)
                 is Item.PlanItem -> PlanBlock(item.entries)
-                is Item.Notice -> Text(item.text, style = RcType.small11_5.copy(color = if (item.error) Rc.coral else Rc.soft))
+                is Item.Notice -> SelectionContainer { Text(item.text, style = RcType.small11_5.copy(color = if (item.error) Rc.coral else Rc.soft)) }
             }
         }
         item(key = "working") {
@@ -149,7 +152,7 @@ private fun UserBubble(text: String, attachments: List<AttachmentChip>) {
                     Text(a.name ?: a.path ?: "image", style = if (a.kind == "image") RcType.tiny11 else RcType.mono10.copy(color = Rc.soft), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            Text(text, style = RcType.body13)
+            SelectionContainer { Text(text, style = RcType.body13) }
         }
     }
 }

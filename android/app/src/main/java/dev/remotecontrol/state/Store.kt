@@ -73,9 +73,9 @@ object Store {
                 // Under the frame lock, so no frame from the old connection lands between the reset and the new connection.
                 frameLock.withLock {
                     dev.remotecontrol.data.CrashLog.guard("switch computer") {
-                        if (p == null) { client.disconnect(); _state.update { AppState(conn = Conn.Unpaired) }; lastId = null }
+                        if (p == null) { client.disconnect(); _state.update { AppState(conn = Conn.Unpaired) }; lastId = null; update.value = null }
                         else {
-                            if (p.id != lastId) _state.update { AppState(conn = Conn.Connecting) } // another computer: drop the old one's sessions
+                            if (p.id != lastId) { _state.update { AppState(conn = Conn.Connecting) }; update.value = null } // another computer: drop the old one's sessions
                             lastId = p.id
                             client.connect(p) { _state.value.sessions.mapValues { it.value.lastSeq } }
                         }
@@ -83,7 +83,13 @@ object Store {
                 }
             }
         }
-        scope.launch { client.status.collect { c -> _state.update { it.copy(conn = c) } } }
+        scope.launch {
+            client.status.collect { c ->
+                _state.update { it.copy(conn = c) }
+                // After the update's restart step a dropped connection is expected (rc is restarting on the new code).
+                if (c !is Conn.Online) update.update { it?.onDisconnect() }
+            }
+        }
         scope.launch {
             client.hellos.collect { t ->
                 val fresh = frameLock.withLock {
@@ -110,6 +116,13 @@ object Store {
             is dev.remotecontrol.model.Event.Term -> kotlinx.coroutines.withContext(Dispatchers.Main) { terminals.onData(e.termId, e.offset, e.data) }
             is dev.remotecontrol.model.Event.PreviewNet -> { previewNet.tryEmit(e.previewId to e.entry); kotlinx.coroutines.withContext(Dispatchers.Main) { previews.addNet(e.previewId, e.entry) } }
             is dev.remotecontrol.model.Event.TermExit -> kotlinx.coroutines.withContext(Dispatchers.Main) { terminals.onExit(e.termId, e.code) }
+            is dev.remotecontrol.model.Event.Notice -> notices.tryEmit(e)
+            is dev.remotecontrol.model.Event.ScheduleRunEv -> { e.run?.let { scheduleRuns.tryEmit(it) }; boardEvents.tryEmit(BoardBridge.scheduleRunEvent(e)) }
+            is dev.remotecontrol.model.Event.BoardEv -> boardEvents.tryEmit(e.raw)
+            is dev.remotecontrol.model.Event.UpdateProgress -> {
+                val now = System.currentTimeMillis()
+                update.update { it.withProgress(e, now, ignoreNewRun = now - updateRefusedAt < UPDATE_REFUSED_GRACE_MS) }
+            }
             else -> _state.update { reduce(it, f.frame) }
         }
     }
@@ -135,6 +148,7 @@ object Store {
         val chosen = _active.value ?: return
         if (h.machine.id != chosen.id) return // a reply from a computer we already switched away from
         _state.update { mergeHello(it, h) }
+        update.update { it?.onHello(h.machine.version?.commit) }
         scope.launch { saveComputers(dev.remotecontrol.data.Computers.touch(_computers.value, h.machine.id, System.currentTimeMillis(), h.machine.os)) }
         scope.launch(Dispatchers.Main) { terminals.onHello(h.terminals); h.terminals.forEach { t -> terminals.requestReplay(t.termId) } }
     }
@@ -147,6 +161,8 @@ object Store {
     // ---- preview ----
     val previews = dev.remotecontrol.preview.PreviewState()
     /** Starting a quick tunnel can take up to the daemon's 30 s limit; wait a little longer than that. */
+    /** Notices from the daemon (schedules, boards, updates), for notifications. */
+    val notices = kotlinx.coroutines.flow.MutableSharedFlow<dev.remotecontrol.model.Event.Notice>(extraBufferCapacity = 16)
     /** previewId → dev port, for notifications. */
     val previewPorts = java.util.concurrent.ConcurrentHashMap<String, Int>()
     /** Every preview request the daemon reports: (previewId, entry). */
@@ -155,6 +171,45 @@ object Store {
         .also { previewPorts[it.previewId] = it.port }
     suspend fun previewNetDetail(previewId: String, requestId: String) = call("previewNetDetail", dev.remotecontrol.model.NetEntryReply.serializer(), obj("previewId" to previewId, "requestId" to requestId)).entry
     suspend fun previewReplay(previewId: String, requestId: String) = call("previewReplay", dev.remotecontrol.model.NetEntryReply.serializer(), obj("previewId" to previewId, "requestId" to requestId)).entry
+
+    // ---- update rc itself (Feature.UPDATE) ----
+    /** The current or last update run (progress events and the expected restart); null = none this connection. */
+    val update = MutableStateFlow<UpdateRun?>(null)
+    @Volatile private var updateRefusedAt = 0L
+    /** `updateCheck` runs `git fetch` on the computer first: give it longer than a normal request. */
+    suspend fun updateCheck() = call("updateCheck", dev.remotecontrol.model.UpdateInfo.serializer(), timeoutMs = 60_000)
+    /** Starts an update; progress arrives as events in [update]. [force]: update even though an agent is working. */
+    suspend fun updateApply(force: Boolean): dev.remotecontrol.model.UpdateStarted {
+        val now = System.currentTimeMillis()
+        update.value = UpdateRun(startedAt = now, lastAt = now)
+        return try {
+            call("updateApply", dev.remotecontrol.model.UpdateStarted.serializer(), obj("force" to (if (force) true else null)), timeoutMs = 60_000)
+                .also { r -> update.update { it?.copy(from = r.from, to = r.to) } }
+        } catch (e: RcException) { // refused or offline; a cancelled wait (sheet closed) leaves the run to its events
+            updateRefusedAt = System.currentTimeMillis()
+            update.value = null
+            throw e
+        }
+    }
+    /** The sheet closed: forget a finished run so the next open checks again. */
+    fun clearFinishedUpdate() = update.update { r -> if (r == null || r.finished || updateStage(r) is UpdateStage.Done || updateStage(r) is UpdateStage.StillOld) null else r }
+
+    // ---- schedules (Feature.SCHEDULES) ----
+    /** Every run change the daemon reports (`schedule_run` events), for the open schedules and runs screens. */
+    val scheduleRuns = kotlinx.coroutines.flow.MutableSharedFlow<dev.remotecontrol.model.ScheduleRun>(extraBufferCapacity = 64)
+    /** A raw request for [dev.remotecontrol.ui.screens.RequestSchedules] (which builds the bodies and decodes the replies). */
+    suspend fun request(type: String, body: JsonObject, timeoutMs: Long? = null): JsonObject =
+        if (timeoutMs == null) client.request(type, body) else client.request(type, body, timeoutMs = timeoutMs)
+
+    // ---- recap (Feature.RECAP) ----
+    /** "While you were away" for Home; AppNav tells it when the app returns and when the computer connects. */
+    val recap = RecapController { since ->
+        dev.remotecontrol.model.RcJson.decodeFromJsonElement(dev.remotecontrol.model.RecapReply.serializer(), request("recap", recapBody(since))).items
+    }
+
+    // ---- boards (Feature.BOARDS) ----
+    /** Board events (`board_*` kinds and `schedule_run`) as the daemon sent them, for the open board page and the Boards list. */
+    val boardEvents = kotlinx.coroutines.flow.MutableSharedFlow<JsonObject>(extraBufferCapacity = 64)
 
     // ---- terminals ----
     val terminals: dev.remotecontrol.term.Terminals = dev.remotecontrol.term.Terminals(onGap = { id, from -> replayTerm(id, from) })

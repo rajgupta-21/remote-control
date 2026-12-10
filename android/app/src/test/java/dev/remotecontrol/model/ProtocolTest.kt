@@ -81,4 +81,22 @@ class ToolChoiceTest {
         assertTrue(n.has(Feature.SEND_NOW))
         assertTrue(!n.has(Feature.LID_TIMEOUT))
     }
+
+    @Test fun machineVersionIsOptional() {
+        assertNull(RcJson.decodeFromString(Machine.serializer(), """{"id":"m","name":"Mac"}""").version)
+        val v = RcJson.decodeFromString(Machine.serializer(), """{"id":"m","name":"Mac","version":{"package":"0.1.0","commit":"f94c789"}}""").version
+        assertEquals(DaemonVersion("0.1.0", "f94c789"), v)
+        assertNull(RcJson.decodeFromString(Machine.serializer(), """{"id":"m","name":"Mac","version":{"package":"0.1.0"}}""").version?.commit)
+    }
+
+    @Test fun noticeEventDecodes() {
+        val f = parseFrame("""{"type":"event","sessionId":null,"seq":0,"event":{"kind":"notice","topic":"schedule_run","title":"Nightly","text":"Passed","ref":"s1"}}""") as Inbound.EventIn
+        assertEquals(Event.Notice("schedule_run", "Nightly", "Passed", "s1"), f.frame.event)
+        val g = parseFrame("""{"type":"event","sessionId":null,"seq":0,"event":{"kind":"notice","topic":"update_available"}}""") as Inbound.EventIn
+        assertEquals(Event.Notice("update_available"), g.frame.event)
+    }
+
+    @Test fun plannedFeatureNamesMatchTheDaemon() {
+        assertEquals(listOf("update", "schedules", "boards", "boardShare"), listOf(Feature.UPDATE, Feature.SCHEDULES, Feature.BOARDS, Feature.BOARD_SHARE))
+    }
 }

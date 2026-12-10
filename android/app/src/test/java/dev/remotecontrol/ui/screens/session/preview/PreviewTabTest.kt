@@ -3,7 +3,10 @@ package dev.remotecontrol.ui.screens.session.preview
 import androidx.compose.material3.Text
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.runtime.getValue
@@ -118,5 +121,57 @@ class PreviewTabTest {
         waitFor("WEB https://x.trycloudflare.com c2")
         show = "A"
         waitFor("WEB https://x.trycloudflare.com c2")
+    }
+
+    // ---- Add to board (feature `boards`) ----
+
+    private class Boards : dev.remotecontrol.ui.screens.board.BoardsSource {
+        val calls = mutableListOf<String>()
+        override val events = kotlinx.coroutines.flow.MutableSharedFlow<kotlinx.serialization.json.JsonObject>()
+        override suspend fun list(cwd: String) = listOf(dev.remotecontrol.model.BoardSummary("b1", "Checkout flow", frames = 2)).also { calls += "list:$cwd" }
+        override suspend fun create(cwd: String, title: String) = dev.remotecontrol.model.BoardRef("x")
+        override suspend fun delete(cwd: String, boardId: String) {}
+        override suspend fun page() = ""
+        override suspend fun raw(type: String, body: kotlinx.serialization.json.JsonObject, timeoutMs: Long?) = body
+        override suspend fun addImageFrame(cwd: String, boardId: String, title: String, dataUrl: String): dev.remotecontrol.model.BoardRef {
+            calls += "add:$cwd:$boardId:$title:${dataUrl.startsWith("data:image/png;base64,")}"; return dev.remotecontrol.model.BoardRef(boardId)
+        }
+    }
+
+    private fun openWithBoards(boardCwd: String?, b: Boards, capture: () -> android.graphics.Bitmap?) {
+        val f = FakePreview()
+        rule.smallPhone {
+            PreviewTab(java.util.UUID.randomUUID().toString(), "Claude", listOf(next), onAsk = {}, onScreenshot = { _, _ -> }, source = f,
+                webContent = { p, h -> h.capture = capture; Text("WEB ${p.url}") }, boardCwd = boardCwd, boards = b)
+        }
+        rule.onNodeWithText(":3000 · next").performClick()
+        waitFor("WEB https://x.trycloudflare.com")
+    }
+
+    @Test fun addToBoardIsHiddenWithoutTheFeature() {
+        openWithBoards(null, Boards()) { null }
+        rule.onAllNodesWithContentDescription("Add to board").assertCountEquals(0)
+    }
+
+    @Test fun addToBoardSendsTheCapturedPageToTheChosenBoard() {
+        val b = Boards()
+        openWithBoards("/p/storefront", b) { android.graphics.Bitmap.createBitmap(40, 80, android.graphics.Bitmap.Config.ARGB_8888) }
+        rule.onNodeWithContentDescription("Add to board").performClick()
+        waitFor("Checkout flow")
+        assertEquals(listOf("list:/p/storefront"), b.calls)
+        rule.onNodeWithText("Checkout flow").performClick()
+        waitFor("as a new frame")
+        assertEquals("add:/p/storefront:b1:Screen from :3000:true", b.calls.last())
+    }
+
+    @Test fun aFailedCaptureSaysSo() {
+        openWithBoards("/p/storefront", Boards()) { null }
+        rule.onNodeWithContentDescription("Add to board").performClick()
+        waitFor("Couldn't capture the page")
+    }
+
+    @Test fun captureIsAPngDataUrl() {
+        val url = captureDataUrl(android.graphics.Bitmap.createBitmap(20, 20, android.graphics.Bitmap.Config.ARGB_8888))
+        assertEquals(true, url?.startsWith("data:image/png;base64,"))
     }
 }

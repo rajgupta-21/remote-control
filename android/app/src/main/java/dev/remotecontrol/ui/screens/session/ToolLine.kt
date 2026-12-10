@@ -1,14 +1,18 @@
 package dev.remotecontrol.ui.screens.session
 
 import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -18,11 +22,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.remotecontrol.R
 import dev.remotecontrol.constants.Constants
 import dev.remotecontrol.model.Item
+import dev.remotecontrol.ui.components.CopyChoice
+import dev.remotecontrol.ui.components.CopyMenu
 import dev.remotecontrol.ui.components.DeltaText
 import dev.remotecontrol.ui.components.RcIcon
 import dev.remotecontrol.ui.components.shimmer
@@ -42,32 +51,73 @@ fun toolIcon(t: Item.Tool): Int = when {
     }
 }
 
-/** One quiet line per tool call; tap to see its output. The active one shimmers. */
+/** The text a tool line shows: its title, or "Started agent X" for a sub-agent. */
+fun toolTitle(t: Item.Tool): String = t.subAgent?.let { "Started agent $it" } ?: t.title
+
+private val FILE_NAME = Regex("""^[\w.@~+-]*\w\.[A-Za-z][A-Za-z0-9]{0,7}$""")
+
+/** The first file path or file name in a tool title ("Read src/lib/cart.ts" -> "src/lib/cart.ts"), or null. */
+fun pathInTitle(title: String): String? = title.split(Regex("\\s+"))
+    .map { it.trim('`', '\'', '"', '(', ')', ',', ';', ':') }
+    .firstOrNull { it.isNotEmpty() && "://" !in it && ('/' in it || FILE_NAME.matches(it)) }
+
+/** What a tool line's copy menu offers: the file name and path (when known), the command (execute), and the full title. */
+fun toolCopyChoices(t: Item.Tool): List<CopyChoice> {
+    val out = mutableListOf<CopyChoice>()
+    val paths = t.paths.ifEmpty { listOfNotNull(if (t.kind == "execute") null else pathInTitle(t.title)) }
+    if (paths.size == 1) {
+        val p = paths[0]
+        val name = p.trimEnd('/').substringAfterLast('/')
+        if (name.isNotEmpty() && name != p) out += CopyChoice("Copy file name", name)
+        out += CopyChoice("Copy path", p)
+    } else if (paths.size > 1) out += CopyChoice("Copy paths", paths.joinToString("\n"))
+    if (t.kind == "execute") t.title.trim().removeSurrounding("`").trim().takeIf { it.isNotEmpty() }?.let { out += CopyChoice("Copy command", it) }
+    out += CopyChoice("Copy full title", toolTitle(t))
+    return out.distinctBy { it.text }
+}
+
+/**
+ * One quiet line per tool call; tap to see its output, long-press for the copy menu (file name, path, command,
+ * full title). The active one shimmers.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ToolLine(t: Item.Tool, active: Boolean) {
     var open by remember { mutableStateOf(false) }
     var all by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
     val failed = t.status == "failed"
+    val title = toolTitle(t)
     Column(Modifier.fillMaxWidth().animateContentSize()) {
-        Row(
-            Modifier.fillMaxWidth().clickable(enabled = t.output != null) { open = !open }.padding(vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            RcIcon(toolIcon(t), tint = if (failed) Rc.coral else Rc.faint, size = 14.dp)
-            Text(
-                t.subAgent?.let { "Started agent $it" } ?: t.title,
-                style = RcType.small11_5.copy(color = if (failed) Rc.coral else Rc.soft, fontSize = RcType.small11_5.fontSize * 1.04f),
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false).shimmer(active),
-            )
-            DeltaText(t.added, t.removed)
+        Box {
+            Row(
+                Modifier.fillMaxWidth()
+                    .combinedClickable(
+                        onClickLabel = if (t.output != null) (if (open) "Hide output" else "Show output") else null,
+                        onLongClickLabel = "Copy",
+                        onLongClick = { menu = true },
+                    ) { if (t.output != null) open = !open }
+                    .semantics { customActions = listOf(CustomAccessibilityAction("Copy") { menu = true; true }) }
+                    .padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                RcIcon(toolIcon(t), tint = if (failed) Rc.coral else Rc.faint, size = 14.dp)
+                Text(
+                    title,
+                    style = RcType.small11_5.copy(color = if (failed) Rc.coral else Rc.soft, fontSize = RcType.small11_5.fontSize * 1.04f),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false).shimmer(active),
+                )
+                DeltaText(t.added, t.removed)
+            }
+            CopyMenu(menu, { menu = false }, remember(t) { toolCopyChoices(t) }, full = title)
         }
         if (open && t.output != null) {
             val lines = t.output.lines()
             val shown = if (all) lines else lines.take(Constants.TOOL_OUTPUT_PREVIEW_LINES)
             Column(Modifier.padding(start = 22.dp, top = 4.dp).fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Rc.sunken).padding(10.dp)) {
-                Text(shown.joinToString("\n"), style = RcType.mono10.copy(color = Rc.soft))
+                SelectionContainer { Text(shown.joinToString("\n"), style = RcType.mono10.copy(color = Rc.soft)) }
                 if (!all && lines.size > shown.size) Text("Show all ${lines.size} lines", style = RcType.small11_5.copy(color = Rc.accentHi), modifier = Modifier.padding(top = 6.dp).clickable { all = true })
             }
         }

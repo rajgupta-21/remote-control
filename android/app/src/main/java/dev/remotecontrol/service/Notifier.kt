@@ -92,6 +92,16 @@ class Notifier(private val ctx: Context) {
         @Suppress("MissingPermission") nm.notify(("preview:" + previewId).hashCode(), b.build())
     }
 
+    /** A daemon notice (schedules, boards, updates). One notification per topic and [ref], replaced on repeat. */
+    fun notice(topic: String, ref: String?, t: NoticeText) {
+        if (!allowed()) return
+        val b = NotificationCompat.Builder(ctx, Constants.CHANNEL_EVENTS)
+            .setSmallIcon(R.drawable.ic_stat_rc).setColor(0xFF5B8CFF.toInt())
+            .setContentTitle(t.title).setContentText(t.text).setStyle(NotificationCompat.BigTextStyle().bigText(t.text))
+            .setAutoCancel(true).setContentIntent(openIntent(null))
+        @Suppress("MissingPermission") nm.notify(("notice:$topic:${ref.orEmpty()}").hashCode(), b.build())
+    }
+
     /** Replaces an approval notification whose answer couldn't be delivered. */
     fun failedAnswer(sessionId: String) {
         if (!allowed()) return
