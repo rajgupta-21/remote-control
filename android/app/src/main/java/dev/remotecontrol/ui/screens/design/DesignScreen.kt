@@ -53,6 +53,8 @@ import dev.remotecontrol.design.LocalArtifact
 import dev.remotecontrol.model.AppState
 import dev.remotecontrol.model.ArtifactInfo
 import dev.remotecontrol.model.Conn
+import dev.remotecontrol.model.Feature
+import androidx.compose.ui.platform.testTag
 import dev.remotecontrol.model.SessionState
 import dev.remotecontrol.state.Store
 import dev.remotecontrol.ui.components.BottomNav
@@ -85,9 +87,15 @@ private val DEVICES = listOf("desktop", "tablet", "phone")
 /** Viewer widths in CSS px; 0 = fit the phone screen. */
 internal val WIDTHS = listOf("Fit" to 0, "Phone" to 390, "Tablet" to 768, "Laptop" to 1024, "Desktop" to 1280)
 
-/** Design tab: pick a project, see its designs (offline copies included), start a new one, open the viewer. */
+/**
+ * Design tab: pick a project, see its designs (offline copies included), start a new one, open the viewer. With
+ * [Feature.BOARDS] a "Designs · Boards" switch shows the project's boards too (the bottom nav stays at four tabs).
+ */
 @Composable
-fun DesignScreen(state: AppState, lastProject: String?, onNavigate: (Tab) -> Unit, onOpenSession: (String) -> Unit) {
+fun DesignScreen(
+    state: AppState, lastProject: String?, onNavigate: (Tab) -> Unit, onOpenSession: (String) -> Unit,
+    boardsSource: dev.remotecontrol.ui.screens.board.BoardsSource? = null,
+) {
     val ctx = LocalContext.current
     val store = remember { ArtifactStore(ctx) }
     val scope = rememberCoroutineScope()
@@ -98,6 +106,11 @@ fun DesignScreen(state: AppState, lastProject: String?, onNavigate: (Tab) -> Uni
     var creating by remember { mutableStateOf(false) }
     var open by remember { mutableStateOf<Pair<String, String>?>(null) } // cwd to artifact id
     var error by remember { mutableStateOf<String?>(null) }
+    val hasBoards = state.machine?.has(Feature.BOARDS) == true
+    var section by rememberSaveable { mutableIntStateOf(0) } // 0 designs, 1 boards
+    val showBoards = hasBoards && section == 1
+    var creatingBoard by remember { mutableStateOf(false) }
+    var openBoard by remember { mutableStateOf<Pair<String, dev.remotecontrol.model.BoardSummary>?>(null) }
 
     suspend fun refresh() {
         val c = cwd ?: return
@@ -117,23 +130,37 @@ fun DesignScreen(state: AppState, lastProject: String?, onNavigate: (Tab) -> Uni
         ArtifactViewer(state, store, c, id, onBack = { open = null; local = store.all() }, onOpenSession = onOpenSession)
         return
     }
+    openBoard?.let { (c, b) ->
+        dev.remotecontrol.ui.screens.board.BoardScreen(c, b.id, b.title, onBack = { openBoard = null }, source = boardsSource ?: dev.remotecontrol.ui.screens.board.StoreBoards)
+        return
+    }
 
     RcScreen(
-        onRefresh = { refresh() },
+        onRefresh = { if (!showBoards) refresh() },
         header = {
             Column(Modifier.padding(horizontal = Rc.gutter).padding(top = 8.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Design", style = RcType.title22, modifier = Modifier.weight(1f))
-                    IconBtn(R.drawable.ic_plus, "New design", { if (cwd != null && online) creating = true else if (!online) Store.errors.value = "Connect a computer to design" })
+                    if (showBoards) IconBtn(R.drawable.ic_plus, "New board", { if (cwd != null && online) creatingBoard = true else if (!online) Store.errors.value = "Connect a computer to make a board" }, Modifier.testTag("new-board"))
+                    else IconBtn(R.drawable.ic_plus, "New design", { if (cwd != null && online) creating = true else if (!online) Store.errors.value = "Connect a computer to design" })
                 }
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     projects.forEach { p -> Chip(File(p).name, icon = R.drawable.ic_folder, selected = p == cwd) { cwd = p } }
                     if (projects.isEmpty()) Text("Start a session in a project first — designs belong to a project.", style = RcType.small11_5)
                 }
+                if (hasBoards) Box(Modifier.testTag("design-switch")) { Segmented(listOf("Designs", "Boards"), section) { section = it } }
             }
         },
         bottom = { BottomNav(Tab.Design, onNavigate) },
     ) {
+        if (showBoards) {
+            dev.remotecontrol.ui.screens.board.BoardsPane(
+                cwd, online, onOpen = { b -> cwd?.let { openBoard = it to b } },
+                creating = creatingBoard, onCreate = { if (online) creatingBoard = true }, onCreateDone = { creatingBoard = false },
+                source = boardsSource ?: dev.remotecontrol.ui.screens.board.StoreBoards,
+            )
+            return@RcScreen
+        }
         val mine = local.filter { it.cwd == cwd }
         LazyColumn(Modifier.fillMaxSize()) {
             if (mine.isEmpty()) item {

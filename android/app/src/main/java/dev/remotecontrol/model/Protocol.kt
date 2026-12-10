@@ -59,9 +59,17 @@ data class Machine(
     val stats: MachineStats? = null,
     /** What this daemon supports beyond the base protocol ([Feature]); older daemons send none. */
     val features: List<String> = emptyList(),
+    /** Which code the daemon runs; older daemons send none. */
+    val version: DaemonVersion? = null,
+    /** Earliest next run of an enabled schedule (ISO); absent when paused or none ([Feature.SCHEDULES]). */
+    val nextRun: String? = null,
 ) {
     fun has(f: String) = f in features
 }
+
+/** [package] from the daemon's package.json; [commit] = git short sha, absent outside a git checkout. */
+@Serializable
+data class DaemonVersion(val `package`: String = "", val commit: String? = null)
 
 /** Daemon feature flags (daemon: machine().features). UI for one shows only when the daemon has it. */
 object Feature {
@@ -69,6 +77,23 @@ object Feature {
     const val LID_TIMEOUT = "lidTimeout"
     const val NEW_SESSION_TITLE = "newSessionTitle"
     const val QUESTIONS = "questions"
+    const val UPDATE = "update"
+    const val SCHEDULES = "schedules"
+    /** Design boards (roadmap Phases 3–6): the Boards list in the Design tab, the board page and "Add to board" in Preview. */
+    const val BOARDS = "boards"
+    const val BOARD_SHARE = "boardShare"
+    const val BOARD_AI = "boardAi"
+    /** "While you were away" on Home (`recap` request). */
+    const val RECAP = "recap"
+    /** Schedule rule `{kind: "webhook"}`: a signed POST to the control tunnel starts the schedule. */
+    const val WEBHOOKS = "webhooks"
+}
+
+/** Topics of the machine-level `notice` event; each one becomes a phone notification. */
+object NoticeTopic {
+    const val SCHEDULE_RUN = "schedule_run"
+    const val BOARD_COMMENT = "board_comment"
+    const val UPDATE_AVAILABLE = "update_available"
 }
 
 /** Computer health for the dashboard: CPU % and memory % (0–100), battery % if it has one, uptime in seconds. */
@@ -112,6 +137,8 @@ data class SessionSummary(
     val worktree: WorktreeInfo? = null,
     /** Questions waiting for an answer (so a reconnecting phone shows them). */
     val questions: List<Question> = emptyList(),
+    /** Set when a schedule started this session ([Feature.SCHEDULES]). */
+    val schedule: ScheduleTag? = null,
 ) {
     /** Every approval waiting, oldest first (falls back to the single field older daemons send). */
     val allPending: List<PermissionRequest> get() = pending ?: listOfNotNull(pendingPermission)
@@ -200,6 +227,18 @@ data class UsageDay(
 @Serializable data class CommitReply(val commit: String)
 @Serializable data class AgentInfoReply(val info: JsonObject? = null)
 
+/** What `updateCheck` reports about the rc checkout on the computer (newest commit first, at most 50). */
+@Serializable data class UpdateCommit(val sha: String = "", val subject: String = "")
+@Serializable data class UpdateInfo(
+    val current: String = "", val latest: String? = null, val branch: String? = null,
+    val behind: Int = 0, val ahead: Int = 0, val commits: List<UpdateCommit> = emptyList(),
+    val dirty: Boolean = false, val busy: Boolean = false,
+    /** False when rc was started by hand: after updating, the owner restarts it. */
+    val restartable: Boolean = true,
+)
+/** `updateApply` accepted: short shas before and after. Progress follows as [Event.UpdateProgress]. */
+@Serializable data class UpdateStarted(val from: String = "", val to: String = "")
+
 @Serializable
 data class RcError(val code: String, val message: String = "", val paths: List<String>? = null, val compareUrl: String? = null)
 
@@ -225,7 +264,31 @@ sealed interface Event {
     /** The agent asks the user something with choices (ACP form elicitation; daemons with [Feature.QUESTIONS]). */
     @Serializable data class Question(val question: dev.remotecontrol.model.Question) : Event
     @Serializable data class QuestionResolved(val requestId: String) : Event
+    /** Something to show as a notification ([NoticeTopic]); machine-level, never replayed. */
+    @Serializable data class Notice(val topic: String, val title: String = "", val text: String = "", val ref: String? = null) : Event
+    /** One step of an update of rc itself ([Feature.UPDATE]); machine-level, never replayed. [step]: see [UpdateStep]. */
+    @Serializable data class UpdateProgress(val step: String = "", val ok: Boolean? = null, val message: String? = null, val to: String? = null) : Event
+    /** A scheduled run changed ([Feature.SCHEDULES]); machine-level. [run] is the whole run. */
+    @Serializable data class ScheduleRunEv(val scheduleId: String = "", val runId: String = "", val state: String = "", val run: ScheduleRun? = null) : Event
+    /**
+     * A machine-level board event ([BOARD_EVENT_KINDS], features `boards`/`boardShare`/`boardAi`). Kept as the raw JSON
+     * object because the app only forwards it to the board page (and refreshes the Boards list).
+     */
+    @Serializable(with = BoardEventSerializer::class) data class BoardEv(val kind: String, val raw: JsonObject) : Event
     @Serializable data class Unknown(val kind: String = "") : Event
+}
+
+/** Event kinds decoded as [Event.BoardEv]. */
+val BOARD_EVENT_KINDS = setOf("board_changed", "board_ai", "board_visitor", "board_comment", "board_approval", "board_suggestion")
+
+object BoardEventSerializer : KSerializer<Event.BoardEv> {
+    override val descriptor = JsonObject.serializer().descriptor
+    override fun deserialize(decoder: kotlinx.serialization.encoding.Decoder): Event.BoardEv {
+        val o = (decoder as kotlinx.serialization.json.JsonDecoder).decodeJsonElement().jsonObject
+        return Event.BoardEv(o["kind"]?.jsonPrimitive?.contentOrNull.orEmpty(), o)
+    }
+    override fun serialize(encoder: kotlinx.serialization.encoding.Encoder, value: Event.BoardEv) =
+        encoder.encodeSerializableValue(JsonObject.serializer(), value.raw)
 }
 
 /** One choice. [value] is what goes back to the agent. */
@@ -256,6 +319,10 @@ object EventSerializer : JsonContentPolymorphicSerializer<Event>(Event::class) {
             "preview_net" -> Event.PreviewNet.serializer()
             "question" -> Event.Question.serializer()
             "question_resolved" -> Event.QuestionResolved.serializer()
+            "notice" -> Event.Notice.serializer()
+            "update_progress" -> Event.UpdateProgress.serializer()
+            "schedule_run" -> Event.ScheduleRunEv.serializer()
+            in BOARD_EVENT_KINDS -> BoardEventSerializer
             else -> Event.Unknown.serializer()
         }
 }

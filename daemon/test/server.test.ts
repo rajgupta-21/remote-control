@@ -1,7 +1,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import WebSocket from 'ws';
@@ -10,6 +10,7 @@ import { loadConfig } from '../src/config.ts';
 import { SessionManager } from '../src/sessions.ts';
 import { Awake } from '../src/awake.ts';
 import { startServer } from '../src/server.ts';
+import { NOTICE_REF_MAX, NOTICE_TEXT_MAX, NOTICE_TITLE_MAX } from '../src/constants/index.ts';
 
 const cleanups: (() => unknown)[] = [];
 after(async () => { for (const c of cleanups) await c(); });
@@ -311,7 +312,9 @@ test('hello advertises the new features; setLidTimeout accepts only the offered 
   const { srv, config } = await boot();
   const c = await connect(srv.port);
   const r = await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
-  assert.deepEqual([...r.machine.features].sort(), ['lidTimeout', 'newSessionTitle', 'questions', 'sendNow']);
+  assert.deepEqual([...r.machine.features].sort(), ['boardAi', 'boardShare', 'boards', 'lidTimeout', 'newSessionTitle', 'questions', 'recap', 'schedules', 'sendNow', 'update', 'webhooks']);
+  assert.equal(r.machine.version.package, '0.1.0');
+  assert.match(r.machine.version.commit, /^[0-9a-f]{7,40}$/);
   assert.equal((await c.req('setLidTimeout', { minutes: 30 })).ok, true);
   assert.equal(config.lidTimeoutMin, 30);
   assert.equal((await c.req('setLidTimeout', { minutes: 0 })).ok, true);
@@ -362,4 +365,173 @@ test('a phone that drops while hello is being answered is not counted as connect
   await new Promise((r) => setTimeout(r, 100));
   assert.ok(!counts.includes(1), `counts ${JSON.stringify(counts)}`);
   await srv.close();
+});
+
+test('notify sends a machine-level notice event to every signed-in phone, with text capped', async () => {
+  const { srv, config } = await boot();
+  const c = await connect(srv.port);
+  await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
+  srv.notify({ topic: 'schedule_run', title: 'Nightly tests'.padEnd(500, '!'), text: 'Passed. '.repeat(500), ref: 'sched-1' });
+  await until(() => c.frames.some((f) => f.type === 'event' && f.event?.kind === 'notice'));
+  const f = c.frames.find((x) => x.event?.kind === 'notice');
+  assert.equal(f.sessionId, null);
+  assert.equal(f.seq, 0);
+  assert.equal(f.event.topic, 'schedule_run');
+  assert.equal(f.event.ref, 'sched-1');
+  assert.ok(f.event.title.startsWith('Nightly tests') && f.event.title.length <= NOTICE_TITLE_MAX);
+  assert.ok(f.event.text.length <= NOTICE_TEXT_MAX);
+  // Text that may come from a client link: control and bidi characters removed, ref capped; bad topic dropped, not thrown.
+  srv.notify({ topic: 'board_comment', title: 'Ana\u202Egpj.exe\u0007', text: 'line1\nline2\u0000', ref: 'r'.repeat(1000) });
+  await until(() => c.frames.some((x) => x.event?.kind === 'notice' && x.event.topic === 'board_comment'));
+  const b = c.frames.find((x) => x.event?.topic === 'board_comment');
+  assert.equal(b.event.title, 'Anagpj.exe');
+  assert.equal(b.event.text, 'line1 line2');
+  assert.equal(b.event.ref.length, NOTICE_REF_MAX);
+  assert.doesNotThrow(() => srv.notify({ topic: 'nope' as never, title: 't', text: 'x' }));
+  c.ws.terminate();
+});
+
+test('update feature: updateCheck and updateApply go through the injected updater and progress is broadcast', async () => {
+  const home = tempHome();
+  const config = { ...loadConfig(), port: 0 };
+  const sessions = new SessionManager({ adapters: [fakeAdapter], dir: join(home, 'sessions') });
+  let progress: ((p: any) => void) | null = null;
+  const updater = {
+    check: async () => ({ current: 'aaaaaaa', latest: 'bbbbbbb', behind: 1, ahead: 0, commits: [{ sha: 'bbbbbbb', subject: 'fix' }], dirty: false, busy: false, restartable: true }),
+    apply: async (o: { force?: boolean }) => { setTimeout(() => progress!({ step: 'pull' }), 10); return { from: 'aaaaaaa', to: 'bbbbbbb', force: !!o.force }; },
+  };
+  const srv = await startServer({ config, sessions, awake: new Awake(null), adapters: [fakeAdapter], os: 'mac', tunnel: () => ({ url: null, healthy: false }),
+    updater: (onProgress) => { progress = onProgress; return updater as any; } });
+  cleanups.push(() => sessions.endAll(), () => srv.close());
+  const c = await connect(srv.port);
+  const h = await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
+  assert.ok(h.machine.features.includes('update'));
+  const r = await c.req('updateCheck');
+  assert.equal(r.behind, 1);
+  assert.equal(r.commits[0].subject, 'fix');
+  const a = await c.req('updateApply', { force: true });
+  assert.deepEqual([a.from, a.to, a.force], ['aaaaaaa', 'bbbbbbb', true]);
+  await until(() => c.frames.some((f) => f.event?.kind === 'update_progress' && f.event.step === 'pull'));
+  c.ws.terminate();
+});
+
+test('schedules end to end: save a 2-step schedule, run it now, both steps run in one tagged session', async () => {
+  const { srv, config, sessions } = await boot();
+  const proj = mkdtempSync(join(tmpdir(), 'rc-sched-proj-'));
+  config.recentProjects = [proj];
+  const c = await connect(srv.port);
+  await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
+  const bad = await c.req('saveSchedule', { schedule: { name: 'x', cwd: '/', cli: 'fake', steps: [{ prompt: 'echo hi' }], rule: { kind: 'time', cron: '0 2 * * *' } } });
+  assert.equal(bad.error.code, 'bad_request');
+  const saved = await c.req('saveSchedule', { schedule: { name: 'Two steps', cwd: proj, cli: 'fake', steps: [{ prompt: 'echo one' }, { prompt: 'echo two', passSummary: true }], rule: { kind: 'time', cron: '0 2 * * *' } } });
+  assert.equal(saved.ok, true, JSON.stringify(saved));
+  const id = saved.schedule.id;
+  const list = await c.req('listSchedules');
+  assert.equal(list.schedules[0].ruleText, 'Every day at 02:00');
+  assert.equal(list.maxConcurrent, 2);
+  const { run } = await c.req('runScheduleNow', { scheduleId: id });
+  await until(() => c.frames.some((f) => f.event?.kind === 'schedule_run' && f.event.runId === run.id && f.event.state === 'done'), 10_000);
+  const done = (await c.req('listRuns', { scheduleId: id })).runs[0];
+  assert.deepEqual(done.steps.map((s: any) => s.state), ['done', 'done']);
+  assert.equal(done.steps[0].summary, 'one');
+  const sess = sessions.get(done.sessionId)!;
+  assert.deepEqual(sess.schedule, { id, name: 'Two steps', runId: run.id });
+  const users = sessions.log(sess.id).since(0).filter((e) => e.event.kind === 'user').map((e) => e.event.text);
+  assert.deepEqual(users, ['echo one', 'Result of the previous step:\none\n\necho two']);
+  assert.ok(c.frames.some((f) => f.event?.kind === 'notice' && f.event.topic === 'schedule_run' && f.event.title === 'Two steps: Finished'));
+  const h2 = await c.req('setSchedulesPaused', { paused: true });
+  assert.equal(h2.ok, true);
+  assert.equal((await c.req('deleteSchedule', { scheduleId: id })).ok, true);
+  c.ws.terminate();
+});
+
+test('boards end to end: owner edits over the control socket; a client link comment reaches the phone', async () => {
+  const home = tempHome();
+  const config = { ...loadConfig(), port: 0 };
+  const proj = mkdtempSync(join(tmpdir(), 'rc-board-proj-'));
+  config.recentProjects = [proj];
+  const sessions = new SessionManager({ adapters: [fakeAdapter], dir: join(home, 'sessions') });
+  const { BoardShares } = await import('../src/boardshare.ts');
+  const shares = new BoardShares({ tunnel: async (port) => ({ url: `http://127.0.0.1:${port}`, stop: () => {} }), page: () => '<p>page</p>' });
+  const srv = await startServer({ config, sessions, awake: new Awake(null), adapters: [fakeAdapter], os: 'mac', tunnel: () => ({ url: null, healthy: false }), boardShares: shares });
+  cleanups.push(() => sessions.endAll(), () => srv.close());
+  const c = await connect(srv.port);
+  await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
+  const outside = await c.req('boardList', { cwd: '/' });
+  assert.equal(outside.error.code, 'bad_request'); // only known projects
+  const { board } = await c.req('boardCreate', { cwd: proj, title: 'Checkout' });
+  const ap = await c.req('boardApply', { cwd: proj, boardId: board.id, ops: [{ op: 'addFrame', frame: { id: 'f1', title: 'Cart' } }] });
+  assert.equal(ap.board.version, 2);
+  await until(() => c.frames.some((f) => f.event?.kind === 'board_changed' && f.event.version === 2));
+  const cm = await c.req('commentAdd', { cwd: proj, boardId: board.id, frameId: 'f1', anchor: { x: 0.5, y: 0.5 }, text: 'Bigger total' });
+  assert.equal(cm.comment.author.role, 'owner');
+  const dec = await c.req('frameDecision', { cwd: proj, boardId: board.id, frameId: 'f1', decision: 'approved' });
+  assert.equal(dec.board.frames[0].status, 'approved');
+  assert.match((await c.req('boardExport', { cwd: proj, boardId: board.id })).html, /Cart/);
+  assert.match((await c.req('boardPage')).html, /RcBridge/);
+  assert.match((await c.req('boardExportSite', { cwd: proj, boardId: board.id })).html, /window\.RC_STATIC = /);
+  assert.equal((await c.req('boardAi', { cwd: proj, boardId: board.id, action: 'nope' })).error.code, 'bad_request');
+  // client link
+  const link = await c.req('boardShare', { cwd: proj, boardId: board.id, role: 'commenter' });
+  assert.match(link.url, /\/b\/[0-9a-f]{64}\/$/);
+  const v = new WebSocket(link.url.replace('http', 'ws') + 'ws');
+  await new Promise((r) => v.once('open', r));
+  const vframes: any[] = [];
+  v.on('message', (d) => vframes.push(JSON.parse(String(d))));
+  v.send(JSON.stringify({ id: 1, type: 'hello', name: 'Ana' }));
+  await until(() => vframes.some((f) => f.replyTo === 1));
+  v.send(JSON.stringify({ id: 2, type: 'commentAdd', frameId: 'f1', anchor: { x: 0.1, y: 0.1 }, text: 'Love it' }));
+  await until(() => c.frames.some((f) => f.event?.kind === 'board_comment' && f.event.name === 'Ana'));
+  assert.ok(c.frames.some((f) => f.event?.kind === 'notice' && f.event.topic === 'board_comment' && f.event.text === 'Love it'));
+  assert.ok(c.frames.some((f) => f.event?.kind === 'board_visitor' && f.event.joined === true));
+  // the owner's change reaches the client
+  await c.req('boardApply', { cwd: proj, boardId: board.id, ops: [{ op: 'rename', title: 'Checkout v2' }] });
+  await until(() => vframes.some((f) => f.event?.kind === 'board_changed'));
+  const list = await c.req('boardShares', { cwd: proj });
+  assert.equal(list.shares[0].visitors[0].name, 'Ana');
+  assert.equal((await c.req('boardUnshare', { shareId: link.shareId })).ok, true);
+  v.terminate();
+  c.ws.terminate();
+});
+
+test('webhook over HTTP: signed call starts the schedule; bad signature, big body and unknown path are refused', async () => {
+  const { srv, config } = await boot();
+  const proj = mkdtempSync(join(tmpdir(), 'rc-hook-proj-'));
+  config.recentProjects = [proj];
+  const c = await connect(srv.port);
+  await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
+  const { schedule } = await c.req('saveSchedule', { schedule: { name: 'On push', cwd: proj, cli: 'fake', steps: [{ prompt: 'echo hook' }], rule: { kind: 'webhook' } } });
+  const { createHmac } = await import('node:crypto');
+  const body = '{"ref":"main"}';
+  const sig = `sha256=${createHmac('sha256', schedule.rule.secret).update(body).digest('hex')}`;
+  const url = `http://127.0.0.1:${srv.port}/hook/${schedule.id}`;
+  const bad = await fetch(url, { method: 'POST', body, headers: { 'x-rc-signature': 'sha256=00' } });
+  assert.equal(bad.status, 401);
+  const big = await fetch(url, { method: 'POST', body: 'x'.repeat(70 * 1024), headers: { 'x-rc-signature': sig } }).catch(() => ({ status: 413 }));
+  assert.equal(big.status, 413);
+  const ok = await fetch(url, { method: 'POST', body, headers: { 'x-rc-signature': sig } });
+  assert.equal(ok.status, 202);
+  await until(() => c.frames.some((f) => f.event?.kind === 'schedule_run' && f.event.run.trigger === 'webhook' && f.event.state === 'done'), 10_000);
+  assert.equal((await fetch(`http://127.0.0.1:${srv.port}/hook/nope`, { method: 'POST', body })).status, 404);
+  const recap = await c.req('recap', { since: new Date(Date.now() - 60_000).toISOString() });
+  assert.ok(recap.items.some((i: any) => i.title === 'On push' && i.prompts === 1));
+  c.ws.terminate();
+});
+
+test('a schedules file from a newer rc does not stop the daemon; schedule requests explain why', async () => {
+  const home = tempHome();
+  writeFileSync(join(home, 'schedules.json'), JSON.stringify({ schema: 99, data: {} }));
+  const config = { ...loadConfig(), port: 0 };
+  const sessions = new SessionManager({ adapters: [fakeAdapter], dir: join(home, 'sessions') });
+  const srv = await startServer({ config, sessions, awake: new Awake(null), adapters: [fakeAdapter], os: 'mac', tunnel: () => ({ url: null, healthy: false }) });
+  cleanups.push(() => sessions.endAll(), () => srv.close());
+  const c = await connect(srv.port);
+  const h = await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
+  assert.equal(h.ok, true);
+  assert.ok(!h.machine.features.includes('schedules'));
+  const r = await c.req('listSchedules');
+  assert.equal(r.error.code, 'unsupported');
+  assert.match(r.error.message, /newer version/);
+  assert.equal(JSON.parse(readFileSync(join(home, 'schedules.json'), 'utf8')).schema, 99); // untouched
+  c.ws.terminate();
 });

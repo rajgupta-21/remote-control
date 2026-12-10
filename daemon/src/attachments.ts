@@ -44,8 +44,8 @@ export function validateAttachments(atts: Attachment[], cwd: string): void {
   }
 }
 
-/** Keeps the attachments folder out of git without touching the project's .gitignore. */
-function excludeFromGit(cwd: string): void {
+/** Keeps a folder out of git (via .git/info/exclude, never the project's .gitignore). Default: the attachments folder. */
+export function excludeFromGit(cwd: string, line = `${ATTACH_DIR.split('/')[0]}/`): void {
   let file: string;
   try {
     file = execFileSync('git', ['rev-parse', '--git-path', 'info/exclude'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
@@ -53,7 +53,6 @@ function excludeFromGit(cwd: string): void {
     return; // not a git repo
   }
   if (!isAbsolute(file)) file = join(cwd, file);
-  const line = `${ATTACH_DIR.split('/')[0]}/`;
   const have = existsSync(file) ? readFileSync(file, 'utf8') : '';
   if (have.split(/\r?\n/).includes(line)) return;
   mkdirSync(dirname(file), { recursive: true });

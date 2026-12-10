@@ -62,6 +62,10 @@ private fun wantedLid(m: dev.remotecontrol.model.Machine?) = m?.awake?.lidWanted
 internal val LID_TIMEOUTS = listOf(0 to "Always", 15 to "15m", 30 to "30m", 60 to "1h", 120 to "2h")
 internal fun timeoutLabel(min: Int): String = if (min % 60 == 0) "${min / 60} h" else "$min min"
 
+/** "0.4.0 · a1b2c3d" from the daemon's version; null when it sends nothing useful. */
+internal fun versionText(v: dev.remotecontrol.model.DaemonVersion): String? =
+    listOfNotNull(v.`package`.ifBlank { null }, v.commit?.ifBlank { null }).joinToString(" · ").ifEmpty { null }
+
 /** First line (time · where) and the exception line of the newest crash report. */
 internal fun crashSummary(report: String): String = report.lineSequence().take(2).joinToString(" — ").take(160)
 
@@ -101,10 +105,14 @@ fun SettingsScreen(
     onSwitch: (String) -> Unit = {},
     onForget: (String) -> Unit = {},
     onLidTimeout: (Int) -> Unit = { m -> Store.launch { Store.setLidTimeout(m) } },
+    /** The update sheet (tests swap it); [onUpdateClosed] runs after it closes. */
+    updateSheet: @Composable (onDismiss: () -> Unit) -> Unit = { UpdateSheet(it) },
+    onUpdateClosed: () -> Unit = { Store.clearFinishedUpdate() },
 ) {
     val ctx = LocalContext.current
     var forgetting by remember { mutableStateOf<dev.remotecontrol.data.SavedComputer?>(null) }
     var picker by remember { mutableStateOf<String?>(null) }
+    var updateOpen by remember { mutableStateOf(false) }
     val m = state.machine
     val pm = ctx.getSystemService(PowerManager::class.java)
     val exempt = pm?.isIgnoringBatteryOptimizations(ctx.packageName) == true
@@ -137,6 +145,17 @@ fun SettingsScreen(
                 GroupItem("Scan a new pairing code", divider = activeId != null || computers.isNotEmpty(), titleColor = Rc.accentHi, leading = { RcIcon(R.drawable.ic_qr, tint = Rc.accentHi) }, onClick = onPair)
             }
             Caption(if (computers.size > 1) "Long-press a computer to forget it. If one can't connect, run rc pair on it and scan again." else "The address changes when the computer restarts. If the app can't connect, run rc pair and scan again.")
+            val softwareVersion = m?.version?.let(::versionText)
+            val canUpdate = m?.has(dev.remotecontrol.model.Feature.UPDATE) == true
+            if (canUpdate || softwareVersion != null) {
+                SectionTitle("Computer software")
+                Group {
+                    GroupItem("rc on this computer", subtitle = softwareVersion ?: "Version unknown", subtitleMono = softwareVersion != null,
+                        leading = { RcIcon(R.drawable.ic_box) }, modifier = Modifier.testTag("rc-version"))
+                    if (canUpdate) GroupItem("Check for updates", divider = true, titleColor = Rc.accentHi, leading = { RcIcon(R.drawable.ic_refresh, tint = Rc.accentHi) },
+                        modifier = Modifier.testTag("check-updates"), onClick = { updateOpen = true })
+                }
+            }
             SectionTitle("Keep awake")
             Group {
                 GroupItem("While tasks are running", subtitle = if (m?.awake?.holding == true) "Staying awake now" else "Sleeps normally when nothing is running")
@@ -235,6 +254,7 @@ fun SettingsScreen(
         "code" -> Choices("Code font size", listOf("10", "11", "12"), appearance.codeSp - 10, { picker = null }) { onAppearance(appearance.copy(codeSp = 10 + it)) }
         "ask" -> Choices("Ask before", ASK_LABELS.map { it.second }, ASK_LABELS.indexOfFirst { it.first == askDefault }, { picker = null }) { onAskDefault(ASK_LABELS[it].first) }
     }
+    if (updateOpen) updateSheet { updateOpen = false; onUpdateClosed() }
     forgetting?.let { c ->
         AlertDialog(
             onDismissRequest = { forgetting = null }, containerColor = Rc.raised,

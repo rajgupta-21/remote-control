@@ -39,6 +39,8 @@ class Prefs(private val ctx: Context) {
         val haptics = booleanPreferencesKey("haptics")
         val hidden = androidx.datastore.preferences.core.stringSetPreferencesKey("hidden_sessions")
         val askBefore = stringPreferencesKey("ask_before")
+        val sessionsBoard = booleanPreferencesKey("sessions_board")
+        val lastForeground = stringPreferencesKey("last_foreground")
     }
 
     val pairing: Flow<Pairing?> = ctx.store.data.map { p ->
@@ -82,6 +84,13 @@ class Prefs(private val ctx: Context) {
     suspend fun setCodeSize(sp: Int) = ctx.store.edit { it[K.codeSize] = sp.coerceIn(10, 12) }
     suspend fun setHaptics(on: Boolean) = ctx.store.edit { it[K.haptics] = on }
     suspend fun setAskBefore(v: String) = ctx.store.edit { it[K.askBefore] = v }
+
+    /** Sessions › Active as a board (columns) instead of a list. */
+    val sessionsBoard: Flow<Boolean> = ctx.store.data.map { it[K.sessionsBoard] ?: false }
+    suspend fun setSessionsBoard(on: Boolean) = ctx.store.edit { it[K.sessionsBoard] = on }
+    /** When the app last left the screen (ISO time), for "While you were away". */
+    val lastForeground: Flow<String?> = ctx.store.data.map { it[K.lastForeground] }
+    suspend fun setLastForeground(iso: String) = ctx.store.edit { it[K.lastForeground] = iso }
 
     suspend fun savePairing(p: Pairing) = ctx.store.edit { it[K.pairing] = TokenCipher.encrypt(RcJson.encodeToString(Pairing.serializer(), p)) }
     suspend fun clearPairing() = ctx.store.edit { it.remove(K.pairing) }

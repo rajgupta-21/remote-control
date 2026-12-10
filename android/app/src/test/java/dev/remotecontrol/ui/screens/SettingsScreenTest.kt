@@ -108,4 +108,37 @@ class SettingsScreenTest {
         rule.onNodeWithTag("lid-switch").performScrollTo().performClick()
         assertEquals(false, chosen)
     }
+
+    private fun software(features: List<String>, version: dev.remotecontrol.model.DaemonVersion?) {
+        rule.smallPhone {
+            val st = state(true).let { it.copy(machine = it.machine!!.copy(features = features, version = version)) }
+            SettingsScreen(st, NotifyPrefs(), Appearance(), AskBefore.risky, onPair = {}, onNavigate = {}, onNotify = {}, onAppearance = {}, onAskDefault = {},
+                updateSheet = { androidx.compose.material3.Text("update sheet open") }, onUpdateClosed = {})
+        }
+    }
+
+    @Test fun softwareHiddenOnOlderDaemon() {
+        software(emptyList(), null)
+        rule.onAllNodesWithText("Computer software").assertCountEquals(0)
+        rule.onAllNodesWithText("Check for updates").assertCountEquals(0)
+    }
+
+    @Test fun versionWithoutUpdateFeatureShowsOnlyTheVersion() {
+        software(emptyList(), dev.remotecontrol.model.DaemonVersion("0.4.0", "a1b2c3d"))
+        rule.onNodeWithText("0.4.0 · a1b2c3d").performScrollTo().assertIsDisplayed()
+        rule.onAllNodesWithText("Check for updates").assertCountEquals(0)
+    }
+
+    @Test fun updateFeatureShowsVersionAndOpensTheSheet() {
+        software(listOf("update"), dev.remotecontrol.model.DaemonVersion("0.4.0", "a1b2c3d"))
+        rule.onNodeWithText("0.4.0 · a1b2c3d").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("check-updates").performScrollTo().performClick()
+        rule.onNodeWithText("update sheet open").assertExists()
+    }
+
+    @Test fun versionTextSkipsMissingParts() {
+        assertEquals("0.4.0", versionText(dev.remotecontrol.model.DaemonVersion("0.4.0")))
+        assertEquals("a1b2c3d", versionText(dev.remotecontrol.model.DaemonVersion("", "a1b2c3d")))
+        assertEquals(null, versionText(dev.remotecontrol.model.DaemonVersion("")))
+    }
 }

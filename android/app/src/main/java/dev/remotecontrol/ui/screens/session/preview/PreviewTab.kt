@@ -27,6 +27,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.remotecontrol.R
@@ -93,6 +94,9 @@ fun PreviewTab(
     onScreenshot: (AttachmentPreview, OutAttachment) -> Unit,
     source: PreviewSource = StorePreview,
     webContent: @Composable (PreviewInfo, WebHooks) -> Unit = { p, h -> PreviewWeb(p, h, Modifier.fillMaxSize()) },
+    /** The session's project when the computer has boards ([dev.remotecontrol.model.Feature.BOARDS]); null hides "Add to board". */
+    boardCwd: String? = null,
+    boards: dev.remotecontrol.ui.screens.board.BoardsSource? = null,
 ) {
     val scope = rememberCoroutineScope()
     val preview = sessionPort[sessionId]?.let { byPort[it] }
@@ -112,6 +116,8 @@ fun PreviewTab(
     var inspected by remember { mutableStateOf<InspectResult?>(null) }
     var detail by remember { mutableStateOf<NetRecord?>(null) }
     val hooks = remember { WebHooks() }
+    /** "Add to board" sheet: the captured page as a data URL (null = the capture failed). */
+    var boardCapture by remember { mutableStateOf<Pair<String?, Int>?>(null) }
     val p = preview
     hooks.onMessage = { json ->
         when (val m = parseBridge(json)) {
@@ -183,6 +189,13 @@ fun PreviewTab(
                 val bytes = java.io.ByteArrayOutputStream().also { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
                 dev.remotecontrol.ui.screens.session.encodeImageForPrompt(bytes, "preview.jpg")?.let { onScreenshot(AttachmentPreview("preview :${p.port}", true), it) }
             })
+            if (boardCwd != null) IconBtn(R.drawable.ic_image, "Add to board", {
+                val bmp = hooks.capture()
+                scope.launch {
+                    val url = bmp?.let { b -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { runCatching { captureDataUrl(b) }.getOrNull() } }
+                    boardCapture = url to p.port
+                }
+            }, Modifier.testTag("add-to-board"))
             IconBtn(R.drawable.ic_expand, if (full) "Exit full screen" else "Full screen", { full = !full })
         }
         // a new cookie (another session reopened this port) needs a fresh WebView with that cookie set
@@ -206,6 +219,9 @@ fun PreviewTab(
         }
     }
 
+    boardCapture?.let { (url, port) ->
+        if (boardCwd != null) AddToBoardSheet(boardCwd, url, "Screen from :$port", boards ?: dev.remotecontrol.ui.screens.board.StoreBoards, onDismiss = { boardCapture = null })
+    }
     detail?.let { r ->
         RcSheet(onDismiss = { detail = null }, title = "${r.method} ${r.url}", maxHeightFraction = 0.85f, actions = {
             RcButton("Replay", dev.remotecontrol.ui.components.ButtonKind.Ghost, Modifier.weight(1f)) { scope.launch { runCatching { source.replay(p.previewId, r.id) }.onSuccess { detail = it }.onFailure { Store.errors.value = it.message } } }

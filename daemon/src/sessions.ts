@@ -144,6 +144,7 @@ export class SessionManager extends EventEmitter {
         removed: 0,
         filesChanged: 0,
         ...(o.worktree ? { worktree: o.worktree } : {}),
+        ...(o.schedule ? { schedule: o.schedule } : {}),
         savedId: acpId,
       },
       adapter,

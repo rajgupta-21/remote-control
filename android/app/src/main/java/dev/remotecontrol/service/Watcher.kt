@@ -42,6 +42,9 @@ object Watcher {
             }
         }
         scope.launch {
+            Store.notices.collect { e -> noticeText(e)?.let { t -> dev.remotecontrol.data.CrashLog.guard("notice") { notifier.notice(e.topic, e.ref, t) } } }
+        }
+        scope.launch {
             keepAliveCount(Store.state).collect { n -> dev.remotecontrol.data.CrashLog.guard("keep-alive") { LiveService.update(app, n) } }
         }
     }
