@@ -83,8 +83,28 @@ export const CLAUDE_ACP_PACKAGE = '@agentclientprotocol/claude-agent-acp';
 export const LID_STATE_FILE = 'lid.json';
 /** Minutes the phone may pick for "keep awake after you leave" (0 = always, stored as absent). */
 export const LID_TIMEOUT_CHOICES = [15, 30, 60, 120];
-/** Optional features this daemon offers; the phone shows their UI only when listed. */
-export const FEATURES = ['sendNow', 'lidTimeout', 'newSessionTitle', 'questions'];
+/** Topics of the machine-level `notice` event (one phone notification each). Later phases send these. */
+export const NOTICE_TOPICS = ['schedule_run', 'board_comment', 'update_available'] as const;
+/** Caps on notice text: some of it (board comments) comes from outside, and a notification shows little anyway. */
+export const NOTICE_TITLE_MAX = 100;
+export const NOTICE_TEXT_MAX = 500;
+export const NOTICE_REF_MAX = 128;
+/** Every optional protocol feature name, including ones planned but not built yet. Use these, never string literals. */
+export const FEATURE = {
+  sendNow: 'sendNow',
+  lidTimeout: 'lidTimeout',
+  newSessionTitle: 'newSessionTitle',
+  questions: 'questions',
+  update: 'update', // rc update from the app
+  schedules: 'schedules', // scheduler
+  boards: 'boards', // design boards
+  boardShare: 'boardShare', // client board links
+  boardAi: 'boardAi', // board AI helpers and board to code
+  recap: 'recap', // while-you-were-away summary
+  webhooks: 'webhooks', // signed webhook trigger for schedules
+} as const;
+/** Optional features this daemon offers; the phone shows their UI only when listed. Add a name only once it works. */
+export const FEATURES: string[] = [FEATURE.sendNow, FEATURE.lidTimeout, FEATURE.newSessionTitle, FEATURE.questions, FEATURE.update, FEATURE.schedules, FEATURE.boards, FEATURE.boardShare, FEATURE.boardAi, FEATURE.recap, FEATURE.webhooks];
 
 // Designs: Tailwind Play CDN, pinned and bundled into each version so designs render offline on the phone
 export const TAILWIND_URL = 'https://cdn.tailwindcss.com/3.4.17';
@@ -107,6 +127,78 @@ export const SUDOERS_FILE = '/etc/sudoers.d/remote-control';
 
 export const CLIENT_INFO = { name: 'remote-control', version: '0.1.0' };
 export const GIT_NET_TIMEOUT_MS = 60_000;
+/** `git rev-parse` for Machine.version, run once at startup. */
+export const GIT_VERSION_TIMEOUT_MS = 3_000;
+
+// rc update
+/** git fetch, npm ci and the typecheck each get this long. */
+export const UPDATE_CMD_TIMEOUT_MS = 5 * 60_000;
+/** How long the new code may take to answer /healthz on a spare port. */
+export const UPDATE_HEALTH_TIMEOUT_MS = 30_000;
+export const UPDATE_COMMITS_MAX = 50;
+/** Background "is there an update?" check while the daemon runs. */
+export const UPDATE_CHECK_EVERY_MS = 12 * 3_600_000;
+/** Time for the final progress event to reach the phone before the daemon exits. */
+export const UPDATE_RESTART_DELAY_MS = 1_000;
+
+// Scheduler
+export const SCHEDULES_FILE = 'schedules.json';
+export const RUNS_FILE = 'runs.json';
+export const RUNS_KEEP = 500;
+export const REPORTS_KEEP = 14;
+/** Owner decision (roadmap §7): at most this many scheduled runs at once. */
+export const SCHEDULE_MAX_CONCURRENT = 2;
+export const SCHEDULE_TICK_MS = 30_000;
+/** Event rules (commits, files, tests) are checked this often. */
+export const SCHEDULE_TRIGGER_MS = 60_000;
+/** A time run more than this late counts as missed (computer asleep, rc stopped). */
+export const SCHEDULE_MISSED_GRACE_MS = 2 * 60_000;
+export const SCHEDULE_STEPS_MAX = 10;
+export const SCHEDULE_PROMPT_MAX = 8_000;
+export const SCHEDULE_NAME_MAX = 80;
+export const SCHEDULE_DEFAULT_MINUTES = 30;
+export const SCHEDULE_MAX_MINUTES = 480;
+export const SCHEDULE_DEFAULT_APPROVAL_MIN = 30;
+export const SCHEDULE_FILES_MAX = 20;
+export const SCHEDULE_TEST_MIN_EVERY = 5;
+export const RUN_COST_POLL_MS = 15_000;
+/** The previous step's reply passed to the next step is cut to this length. */
+export const RUN_SUMMARY_MAX = 2_000;
+export const TRIGGER_FILES_CAP = 5_000;
+export const TRIGGER_TEST_TIMEOUT_MS = 10 * 60_000;
+export const TRIGGER_TEST_OUTPUT_TAIL = 3_000;
+/** One webhook call per schedule per this long. */
+export const WEBHOOK_MIN_GAP_MS = 10_000;
+export const WEBHOOK_MAX_BODY = 64 * 1024;
+export const WEBHOOK_BODY_IN_PROMPT = 4_000;
+
+// Boards
+export const BOARD_FRAMES_MAX = 200;
+export const BOARD_LINKS_MAX = 500;
+export const BOARD_COMMENTS_MAX = 2_000;
+export const BOARD_COMMENT_MAX = 4_000;
+export const BOARD_TITLE_MAX = 200;
+export const BOARD_NAME_MAX = 60;
+export const BOARD_NODES_MAX = 2_000;
+export const BOARD_IMAGE_MAX = 2 * 1024 * 1024;
+export const BOARD_OPS_MAX = 100;
+export const BOARD_VERSIONS_KEEP = 50;
+// Board links (client collaboration)
+export const SHARE_DEFAULT_HOURS = 7 * 24;
+export const SHARE_MAX_HOURS = 30 * 24;
+export const SHARE_MAX_PAYLOAD = 64 * 1024;
+export const SHARE_MAX_VISITORS = 20;
+export const SHARE_COMMENTS_PER_MIN = 10;
+/** Live cursors are relayed at most this often per visitor. */
+export const SHARE_CURSOR_MIN_MS = 50;
+/** Link expiry timers are re-armed at most this far ahead (setTimeout's limit is ~24.8 days). */
+export const SHARE_TIMER_MAX_MS = 24 * 3_600_000;
+/** Largest JSON result an AI helper may write. */
+export const BOARD_AI_OUT_MAX = 2 * 1024 * 1024;
+/** Time limit for one "build this screen" run. */
+export const BOARD_BUILD_MINUTES = 60;
+/** An AI helper that has not finished after this long is stopped. */
+export const BOARD_AI_TIMEOUT_MS = 20 * 60_000;
 export const GIT_LOG_PAGE = 50;
 export const TERM_MAX = 8;
 export const TERM_RING_BYTES = 256 * 1024;

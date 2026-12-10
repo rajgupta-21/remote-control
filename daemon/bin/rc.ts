@@ -16,6 +16,7 @@ import { claimSupervisor, stopSupervisor, supervise } from '../src/supervise.ts'
 import { makeAsker, type Asker } from '../src/prompt.ts';
 import { TunnelWatch, downloadCloudflared, findCloudflared, runTunnel, whichBin } from '../src/tunnel.ts';
 import { kiroAdapter } from '../src/adapters/kiro.ts';
+import { updateCommand } from '../src/updatecli.ts';
 import { claudeAdapter } from '../src/adapters/claude.ts';
 import { LOG_FILE, SESSIONS_DIRNAME, SUPERVISE_PID_FILE, SUDOERS_FILE, TUNNEL_METRICS_PORT, TUNNEL_STATE_FILE } from '../src/constants/index.ts';
 
@@ -37,13 +38,15 @@ const doneAsking = () => { asker?.close(); asker = null; };
 
 async function start() {
   const config = loadConfig();
-  const awake = new Awake(plat.awake(), { lid: config.lidProtection ?? true, timeoutMin: config.lidTimeoutMin ?? null });
+  // RC_HEALTH_CHECK: rc update starts new code on a spare port only to see it answer; touch nothing on the computer.
+  const healthCheck = process.env.RC_HEALTH_CHECK === '1';
+  const awake = new Awake(healthCheck ? null : plat.awake(), { lid: config.lidProtection ?? true, timeoutMin: config.lidTimeoutMin ?? null });
   await awake.init();
   const sessions = new SessionManager({ adapters, dir: join(rcHome(), SESSIONS_DIRNAME) });
   let server: Awaited<ReturnType<typeof startServer>> | null = null;
   const tunnel = watch(() => void server?.broadcastMachine());
-  server = await startServer({ config, sessions, awake, adapters, os: plat.os, tunnel: () => tunnel.status() });
-  tunnel.start();
+  server = await startServer({ config, sessions, awake, adapters, os: plat.os, tunnel: () => tunnel.status(), restart: () => void stop(75), watchUpdates: !healthCheck });
+  if (!healthCheck) tunnel.start();
   console.log(`[rc] listening on 127.0.0.1:${server.port} (${plat.os})`);
   async function stop(code: number) {
     console.log('[rc] stopping');
@@ -191,7 +194,8 @@ switch (cmd) {
   case 'status': await status(); break;
   case 'install': await install(); break;
   case 'uninstall': await uninstall(); break;
+  case 'update': { const code = await updateCommand(process.argv.slice(3), ask); doneAsking(); process.exit(code); }
   default:
-    console.log('Usage: rc <start|tunnel|supervise|pair|status|install|uninstall>');
+    console.log('Usage: rc <start|tunnel|supervise|pair|status|install|uninstall|update [--check] [--force] [-y]>');
     process.exit(cmd ? 1 : 0);
 }

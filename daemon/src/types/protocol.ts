@@ -45,6 +45,8 @@ export type SessionSummary = {
   pendingPermission?: PermissionRequest;
   /** Agent questions waiting for an answer, oldest first. */
   questions?: import('../questions.ts').Question[];
+  /** Set when a schedule started this session (a scheduled run). */
+  schedule?: { id: string; name: string; runId: string };
 };
 
 export type ChangeFile = {
@@ -75,7 +77,13 @@ export type AwakeStatus = {
 };
 export type TunnelStatus = { url: string | null; healthy: boolean };
 export type DevServer = { port: number; pid?: number; process: string; cwd?: string; project?: string; framework?: string; fromTerminal: boolean; termId?: string };
-export type Machine = { id: string; name: string; os: OsKind; clis: CliInfo[]; awake: AwakeStatus; tunnel: TunnelStatus; alarm?: boolean; devServers?: DevServer[]; stats?: import('../stats.ts').MachineStats; /** optional protocol features the phone may use */ features?: string[] };
+export type Machine = { id: string; name: string; os: OsKind; clis: CliInfo[]; awake: AwakeStatus; tunnel: TunnelStatus; alarm?: boolean; devServers?: DevServer[]; stats?: import('../stats.ts').MachineStats; /** optional protocol features the phone may use */ features?: string[]; /** what code this daemon runs */ version?: DaemonVersion; /** earliest next scheduled run (ISO) */ nextRun?: string };
+/** `package` from daemon/package.json; `commit` = git short sha, absent outside a git checkout. */
+export type DaemonVersion = { package: string; commit?: string };
 
 /** Contents of the QR code shown by `rc pair`. `url` is the WebSocket address, e.g. wss://x.trycloudflare.com/v1. */
 export type PairPayload = { v: 2; url: string; token: string; name: string; id: string };
+
+/** Machine-level event `{kind: "notice", ...Notice}`: something the phone should show as a notification. */
+export type NoticeTopic = (typeof import('../constants/index.ts').NOTICE_TOPICS)[number];
+export type Notice = { topic: NoticeTopic; title: string; text: string; /** id of the schedule, board or update it is about */ ref?: string };

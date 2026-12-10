@@ -33,12 +33,24 @@ import { needsTailwind, tailwindScript, vendorTailwind } from './vendor.ts';
 import { artifactsRoot, attachSession, deleteArtifact, designPrompt, designTokens, listArtifacts, newVersion, readVersion, serveVersion, type ArtifactKind } from './artifacts.ts';
 import { listScripts } from './scripts.ts';
 import { DevServerPoller, listListeners, cwdOf, parentOf } from './ports.ts';
-import { FEATURES, LID_TIMEOUT_CHOICES, PORTS_POLL_MS } from './constants/index.ts';
+import { WEBHOOK_MAX_BODY, ACTIVE_STATES, FEATURES, LID_TIMEOUT_CHOICES, UPDATE_CHECK_EVERY_MS, UPDATE_RESTART_DELAY_MS, NOTICE_REF_MAX, NOTICE_TEXT_MAX, NOTICE_TITLE_MAX, NOTICE_TOPICS, PORTS_POLL_MS } from './constants/index.ts';
+import { daemonVersion, DAEMON_DIR } from './version.ts';
+import { clip } from './text.ts';
+import { recapItems } from './recap.ts';
+import { Boards, commentsPrompt } from './boards.ts';
+import { boardPage, ghIssue } from './boardweb.ts';
+import { BoardShares } from './boardshare.ts';
+import { BoardAi, exportSite } from './boardai.ts';
+import { Updater, healthCheck, restartable, runIn, type UpdateProgress } from './update.ts';
+import { RunEngine, type Run } from './runs.ts';
+import { Scheduler } from './schedules.ts';
+import { realProbe, type TriggerProbe } from './triggers.ts';
+import { sessionHost } from './schedulehost.ts';
 import { PreviewManager, cloudflaredTunnel, waitForDns, publicResolve, tcpListening } from './preview.ts';
 import { findCloudflared } from './tunnel.ts';
 import { rcHome } from './config.ts';
 import { whichBin } from './tunnel.ts';
-import type { CliAdapter, CliInfo, Config, Machine, OsKind, TunnelStatus } from './types/index.ts';
+import type { CliAdapter, CliInfo, Config, Machine, Notice, OsKind, TunnelStatus } from './types/index.ts';
 import { AuthGuard, clientIp } from './authguard.ts';
 import {
   CLI_DETECT_CACHE_MS,
@@ -56,7 +68,20 @@ import {
 } from './constants/index.ts';
 
 export { RcError };
-export type ServerDeps = { config: Config; sessions: SessionManager; awake: Awake; adapters: CliAdapter[]; os: OsKind; tunnel: () => TunnelStatus; terminals?: TerminalManager; ports?: DevServerPoller; previews?: PreviewManager };
+export type ServerDeps = {
+  config: Config; sessions: SessionManager; awake: Awake; adapters: CliAdapter[]; os: OsKind; tunnel: () => TunnelStatus;
+  terminals?: TerminalManager; ports?: DevServerPoller; previews?: PreviewManager;
+  /** Builds the updater; default: the real git checkout this daemon runs from. */
+  updater?: (progress: (p: UpdateProgress) => void) => Pick<Updater, 'check' | 'apply'> & Partial<Pick<Updater, 'checkAndNotify'>>;
+  /** Called after a successful update: stop and exit so the service starts the new code. */
+  restart?: () => void;
+  /** Check for updates in the background (rc start only; tests leave it off). */
+  watchUpdates?: boolean;
+  /** Trigger checks for schedules; default: real git, files and commands. */
+  probe?: TriggerProbe;
+  /** Client board links; default: real cloudflared tunnels. */
+  boardShares?: BoardShares;
+};
 export type Handler = (msg: any, ctx: ServerDeps) => Promise<object | void>;
 
 function codeOf(e: any): string {
@@ -77,7 +102,7 @@ function tokenOk(given: unknown, expected: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-export type RunningServer = { port: number; address: string; guard: AuthGuard; broadcastMachine(): Promise<void>; close(): Promise<void> };
+export type RunningServer = { port: number; address: string; guard: AuthGuard; broadcastMachine(): Promise<void>; /** Sends a phone notification to every signed-in phone. */ notify(n: Notice): void; close(): Promise<void> };
 
 let rgCached: string | null | undefined;
 const rgPath = () => (rgCached === undefined ? (rgCached = whichBin('rg')) : rgCached);
@@ -89,12 +114,13 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
   let cliCache: { at: number; list: CliInfo[] } | null = null;
 
   const stats = new StatsSampler(deps.os);
+  const version = daemonVersion(); // read at start: the code on disk may change later, the running code does not
   async function machine(): Promise<Machine> {
     if (!cliCache || Date.now() - cliCache.at > CLI_DETECT_CACHE_MS) {
       cliCache = { at: Date.now(), list: await Promise.all(adapters.map((a) => a.detect())) };
     }
     const alarm = guard.alarm();
-    return { id: config.machineId, name: config.name, os: deps.os, clis: cliCache.list, awake: awake.status(), tunnel: deps.tunnel(), devServers: ports.current, stats: stats.sample(), features: FEATURES, ...(alarm ? { alarm } : {}) };
+    return { id: config.machineId, name: config.name, os: deps.os, clis: cliCache.list, awake: awake.status(), tunnel: deps.tunnel(), devServers: ports.current, stats: stats.sample(), features: schedulerError ? FEATURES.filter((f) => f !== 'schedules' && f !== 'webhooks') : FEATURES, version, ...(!schedulerError && scheduler.nextRun() ? { nextRun: scheduler.nextRun() } : {}), ...(alarm ? { alarm } : {}) };
   }
 
   const send = (ws: WebSocket, obj: object) => {
@@ -143,6 +169,50 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
   const onPorts = () => { void broadcastMachine(); void previews.check(); };
   ports.on('change', onPorts);
   ports.start(PORTS_POLL_MS, () => clients.size > 0);
+  const notify = (n: Notice) => {
+    // Called from timers and callbacks in later phases: a bad topic is logged and dropped, never thrown.
+    if (!(NOTICE_TOPICS as readonly string[]).includes(n.topic)) return console.error(`[rc] dropped notice with unknown topic ${String(n.topic)}`);
+    const ref = n.ref ? clip(n.ref, NOTICE_REF_MAX, false) : '';
+    const event = { kind: 'notice', topic: n.topic, title: clip(n.title, NOTICE_TITLE_MAX), text: clip(n.text, NOTICE_TEXT_MAX), ...(ref ? { ref } : {}) };
+    broadcast({ type: 'event', sessionId: null, seq: 0, event });
+  };
+  const onUpdateProgress = (p: UpdateProgress) => broadcast({ type: 'event', sessionId: null, seq: 0, event: { kind: 'update_progress', ...p } });
+  const updater = (deps.updater ?? ((progress) => new Updater({
+    root: join(DAEMON_DIR, '..'),
+    busy: () => sessions.list().some((x) => (ACTIVE_STATES as readonly string[]).includes(x.state)),
+    restartable: () => !!deps.restart && restartable(),
+    run: runIn(DAEMON_DIR),
+    health: healthCheck(DAEMON_DIR),
+    restart: () => { const t = setTimeout(() => deps.restart?.(), UPDATE_RESTART_DELAY_MS); t.unref?.(); },
+    progress,
+  })))(onUpdateProgress);
+  const updateTimers: NodeJS.Timeout[] = [];
+  if (deps.watchUpdates && updater.checkAndNotify) {
+    const tick = () => void updater.checkAndNotify!((latest, info) => notify({ topic: 'update_available', title: 'rc update available', text: `${info.behind} new change(s): ${info.commits[0]?.subject ?? ''}`, ref: latest }));
+    const first = setTimeout(tick, 60_000); first.unref();
+    const every = setInterval(tick, UPDATE_CHECK_EVERY_MS); every.unref();
+    updateTimers.push(first, every);
+  }
+  // ---- scheduler ----
+  // A store saved by a newer rc (e.g. after an update was rolled back) disables the scheduler instead of stopping the daemon.
+  let schedulerError: RcError | null = null;
+  let runs: RunEngine;
+  let scheduler: Scheduler;
+  try {
+    runs = new RunEngine({ host: sessionHost(sessions) });
+    scheduler = new Scheduler({ engine: runs, probe: deps.probe ?? realProbe, notify: (n) => notify(n), clis: () => adapters.map((a) => a.id) });
+  } catch (e) {
+    schedulerError = e instanceof RcError ? e : new RcError('internal', (e as Error).message);
+    console.error(`[rc] scheduler disabled: ${schedulerError.message}`);
+    runs = new RunEngine({ host: sessionHost(sessions), file: null });
+    scheduler = new Scheduler({ engine: runs, probe: deps.probe ?? realProbe, notify: () => {}, clis: () => [], file: null });
+  }
+  const sched = () => { if (schedulerError) throw schedulerError; return scheduler; };
+  const onRun = (r: Run) => broadcast({ type: 'event', sessionId: null, seq: 0, event: { kind: 'schedule_run', scheduleId: r.scheduleId, runId: r.id, state: r.state, run: r } });
+  const onSchedulesChanged = () => void broadcastMachine();
+  scheduler.on('run', onRun);
+  scheduler.on('changed', onSchedulesChanged);
+  if (!schedulerError) scheduler.start();
   const broadcastMachine = async () => broadcast({ type: 'event', sessionId: null, seq: 0, event: { kind: 'machine', machine: await machine() } });
   const onActivity = async (active: boolean) => {
     await awake.set(active).catch(() => {});
@@ -160,6 +230,154 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     const s = sessions.get(String(msg.sessionId));
     if (!s) throw new RcError('not_found', 'no such session');
     return s;
+  };
+
+  /** Starts a design (new or next version) with the agent; reuses the design's live session. */
+  const startDesign = async (cwd: string, m: any) => {
+    const request = String(m.request ?? '').trim();
+    if (!request) throw new BadRequest('describe the design');
+    const kind = (['screen', 'flow', 'component', 'landing', 'logo', 'table'].includes(m.kind) ? m.kind : 'screen') as ArtifactKind;
+    const cli = String(m.cli ?? 'claude');
+    const v = newVersion(cwd, { id: m.artifactId ? String(m.artifactId) : undefined, title: request.split('\n')[0]!, kind, agent: cli });
+    const prompt = designPrompt({
+      request, kind, dir: v.dir, cwd, prev: v.prev, device: String(m.device ?? 'desktop'), theme: String(m.theme ?? 'dark'),
+      variations: Math.min(Math.max(Number(m.variations) || 1, 1), 4), tokens: designTokens(cwd),
+      notes: Array.isArray(m.notes) ? m.notes.map(String).slice(0, 20) : undefined,
+    });
+    const live = v.meta.sessionId ? sessions.get(v.meta.sessionId) : undefined;
+    let sessionId: string;
+    if (live && live.state !== 'ended' && live.state !== 'error') {
+      sessionId = live.id;
+      const p = sessions.prompt(sessionId, prompt, []); p.catch(() => {});
+    } else {
+      const s = await sessions.create({ cwd, cli, askBefore: 'risky', prompt });
+      sessionId = s.id;
+    }
+    attachSession(cwd, v.meta.id, sessionId);
+    return { artifactId: v.meta.id, version: v.version, sessionId };
+  };
+
+  // ---- boards ----
+  const boardsOf = (m: any) => new Boards(projectCwd(m));
+  const toPhones = (kind: string, body: object) => broadcast({ type: 'event', sessionId: null, seq: 0, event: { kind, ...body } });
+  const boardShares = deps.boardShares ?? new BoardShares({
+    tunnel: async (port) => {
+      const t = await cloudflaredTunnel(findCloudflared(rcHome(), whichBin))(port);
+      await waitForDns(new URL(t.url).hostname, publicResolve());
+      return t;
+    },
+    page: boardPage,
+    tailwind: () => tailwindScript({ cacheDir: rcHome(), fetch }),
+  });
+  /** A board changed: phones and the board's client links reload. */
+  const changedIn = (cwd: string) => (boardId: string, version?: number) => {
+    toPhones('board_changed', { boardId, ...(version ? { version } : {}) });
+    boardShares.changed(cwd, boardId, version);
+  };
+  const shareEvents = {
+    visitor: (e: any) => toPhones('board_visitor', { shareId: e.shareId, boardId: e.boardId, name: e.name, joined: e.joined }),
+    comment: (e: any) => { toPhones('board_comment', { boardId: e.boardId, frameId: e.frameId, commentId: e.commentId, name: e.name }); notify({ topic: 'board_comment', title: `${e.name} commented`, text: e.text, ref: e.boardId }); },
+    approval: (e: any) => { toPhones('board_approval', { boardId: e.boardId, frameId: e.frameId, decision: e.decision, name: e.name }); notify({ topic: 'board_comment', title: `${e.name} ${e.decision === 'approved' ? 'approved a screen' : 'asked for changes'}`, text: '', ref: e.boardId }); },
+    suggestion: (e: any) => { toPhones('board_suggestion', { boardId: e.boardId, suggestionId: e.suggestionId, name: e.name }); notify({ topic: 'board_comment', title: `${e.name} suggested a change`, text: 'Open the board to accept or reject it.', ref: e.boardId }); },
+    changed: (e: any) => toPhones('board_changed', { boardId: e.boardId, ...(e.version ? { version: e.version } : {}) }),
+  };
+  for (const [k, f] of Object.entries(shareEvents)) boardShares.on(k, f);
+  /** Resolves when a session's turn has ended (done, idle, error or ended and no turn running). */
+  const turnEnded = (id: string) => new Promise<string>((resolve) => {
+    const FINAL = ['done', 'idle', 'error', 'ended'];
+    const check = () => { const x = sessions.get(id); if (!x || (FINAL.includes(x.state) && !sessions.busy(id))) { sessions.off('event', on); resolve(x?.state ?? 'ended'); return true; } return false; };
+    const on = (sid: string, _seq: number, ev: any) => { if (sid === id && ev?.kind === 'state') setImmediate(check); };
+    sessions.on('event', on);
+    setImmediate(check);
+  });
+  const boardAi = new BoardAi({
+    runs,
+    host: {
+      start: async (o) => (await sessions.create({ cwd: o.cwd, cli: o.cli, askBefore: o.askBefore, title: o.title, prompt: o.prompt, ...(o.image ? { attachments: [{ kind: 'image', mime: o.image.mime, dataB64: o.image.dataB64 }] } : {}) })).id,
+      turnEnded,
+      startDesign: (cwd, m) => startDesign(cwd, m),
+      cancel: (id) => { try { sessions.cancel(id); } catch { /* already gone */ } },
+    },
+  });
+  const onAiDone = (e: any) => { toPhones('board_ai', { jobId: e.jobId, boardId: e.boardId, action: e.action, ok: e.ok, ...(e.message ? { message: e.message } : {}), ...(e.frameIds ? { frameIds: e.frameIds } : {}), ...(e.plan ? { plan: e.plan } : {}) }); changedIn(e.cwd)(e.boardId); };
+  const onAiChanged = (e: any) => changedIn(e.cwd)(e.boardId, e.version);
+  boardAi.on('done', onAiDone);
+  boardAi.on('changed', onAiChanged);
+  const owner = { name: config.name, role: 'owner' as const };
+  const boardHandlers: Record<string, Handler> = {
+    boardList: async (m) => ({ boards: boardsOf(m).list() }),
+    boardCreate: async (m) => { const board = boardsOf(m).create(String(m.title ?? '')); changedIn(projectCwd(m))(board.id, board.version); return { board }; },
+    boardDelete: async (m) => { boardsOf(m).delete(String(m.boardId)); changedIn(projectCwd(m))(String(m.boardId)); },
+    boardGet: async (m) => boardsOf(m).get(String(m.boardId)),
+    boardApply: async (m) => { const board = boardsOf(m).apply(String(m.boardId), m.ops); changedIn(projectCwd(m))(board.id, board.version); return { board }; },
+    boardHistory: async (m) => ({ versions: boardsOf(m).history(String(m.boardId)) }),
+    boardRestore: async (m) => { const board = boardsOf(m).restore(String(m.boardId), Number(m.version)); changedIn(projectCwd(m))(board.id, board.version); return { board }; },
+    commentAdd: async (m) => { const comment = boardsOf(m).addComment(String(m.boardId), { frameId: String(m.frameId), anchor: m.anchor, text: String(m.text ?? ''), author: owner, voice: m.voice === true }); changedIn(projectCwd(m))(String(m.boardId)); return { comment }; },
+    commentReply: async (m) => { const comment = boardsOf(m).reply(String(m.boardId), String(m.commentId), String(m.text ?? ''), owner); changedIn(projectCwd(m))(String(m.boardId)); return { comment }; },
+    commentResolve: async (m) => { const comment = boardsOf(m).resolve(String(m.boardId), String(m.commentId), m.resolved === true); changedIn(projectCwd(m))(String(m.boardId)); return { comment }; },
+    commentsSend: async (m) => {
+      const cwd = projectCwd(m);
+      const b = new Boards(cwd);
+      const boardId = String(m.boardId);
+      const frame = b.get(boardId).board.frames.find((f) => f.id === String(m.frameId));
+      if (!frame || frame.source.kind !== 'html') throw new BadRequest('only design frames can be sent to the agent');
+      const open = b.openComments(boardId, frame.id);
+      if (!open.length) throw new BadRequest('there are no open comments on this frame');
+      const r = await startDesign(cwd, { request: `Update "${frame.title}" using the review comments.`, kind: 'screen', artifactId: frame.source.artifactId, device: frame.device, cli: m.cli, notes: commentsPrompt(open) });
+      const board = b.markSent(boardId, frame.id, r.version);
+      changedIn(projectCwd(m))(boardId, board.version);
+      return { ...r, sent: open.length };
+    },
+    commentToTask: async (m) => {
+      const cwd = projectCwd(m);
+      const b = new Boards(cwd);
+      const boardId = String(m.boardId);
+      const { board, comments } = b.get(boardId);
+      const c = comments.find((x) => x.id === String(m.commentId));
+      if (!c) throw new NotFound('comment not found');
+      const frame = board.frames.find((f) => f.id === c.frameId);
+      const body = `${c.text}\n\n— ${c.author.name}, on "${frame?.title ?? 'a frame'}" in board "${board.title}"`;
+      let comment;
+      if (m.kind === 'issue') {
+        const url = await ghIssue(cwd, c.text.split('\n')[0]!.slice(0, 120), body);
+        comment = b.setTask(boardId, c.id, { kind: 'issue', url });
+      } else if (m.kind === 'session') {
+        const s = await sessions.create({ cwd, cli: String(m.cli ?? 'claude'), askBefore: 'risky', prompt: `Design review comment to implement:\n${body}`, title: c.text.slice(0, 60) });
+        comment = b.setTask(boardId, c.id, { kind: 'session', sessionId: s.id });
+      } else throw new BadRequest('kind must be issue or session');
+      changedIn(projectCwd(m))(boardId);
+      return { comment };
+    },
+    frameDecision: async (m) => { const r = boardsOf(m).decide(String(m.boardId), String(m.frameId), m.decision, owner.name, m.note ? String(m.note) : undefined); changedIn(projectCwd(m))(r.board.id, r.board.version); return r; },
+    boardExport: async (m) => ({ html: boardsOf(m).exportHtml(String(m.boardId)) }),
+    boardPage: async () => ({ html: boardPage() }),
+    boardAi: async (m) => boardAi.run(projectCwd(m), String(m.boardId), m),
+    boardBuild: async (m) => boardAi.build(projectCwd(m), String(m.boardId), { cli: m.cli, frameIds: m.frameIds }),
+    boardAiCancel: async (m) => boardAi.cancel(String(m.jobId)),
+    boardBuildCancel: async (m) => ({ dropped: boardAi.cancelQueued(String(m.boardId)) }),
+    boardApplyTokens: async (m) => {
+      const cwd = projectCwd(m);
+      const tokens = Object.entries(new Boards(cwd).get(String(m.boardId)).board.tokens ?? {});
+      if (!tokens.length) throw new BadRequest('save some design tokens first');
+      const s = await sessions.create({ cwd, cli: String(m.cli ?? 'claude'), askBefore: 'risky', title: 'Apply design tokens',
+        prompt: `Apply these design tokens to this project's styling (its Tailwind config, CSS variables or theme file — whichever it uses). Change existing values; do not restyle anything else.\n${tokens.map(([k, v]) => `- ${k}: ${v}`).join('\n')}` });
+      return { sessionId: s.id };
+    },
+    boardExportSite: async (m) => ({ html: exportSite(boardPage(), projectCwd(m), String(m.boardId)) }),
+    boardShare: async (m) => {
+      const cwd = projectCwd(m);
+      const r = await boardShares.create({ cwd, boardId: String(m.boardId), role: m.role, hours: m.hours, passcode: m.passcode, suggest: m.suggest });
+      return { shareId: r.shareId, url: r.url, expiresAt: r.expiresAt };
+    },
+    boardUnshare: async (m) => boardShares.revoke(String(m.shareId)),
+    boardShares: async (m) => ({ shares: boardShares.list({ cwd: m.cwd ? projectCwd(m) : undefined, boardId: m.boardId ? String(m.boardId) : undefined }) }),
+    suggestions: async (m) => ({ suggestions: boardsOf(m).suggestions(String(m.boardId)) }),
+    suggestionDecide: async (m) => {
+      const cwd = projectCwd(m);
+      const board = new Boards(cwd).decideSuggestion(String(m.boardId), String(m.suggestionId), m.accept === true);
+      if (board) changedIn(cwd)(board.id, board.version);
+      return board ? { board } : {};
+    },
   };
 
   const handlers: Record<string, Handler> = {
@@ -339,32 +557,43 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     previewReplay: async (m) => ({ entry: await previews.replay(String(m.previewId), String(m.requestId)) }),
     searchSessions: async (m) => ({ hits: await searchSessions(sessions.dir, String(m.query ?? '')) }),
     listScripts: async (m) => listScripts(projectCwd(m)),
+    ...boardHandlers,
+    // ---- scheduler ----
+    listSchedules: async () => sched().list(),
+    saveSchedule: async (m) => {
+      const input = m.schedule ?? {};
+      input.cwd = projectCwd({ cwd: input.cwd }); // only known project folders, like terminals
+      return { schedule: sched().save(input) };
+    },
+    deleteSchedule: async (m) => { sched().delete(String(m.scheduleId)); },
+    setScheduleEnabled: async (m) => {
+      if (typeof m.enabled !== 'boolean') throw new BadRequest('enabled must be true or false');
+      return { schedule: sched().setEnabled(String(m.scheduleId), m.enabled) };
+    },
+    setSchedulesPaused: async (m) => {
+      if (typeof m.paused !== 'boolean') throw new BadRequest('paused must be true or false');
+      sched().setPaused(m.paused);
+    },
+    runScheduleNow: async (m) => ({ run: await sched().runNow(String(m.scheduleId)) }),
+    cancelRun: async (m) => {
+      const r = runs.get(String(m.runId));
+      if (!r) throw new NotFound('run not found');
+      runs.cancel(r.id);
+    },
+    listRuns: async (m) => ({ runs: runs.list({ scheduleId: m.scheduleId ? String(m.scheduleId) : undefined, limit: Math.min(Math.max(Number(m.limit) || 50, 1), 200) }) }),
+    setMorningReport: async (m) => ({ report: sched().setReport(m.enabled === true, String(m.at ?? '08:00')) }),
+    getMorningReport: async () => { const report = sched().latestReport(); return report ? { report } : {}; },
+    recap: async (m) => {
+      const since = Date.parse(String(m.since ?? ''));
+      if (Number.isNaN(since)) throw new BadRequest('since must be an ISO time');
+      return { items: recapItems(sessions.list(), (id) => sessions.log(id).since(0), since) };
+    },
+    // ---- rc update ----
+    updateCheck: async () => updater.check(),
+    updateApply: async (m) => updater.apply({ force: m.force === true }),
     // ---- design studio ----
     designList: async (m) => ({ artifacts: listArtifacts(projectCwd(m)) }),
-    designStart: async (m) => {
-      const cwd = projectCwd(m);
-      const request = String(m.request ?? '').trim();
-      if (!request) throw new BadRequest('describe the design');
-      const kind = (['screen', 'flow', 'component', 'landing', 'logo', 'table'].includes(m.kind) ? m.kind : 'screen') as ArtifactKind;
-      const cli = String(m.cli ?? 'claude');
-      const v = newVersion(cwd, { id: m.artifactId ? String(m.artifactId) : undefined, title: request.split('\n')[0], kind, agent: cli });
-      const prompt = designPrompt({
-        request, kind, dir: v.dir, cwd, prev: v.prev, device: String(m.device ?? 'desktop'), theme: String(m.theme ?? 'dark'),
-        variations: Math.min(Math.max(Number(m.variations) || 1, 1), 4), tokens: designTokens(cwd),
-        notes: Array.isArray(m.notes) ? m.notes.map(String).slice(0, 20) : undefined,
-      });
-      const live = v.meta.sessionId ? sessions.get(v.meta.sessionId) : undefined;
-      let sessionId: string;
-      if (live && live.state !== 'ended' && live.state !== 'error') {
-        sessionId = live.id;
-        const p = sessions.prompt(sessionId, prompt, []); p.catch(() => {});
-      } else {
-        const s = await sessions.create({ cwd, cli, askBefore: 'risky', prompt });
-        sessionId = s.id;
-      }
-      attachSession(cwd, v.meta.id, sessionId);
-      return { artifactId: v.meta.id, version: v.version, sessionId };
-    },
+    designStart: async (m) => startDesign(projectCwd(m), m),
     /** One version's files; a Tailwind CDN tag is swapped for a bundled copy so the phone shows it offline. */
     designGet: async (m) => {
       const v = readVersion(projectCwd(m), String(m.artifactId), Number(m.version));
@@ -497,8 +726,31 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     ws.on('error', gone);
   }
 
+  /** POST /hook/<scheduleId>: a signed webhook starts a schedule. Bad signatures count like wrong tokens. */
+  const hook = (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse, id: string) => {
+    const ip = clientIp(req);
+    if (guard.blocked(ip)) return void res.writeHead(429).end();
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let tooBig = false;
+    req.on('data', (c: Buffer) => {
+      if (tooBig) return;
+      size += c.length;
+      if (size > WEBHOOK_MAX_BODY) { tooBig = true; res.writeHead(413, { connection: 'close' }).end(() => req.destroy()); } else chunks.push(c);
+    });
+    req.on('end', async () => {
+      if (tooBig || res.headersSent) return;
+      const sig = req.headers['x-rc-signature'];
+      const r = schedulerError ? { status: 404 } as { status: number; skipped?: string } : await scheduler.webhook(id, Buffer.concat(chunks), Array.isArray(sig) ? sig[0] : sig).catch(() => ({ status: 500 }) as { status: number; skipped?: string });
+      if (r.status === 401) guard.fail(ip);
+      res.writeHead(r.status, { 'content-type': 'application/json' }).end(JSON.stringify(r.skipped ? { skipped: r.skipped } : { ok: r.status === 202 }));
+    });
+  };
+
   const http: Server = createServer((req, res) => {
     if (req.method === 'GET' && req.url === '/healthz') return void res.writeHead(200, { 'content-type': 'text/plain' }).end('ok');
+    const hm = req.method === 'POST' ? /^\/hook\/([0-9a-f-]{36})$/.exec(new URL(req.url ?? '/', 'http://x').pathname) : null;
+    if (hm) return hook(req, res, hm[1]!);
     res.writeHead(404).end();
   });
   const wss = new WebSocketServer({ noServer: true, maxPayload: WS_MAX_PAYLOAD });
@@ -519,12 +771,21 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     address: LOCALHOST,
     guard,
     broadcastMachine,
+    notify,
     async close() {
       sessions.off('event', onEvent);
+      for (const [k, f] of Object.entries(shareEvents)) boardShares.off(k, f);
+      boardAi.off('done', onAiDone);
+      boardAi.off('changed', onAiChanged);
+      boardShares.stopAll();
       terms.off('data', onTermData);
       terms.off('exit', onTermExit);
       clearInterval(sweeper);
       clearInterval(statsTimer);
+      updateTimers.forEach((t) => clearTimeout(t));
+      scheduler.stop();
+      scheduler.off('run', onRun);
+      scheduler.off('changed', onSchedulesChanged);
       for (const s of [...shares.values()]) { clearTimeout(s.timer); s.stop(); }
       ports.stop();
       ports.off('change', onPorts);
@@ -538,3 +799,4 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     },
   };
 }
+

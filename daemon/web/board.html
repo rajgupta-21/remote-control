@@ -1,0 +1,1039 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Board</title>
+<style>
+:root{--bg:#0f1115;--panel:#171a21;--line:#2a2f3a;--text:#e7e9ee;--muted:#9aa3b2;--accent:#5b8cff;--ok:#2fb36d;--warn:#e6a23c;--bad:#e5484d;--paper:#fff;--wire:#8a8f98;--wirefill:#eceef1;--r:8px;--hit:40px}
+@media (prefers-color-scheme: light){:root{--bg:#f3f4f6;--panel:#fff;--line:#d9dce3;--text:#14161a;--muted:#5d6470}}
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
+button,input,select,textarea{font:inherit;color:inherit}
+button{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);min-height:36px;padding:6px 12px;cursor:pointer}
+button:hover{border-color:var(--accent)}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}button.danger{color:var(--bad)}button[disabled]{opacity:.5;cursor:default}
+button.icon{min-width:var(--hit);min-height:var(--hit);padding:0;display:inline-flex;align-items:center;justify-content:center}
+button.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 18%,var(--panel))}
+input,select,textarea{background:var(--bg);border:1px solid var(--line);border-radius:var(--r);padding:8px;min-height:36px;width:100%}
+textarea{resize:vertical;min-height:72px}
+label{display:block;font-size:12px;color:var(--muted);margin:8px 0 4px}
+#top{position:fixed;inset:0 0 auto 0;height:52px;display:flex;align-items:center;gap:8px;padding:0 8px;background:var(--panel);border-bottom:1px solid var(--line);z-index:20}
+#title{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0}
+#tools{display:flex;gap:4px}
+#stage{position:fixed;inset:52px 0 0 0;overflow:hidden;touch-action:none;cursor:grab}
+#stage.panning{cursor:grabbing}
+#world{position:absolute;left:0;top:0;transform-origin:0 0}
+#links{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
+.frame{position:absolute;background:var(--paper);border-radius:6px;box-shadow:0 1px 3px rgba(0,0,0,.3);outline:2px solid transparent}
+.frame.sel{outline-color:var(--accent)}
+.frame .head{position:absolute;left:0;bottom:100%;margin-bottom:6px;display:flex;gap:6px;align-items:center;white-space:nowrap;font-size:13px;color:var(--text);cursor:move;max-width:100%}
+.frame .head .t{overflow:hidden;text-overflow:ellipsis;font-weight:600}
+.chip{font-size:11px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+.chip.approved{color:var(--ok);border-color:var(--ok)}.chip.changes_requested{color:var(--bad);border-color:var(--bad)}.chip.in_review{color:var(--warn);border-color:var(--warn)}
+.frame .body{position:absolute;inset:0;overflow:hidden;border-radius:6px}
+.frame iframe{border:0;width:100%;height:100%;pointer-events:none;background:#fff}
+.frame.live iframe{pointer-events:auto}
+.frame .over{position:absolute;inset:0}
+.frame .missing{display:flex;align-items:center;justify-content:center;height:100%;color:#666;font-size:16px;text-align:center;padding:24px}
+.frame img{width:100%;height:100%;object-fit:contain;display:block}
+.frame .rz{position:absolute;right:-10px;bottom:-10px;width:22px;height:22px;border-radius:50%;background:var(--accent);cursor:nwse-resize;display:none}
+.frame.sel .rz{display:block}
+.pin{position:absolute;transform:translate(-50%,-100%);min-width:26px;height:26px;border-radius:13px 13px 13px 2px;background:var(--accent);color:#fff;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;padding:0 6px;cursor:pointer;border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.4)}
+.pin.resolved{background:#8a8f98}.pin.moved{background:var(--warn)}
+.cursor{position:absolute;pointer-events:none;font-size:11px;color:#fff;padding:1px 6px;border-radius:4px;white-space:nowrap;transform:translate(8px,8px);z-index:5}
+#panel{position:fixed;right:0;top:52px;bottom:0;width:360px;max-width:100%;background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;z-index:15;transition:transform .18s ease-out}
+#panel.closed{transform:translateX(100%)}
+@media (max-width:720px){#panel{top:auto;left:0;width:auto;height:58%;border-left:0;border-top:1px solid var(--line);border-radius:14px 14px 0 0}#panel.closed{transform:translateY(100%)}}
+@media (prefers-reduced-motion: reduce){#panel{transition:none}}
+#tabs{display:flex;gap:4px;padding:8px;border-bottom:1px solid var(--line);overflow-x:auto}
+#tabs button{flex:none}
+#pbody{overflow:auto;padding:12px;flex:1}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.row.end{justify-content:flex-end}
+.list>*{border:1px solid var(--line);border-radius:var(--r);padding:10px;margin-bottom:8px}
+.muted{color:var(--muted)}.small{font-size:12px}.bad{color:var(--bad)}.ok{color:var(--ok)}
+.c-text{white-space:pre-wrap;word-break:break-word;margin:4px 0}
+.reply{border-left:2px solid var(--line);padding-left:8px;margin:6px 0}
+.empty{text-align:center;color:var(--muted);padding:24px 8px}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#222;color:#fff;padding:10px 16px;border-radius:var(--r);z-index:50;max-width:90%;display:none}
+#modal{position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;align-items:center;justify-content:center;z-index:40;padding:16px}
+#modal .box{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;width:420px;max-width:100%;max-height:90vh;overflow:auto}
+#present{position:fixed;inset:0;background:#000;z-index:45;display:none;flex-direction:column}
+#present .pv{flex:1;display:flex;align-items:center;justify-content:center;overflow:hidden}
+#present .bar{display:flex;gap:8px;padding:8px;background:#111;flex-wrap:wrap;align-items:center;color:#fff}
+#compare{position:fixed;inset:0;background:var(--bg);z-index:45;display:none;flex-direction:column}
+#compare .cv{flex:1;display:flex;gap:8px;overflow:auto;padding:8px;position:relative}
+#compare iframe{border:1px solid var(--line);background:#fff;flex:none}
+#gate{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:var(--bg);z-index:60;padding:16px}
+#gate .box{width:360px;max-width:100%}
+#loading{position:fixed;inset:52px 0 0 0;display:flex;align-items:center;justify-content:center;color:var(--muted);z-index:10}
+.edit-tools{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px}
+.layer{display:flex;justify-content:space-between;align-items:center;padding:6px 8px!important;cursor:pointer}
+.layer.sel{border-color:var(--accent)!important}
+.handle{fill:#fff;stroke:#5b8cff;stroke-width:1.5}
+</style>
+</head>
+<body>
+<div id="top">
+  <button class="icon" id="bPanel" title="Show or hide the side panel" aria-label="Panel">☰</button>
+  <div id="title">Board</div>
+  <div id="presence" class="row"></div>
+  <div id="tools">
+    <button class="icon on" id="tSelect" title="Select and move (V)" aria-label="Select">⬚</button>
+    <button class="icon" id="tComment" title="Add a comment (C)" aria-label="Comment">💬</button>
+    <button class="icon" id="tLink" title="Draw an arrow between two frames (L)" aria-label="Link">➝</button>
+    <button class="icon" id="tPresent" title="Present (P)" aria-label="Present">▶</button>
+    <button class="icon" id="tFit" title="Fit the board on screen (F)" aria-label="Fit">⤢</button>
+  </div>
+</div>
+<div id="stage"><div id="world"><svg id="links"><defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5b8cff"/></marker></defs></svg></div></div>
+<div id="loading">Loading the board…</div>
+<aside id="panel" class="closed" aria-label="Board panel"><div id="tabs"></div><div id="pbody"></div></aside>
+<div id="toast" role="status" aria-live="polite"></div>
+<div id="modal" role="dialog" aria-modal="true"><div class="box" id="mbox"></div></div>
+<div id="present"><div class="pv" id="pv"></div><div class="bar" id="pbar"></div></div>
+<div id="compare"><div class="bar row" id="cbar" style="padding:8px"></div><div class="cv" id="cv"></div></div>
+<div id="gate"><div class="box"><h2 style="margin-top:0">Open board</h2><p class="muted">Your name is shown next to your comments.</p><label for="gName">Your name</label><input id="gName" maxlength="60" autocomplete="name"><div id="gPassWrap" style="display:none"><label for="gPass">Passcode</label><input id="gPass" type="password" maxlength="32"></div><p id="gErr" class="bad small"></p><div class="row end"><button class="primary" id="gGo">Open board</button></div></div></div>
+
+<script>
+'use strict';
+// ===================== Pure helpers (also loaded by tests) =====================
+const Pure = (() => {
+  const GRID = 8, SNAP = 6;
+  /** Snaps v to the grid or to the nearest edge in [edges] within SNAP units. */
+  function snap(v, edges = []) {
+    let best = Math.round(v / GRID) * GRID, d = Math.abs(best - v);
+    for (const e of edges) { const de = Math.abs(e - v); if (de < SNAP && de < d) { best = e; d = de; } }
+    return best;
+  }
+  function nodeEdges(nodes, skip) {
+    const xs = [], ys = [];
+    for (const n of nodes) { if (skip.has(n.id)) continue; xs.push(n.x, n.x + n.w / 2, n.x + n.w); ys.push(n.y, n.y + n.h / 2, n.y + n.h); }
+    return { xs, ys };
+  }
+  /** Moves nodes in [ids] by dx, dy, snapping the first one's left/top edge. */
+  function moveNodes(nodes, ids, dx, dy, snapOn = true) {
+    const set = new Set(ids);
+    const lead = nodes.find((n) => set.has(n.id));
+    if (!lead) return nodes;
+    let ddx = dx, ddy = dy;
+    if (snapOn) { const e = nodeEdges(nodes, set); ddx = snap(lead.x + dx, e.xs) - lead.x; ddy = snap(lead.y + dy, e.ys) - lead.y; }
+    return nodes.map((n) => (set.has(n.id) ? { ...n, x: n.x + ddx, y: n.y + ddy } : n));
+  }
+  function resizeNode(n, w, h, snapOn = true) {
+    const nw = Math.max(4, snapOn ? snap(n.x + w) - n.x : w), nh = Math.max(4, snapOn ? snap(n.y + h) - n.y : h);
+    return { ...n, w: nw, h: nh };
+  }
+  /** Align selected nodes to the first one's edge or center. */
+  function align(nodes, ids, how) {
+    const sel = nodes.filter((n) => ids.includes(n.id));
+    if (sel.length < 2) return nodes;
+    const minX = Math.min(...sel.map((n) => n.x)), maxX = Math.max(...sel.map((n) => n.x + n.w));
+    const minY = Math.min(...sel.map((n) => n.y)), maxY = Math.max(...sel.map((n) => n.y + n.h));
+    return nodes.map((n) => {
+      if (!ids.includes(n.id)) return n;
+      switch (how) {
+        case 'left': return { ...n, x: minX };
+        case 'right': return { ...n, x: maxX - n.w };
+        case 'center': return { ...n, x: (minX + maxX) / 2 - n.w / 2 };
+        case 'top': return { ...n, y: minY };
+        case 'bottom': return { ...n, y: maxY - n.h };
+        case 'middle': return { ...n, y: (minY + maxY) / 2 - n.h / 2 };
+      }
+      return n;
+    });
+  }
+  /** Groups nodes into one group node whose children keep their positions relative to it. */
+  function group(nodes, ids, newId) {
+    const sel = nodes.filter((n) => ids.includes(n.id));
+    if (sel.length < 2) return nodes;
+    const x = Math.min(...sel.map((n) => n.x)), y = Math.min(...sel.map((n) => n.y));
+    const w = Math.max(...sel.map((n) => n.x + n.w)) - x, h = Math.max(...sel.map((n) => n.y + n.h)) - y;
+    const g = { id: newId, type: 'group', x, y, w, h, props: {}, children: sel.map((n) => ({ ...n, x: n.x - x, y: n.y - y })) };
+    const out = []; let placed = false;
+    for (const n of nodes) { if (ids.includes(n.id)) { if (!placed) { out.push(g); placed = true; } } else out.push(n); }
+    return out;
+  }
+  function ungroup(nodes, id) {
+    const out = [];
+    for (const n of nodes) {
+      if (n.id === id && n.type === 'group') for (const c of n.children || []) out.push({ ...c, x: c.x + n.x, y: c.y + n.y });
+      else out.push(n);
+    }
+    return out;
+  }
+  function duplicate(nodes, ids, mkId) {
+    const copies = nodes.filter((n) => ids.includes(n.id)).map((n) => ({ ...JSON.parse(JSON.stringify(n)), id: mkId(), x: n.x + 16, y: n.y + 16 }));
+    return { nodes: [...nodes, ...copies], ids: copies.map((c) => c.id) };
+  }
+  /** Undo/redo history of node lists. */
+  function history(initial) {
+    let past = [], now = initial, future = [];
+    return {
+      get: () => now,
+      push(next) { past.push(now); if (past.length > 200) past.shift(); now = next; future = []; return now; },
+      undo() { if (!past.length) return now; future.push(now); now = past.pop(); return now; },
+      redo() { if (!future.length) return now; past.push(now); now = future.pop(); return now; },
+      canUndo: () => past.length > 0, canRedo: () => future.length > 0,
+    };
+  }
+  /** Turns a design version's files (base64) into one srcdoc: local scripts and styles are inlined. */
+  function srcdoc(files) {
+    const dec = (b) => decodeURIComponent(Array.from(atob(b), (c) => '%' + c.charCodeAt(0).toString(16).padStart(2, '0')).join(''));
+    let html = files['index.html'] ? dec(files['index.html']) : '<p>Empty design</p>';
+    html = html.replace(/<script\b([^>]*)\bsrc=(["'])([^"']+)\2([^>]*)>\s*<\/script>/gi, (m, a, q, src, b) => (Object.prototype.hasOwnProperty.call(files, src) ? `<script${a}${b}>${dec(files[src]).replace(/<\/script/gi, '<\\/script')}<\/script>` : m));
+    html = html.replace(/<link\b[^>]*\bhref=(["'])([^"']+)\1[^>]*>/gi, (m, q, href) => (/stylesheet/i.test(m) && Object.prototype.hasOwnProperty.call(files, href) ? `<style>${dec(files[href])}</style>` : m));
+    return html;
+  }
+  /** Frames with no incoming arrow come first in present mode. */
+  function startFrame(board) {
+    const incoming = new Set(board.links.map((l) => l.to));
+    return (board.frames.find((f) => !incoming.has(f.id)) || board.frames[0] || null);
+  }
+  function bounds(frames) {
+    if (!frames.length) return { x: 0, y: 0, w: 800, h: 600 };
+    const x = Math.min(...frames.map((f) => f.x)), y = Math.min(...frames.map((f) => f.y));
+    return { x, y, w: Math.max(...frames.map((f) => f.x + f.w)) - x, h: Math.max(...frames.map((f) => f.y + f.h)) - y };
+  }
+  /** Where a new frame goes: to the right of everything. */
+  function nextSpot(frames) { const b = bounds(frames); return frames.length ? { x: b.x + b.w + 80, y: b.y } : { x: 0, y: 0 }; }
+  return { snap, moveNodes, resizeNode, align, group, ungroup, duplicate, history, srcdoc, startFrame, bounds, nextSpot };
+})();
+if (typeof module !== 'undefined') module.exports = Pure;
+
+// ===================== Wireframe kit and rendering =====================
+const NS = 'http://www.w3.org/2000/svg';
+const KIT = [
+  ['header', 'Header', 390, 56], ['navbar', 'Tab bar', 390, 64], ['tabs', 'Tabs', 358, 40], ['button', 'Button', 160, 44],
+  ['input', 'Input', 320, 44], ['checkbox', 'Checkbox', 200, 24], ['card', 'Card', 320, 160], ['list', 'List', 358, 180],
+  ['table', 'Table', 358, 160], ['image', 'Image', 320, 180], ['modal', 'Modal', 320, 220], ['empty', 'Empty state', 320, 200],
+];
+function s(tag, attrs = {}, ...kids) {
+  const n = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) if (v !== undefined && v !== null) n.setAttribute(k, String(v));
+  for (const c of kids) if (c) n.append(c);
+  return n;
+}
+function stext(x, y, str, size = 14, extra = {}) { const t = s('text', { x, y, 'font-size': size, fill: '#3b3f46', 'font-family': 'system-ui,sans-serif', ...extra }); t.textContent = String(str ?? ''); return t; }
+const W = { stroke: '#8a8f98', fill: '#eceef1', line: '#b9bec7' };
+function drawKit(g, n) {
+  const k = n.props.kind, w = n.w, h = n.h, label = n.props.label;
+  const box = (x, y, bw, bh, r = 6, fill = W.fill) => s('rect', { x, y, width: bw, height: bh, rx: r, fill, stroke: W.stroke });
+  const bar = (x, y, bw, bh = 8) => s('rect', { x, y, width: bw, height: bh, rx: 4, fill: W.line });
+  switch (k) {
+    case 'header': g.append(box(0, 0, w, h, 0), stext(16, h / 2 + 5, label || 'Title', 16, { 'font-weight': 600 }), s('circle', { cx: w - 24, cy: h / 2, r: 10, fill: W.line })); break;
+    case 'navbar': { g.append(box(0, 0, w, h, 0)); for (let i = 0; i < 4; i++) { const cx = (w / 4) * (i + 0.5); g.append(s('circle', { cx, cy: h / 2 - 6, r: 9, fill: W.line }), bar(cx - 14, h / 2 + 10, 28, 5)); } break; }
+    case 'tabs': { const names = (label || 'One,Two,Three').split(','); const tw = w / names.length; names.forEach((t, i) => { g.append(stext(i * tw + 12, h / 2 + 5, t.trim(), 14)); if (i === 0) g.append(s('rect', { x: i * tw, y: h - 3, width: tw, height: 3, fill: '#5d6470' })); }); g.append(s('line', { x1: 0, y1: h, x2: w, y2: h, stroke: W.line })); break; }
+    case 'button': g.append(box(0, 0, w, h, h / 2, '#5d6470'), stext(w / 2, h / 2 + 5, label || 'Button', 15, { fill: '#fff', 'text-anchor': 'middle', 'font-weight': 600 })); break;
+    case 'input': g.append(box(0, 0, w, h, 6, '#fff'), stext(12, h / 2 + 5, label || 'Placeholder', 14, { fill: '#9aa0a8' })); break;
+    case 'checkbox': g.append(box(0, 2, 20, 20, 4, '#fff'), stext(30, 17, label || 'Option', 14)); break;
+    case 'card': g.append(box(0, 0, w, h, 10, '#fff'), s('rect', { x: 0, y: 0, width: w, height: h * 0.5, rx: 10, fill: W.fill }), bar(12, h * 0.6, w * 0.6, 10), bar(12, h * 0.6 + 20, w * 0.8), bar(12, h * 0.6 + 34, w * 0.5)); break;
+    case 'list': { const rows = Math.max(1, Math.floor(h / 60)); for (let i = 0; i < rows; i++) { const y = i * 60; g.append(s('circle', { cx: 24, cy: y + 30, r: 16, fill: W.line }), bar(52, y + 20, w * 0.5, 10), bar(52, y + 36, w * 0.35), s('line', { x1: 0, y1: y + 60, x2: w, y2: y + 60, stroke: W.line })); } break; }
+    case 'table': { const cols = 3, rows = Math.max(2, Math.floor(h / 32)); g.append(box(0, 0, w, h, 4, '#fff')); for (let r = 1; r < rows; r++) g.append(s('line', { x1: 0, y1: (h / rows) * r, x2: w, y2: (h / rows) * r, stroke: W.line })); for (let c = 1; c < cols; c++) g.append(s('line', { x1: (w / cols) * c, y1: 0, x2: (w / cols) * c, y2: h, stroke: W.line })); g.append(s('rect', { x: 0, y: 0, width: w, height: h / rows, fill: W.fill, opacity: 0.8 })); break; }
+    case 'image': g.append(box(0, 0, w, h, 6), s('line', { x1: 0, y1: 0, x2: w, y2: h, stroke: W.stroke }), s('line', { x1: w, y1: 0, x2: 0, y2: h, stroke: W.stroke })); break;
+    case 'modal': g.append(box(0, 0, w, h, 12, '#fff'), stext(16, 32, label || 'Dialog title', 16, { 'font-weight': 600 }), bar(16, 52, w - 32), bar(16, 66, w * 0.6), box(w - 112, h - 52, 96, 36, 18, '#5d6470')); break;
+    case 'empty': g.append(s('circle', { cx: w / 2, cy: h * 0.35, r: Math.min(w, h) * 0.15, fill: W.line }), stext(w / 2, h * 0.65, label || 'Nothing here yet', 15, { 'text-anchor': 'middle', 'font-weight': 600 }), box(w / 2 - 60, h * 0.75, 120, 36, 18, '#5d6470')); break;
+    default: g.append(box(0, 0, w, h, 6), stext(8, 20, label || k || 'Component', 13)); // components from code
+  }
+}
+function drawNode(n) {
+  const g = s('g', { transform: `translate(${n.x},${n.y})`, 'data-id': n.id });
+  const p = n.props || {};
+  switch (n.type) {
+    case 'rect': g.append(s('rect', { width: n.w, height: n.h, rx: p.radius ?? 6, fill: p.fill || W.fill, stroke: p.stroke || W.stroke })); if (p.label) g.append(stext(8, 20, p.label, 13)); break;
+    case 'text': { const t = stext(0, (p.size || 16), p.text || 'Text', p.size || 16, { 'font-weight': p.weight || 400 }); g.append(t); break; }
+    case 'line': g.append(s('line', { x1: 0, y1: 0, x2: n.w, y2: n.h, stroke: p.stroke || '#5d6470', 'stroke-width': p.width || 2 })); break;
+    case 'arrow': g.append(s('line', { x1: 0, y1: 0, x2: n.w, y2: n.h, stroke: p.stroke || '#5d6470', 'stroke-width': p.width || 2, 'marker-end': 'url(#warr)' })); break;
+    case 'path': g.append(s('path', { d: String(p.d || '').replace(/[^MLQCZmlqcz0-9.,\s-]/g, ''), fill: 'none', stroke: p.stroke || '#5d6470', 'stroke-width': p.width || 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })); break;
+    case 'image': drawKit(g, { ...n, props: { kind: 'image' } }); break;
+    case 'kit': drawKit(g, n); break;
+    case 'group': for (const c of n.children || []) g.append(drawNode(c)); break;
+    default: g.append(s('rect', { width: n.w, height: n.h, fill: W.fill, stroke: W.stroke }));
+  }
+  // invisible hit area so thin shapes are easy to tap
+  g.append(s('rect', { width: Math.max(n.w, 1), height: Math.max(n.h, 1), x: Math.min(0, n.w), y: Math.min(0, n.h), fill: 'transparent', 'data-hit': n.id }));
+  return g;
+}
+function wireSvg(frame, nodes) {
+  const svg = s('svg', { viewBox: `0 0 ${frame.w} ${frame.h}`, width: '100%', height: '100%' });
+  svg.append(s('defs', {}, s('marker', { id: 'warr', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 8, markerHeight: 8, orient: 'auto-start-reverse' }, s('path', { d: 'M0,0 L10,5 L0,10 z', fill: '#5d6470' }))));
+  svg.append(s('rect', { width: frame.w, height: frame.h, fill: '#fff' }));
+  for (const n of nodes) svg.append(drawNode(n));
+  return svg;
+}
+
+// ===================== DOM helpers =====================
+const $ = (id) => document.getElementById(id);
+/** Builds an element. User text always goes in as text nodes, never as HTML. */
+function el(tag, attrs = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+    else if (k === 'class') n.className = v;
+    else if (k === 'text') n.textContent = String(v);
+    else if (k === 'style') Object.assign(n.style, v);
+    else if (k in n && typeof v !== 'string') n[k] = v;
+    else n.setAttribute(k, v === true ? '' : String(v));
+  }
+  for (const c of kids.flat()) if (c !== null && c !== undefined && c !== false) n.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  return n;
+}
+let toastTimer;
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.style.display = 'none'; }, 3200); }
+function modal(build) {
+  const box = $('mbox'); box.replaceChildren(); const close = () => { $('modal').style.display = 'none'; prevFocus?.focus?.(); };
+  const prevFocus = document.activeElement;
+  build(box, close); $('modal').style.display = 'flex';
+  box.querySelector('input,textarea,select,button')?.focus();
+  return close;
+}
+$('modal').addEventListener('click', (e) => { if (e.target === $('modal')) $('modal').style.display = 'none'; });
+const ago = (iso) => { const d = (Date.now() - new Date(iso).getTime()) / 60000; return d < 1 ? 'just now' : d < 60 ? `${Math.floor(d)} min ago` : d < 1440 ? `${Math.floor(d / 60)} h ago` : new Date(iso).toLocaleDateString(); };
+const uid = () => Math.random().toString(16).slice(2, 10);
+const DEVICE_SIZE = { phone: { w: 390, h: 844 }, tablet: { w: 820, h: 1180 }, desktop: { w: 1440, h: 900 } };
+const STATUS = { draft: 'Draft', in_review: 'In review', changes_requested: 'Changes requested', approved: 'Approved' };
+
+// ===================== Connection =====================
+/** In the app: requests go through the app's own authenticated connection. In a browser: the link's WebSocket. */
+const S = { board: null, comments: [], approvals: [], role: 'viewer', suggest: false, owner: false, visitors: [], cursors: new Map(), view: { x: 40, y: 80, k: 0.5 }, sel: null, tool: 'select', filter: 'open', thread: null, tab: 'comments', edit: null, linkFrom: null, designs: null, shares: null, suggestions: null };
+let rc;
+/**
+ * The app's bridge. The app exposes it only to this page's own origin and main frame (a web message listener), so
+ * design frames and the live-app frame cannot reach it. Messages: page → app {t: "ready"|"request"|"copy"|"openHtml"};
+ * app → page {reply: {...}} or {event: {...}}.
+ */
+function bridge() {
+  const waiting = new Map(); let n = 0;
+  window.__rcReply = (j) => { const m = typeof j === 'string' ? JSON.parse(j) : j; const w = waiting.get(m.replyTo); if (w) { waiting.delete(m.replyTo); w(m); } };
+  window.__rcEvent = (j) => onEvent(typeof j === 'string' ? JSON.parse(j) : j);
+  const B = window.RcBridge;
+  if (typeof B.postMessage === 'function') {
+    B.onmessage = (e) => { const m = JSON.parse(e.data); if (m.reply) window.__rcReply(m.reply); else if (m.event) window.__rcEvent(m.event); };
+    B.postMessage(JSON.stringify({ t: 'ready' }));
+    return { owner: true, inline: true, copy: (text) => B.postMessage(JSON.stringify({ t: 'copy', text })), openHtml: (name, html) => B.postMessage(JSON.stringify({ t: 'openHtml', name, html })),
+      req: (type, body = {}) => new Promise((res) => { const id = ++n; waiting.set(id, res); B.postMessage(JSON.stringify({ t: 'request', json: JSON.stringify({ id, type, ...body }) })); }) };
+  }
+  return { owner: true, inline: true, req: (type, body = {}) => new Promise((res) => { const id = ++n; waiting.set(id, res); B.request(JSON.stringify({ id, type, ...body })); }) };
+}
+function socket(name, passcode) {
+  return new Promise((resolve, reject) => {
+    const base = location.pathname.replace(/\/[^/]*$/, '/');
+    const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${base}ws`);
+    const waiting = new Map(); let n = 0;
+    const send = (obj) => { if (ws.readyState === 1) ws.send(JSON.stringify(obj)); };
+    const req = (type, body = {}) => new Promise((res) => { if (ws.readyState !== 1) return res({ ok: false, error: { message: 'Not connected — reload the page.' } }); const id = ++n; waiting.set(id, res); ws.send(JSON.stringify({ id, type, ...body })); });
+    ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.replyTo !== undefined) { const w = waiting.get(m.replyTo); waiting.delete(m.replyTo); w?.(m); } else if (m.type === 'event') onEvent(m.event); };
+    ws.onclose = (e) => { if (e.code === 4410) showGate('This link was closed by the owner.', true); else if (S.board) toast('Disconnected — reload the page to continue.'); };
+    ws.onerror = () => reject(new Error('Could not connect. The computer may be asleep — try again later.'));
+    ws.onopen = async () => { const h = await req('hello', { name, passcode }); h.ok ? resolve({ owner: false, req, send, hello: h }) : reject(Object.assign(new Error(h.error?.message || 'Could not open the board'), { code: h.error?.code })); };
+  });
+}
+async function call(type, body) {
+  const r = await rc.req(type, body);
+  if (!r.ok) throw new Error(r.error?.message || 'Something went wrong');
+  return r;
+}
+async function act(fn, done) {
+  try { const r = await fn(); if (done) toast(done); return r; } catch (e) { toast(e.message); return null; }
+}
+
+// ===================== Loading and events =====================
+async function load() {
+  const r = await call('boardGet');
+  setData(r);
+}
+function setData(r) {
+  S.board = r.board; S.comments = r.comments || []; S.approvals = r.approvals || [];
+  if (S.edit && !S.board.frames.some((f) => f.id === S.edit.frameId)) S.edit = null;
+  $('loading').style.display = 'none';
+  $('title').textContent = S.board.title;
+  document.title = S.board.title;
+  render();
+}
+let reloadTimer;
+function onEvent(e) {
+  switch (e.kind) {
+    case 'board_changed': if (!S.board || e.boardId === undefined || e.boardId === S.board.id) { clearTimeout(reloadTimer); reloadTimer = setTimeout(() => load().catch(() => {}), 150); } break;
+    case 'presence': S.visitors = e.visitors || []; renderPresence(); break;
+    case 'cursor': S.cursors.set(e.name, { ...e, at: Date.now() }); renderCursors(); break;
+    case 'board_ai': if (!S.board || e.boardId === S.board.id) { toast(e.ok ? `AI helper finished: ${e.action}` : `AI helper failed: ${e.message || e.action}`); if (e.plan) showPlan(e.plan); load().catch(() => {}); } break;
+    case 'board_visitor': if (S.shares) loadShares(); break;
+    case 'board_suggestion': S.suggestions = null; if (S.tab === 'share') renderPanel(); toast(`${e.name} suggested a change`); break;
+    case 'schedule_run': if (S.tab === 'more' && String(e.scheduleId).startsWith(`board:${S.board?.id}:`)) renderPanel(); break;
+  }
+}
+
+// ===================== Canvas =====================
+const world = $('world'), stage = $('stage');
+function applyView() { world.style.transform = `translate(${S.view.x}px,${S.view.y}px) scale(${S.view.k})`; renderCursors(); }
+function toWorld(cx, cy) { const r = stage.getBoundingClientRect(); return { x: (cx - r.left - S.view.x) / S.view.k, y: (cy - r.top - S.view.y) / S.view.k }; }
+function fit() {
+  if (!S.board) return;
+  const b = Pure.bounds(S.board.frames), r = stage.getBoundingClientRect();
+  const pw = $('panel').classList.contains('closed') || innerWidth <= 720 ? 0 : 360;
+  const k = Math.min(1, (r.width - pw - 80) / (b.w + 40), (r.height - 100) / (b.h + 80));
+  S.view = { k: Math.max(0.05, k), x: 40 - b.x * Math.max(0.05, k), y: 60 - b.y * Math.max(0.05, k) };
+  applyView();
+}
+const canEdit = () => S.owner || S.role === 'editor';
+const canComment = () => S.owner || S.role === 'commenter' || S.role === 'editor';
+const frameEls = new Map();
+const designCache = new Map();
+function sourceKey(f) { return JSON.stringify([f.source.kind === 'wireframe' && S.edit?.frameId === f.id ? 'editing' : f.source, f.w, f.h, f.missing]); }
+async function designDoc(f) {
+  const key = `${f.source.artifactId}@${f.source.version}`;
+  if (!designCache.has(key)) designCache.set(key, call('designGet', { artifactId: f.source.artifactId, version: f.source.version }).then((r) => Pure.srcdoc(r.files)));
+  return designCache.get(key);
+}
+function frameBody(f) {
+  const body = el('div', { class: 'body' });
+  if (f.missing) { body.append(el('div', { class: 'missing', text: 'This design or version no longer exists. Pick another version or remove the frame.' })); return body; }
+  if (f.pending) { body.append(el('div', { class: 'missing', text: 'The agent is making this version…' })); return body; }
+  if (f.source.kind === 'html') {
+    const ifr = el('iframe', { sandbox: 'allow-scripts', title: f.title, loading: 'lazy' });
+    if (rc.inline) designDoc(f).then((d) => { ifr.srcdoc = d; }).catch((e) => body.replaceChildren(el('div', { class: 'missing', text: `Couldn't load the design: ${e.message}` })));
+    else ifr.src = `a/${S.assetKey}/${encodeURIComponent(f.source.artifactId)}/v${f.source.version}/index.html`;
+    body.append(ifr);
+  } else if (f.source.kind === 'image') body.append(el('img', { src: f.source.dataUrl, alt: f.title }));
+  else body.append(wireSvg(f, S.edit?.frameId === f.id ? S.edit.hist.get() : f.source.nodes));
+  return body;
+}
+function render() {
+  if (!S.board) return;
+  const seen = new Set();
+  for (const f of S.board.frames) {
+    seen.add(f.id);
+    let rec = frameEls.get(f.id);
+    if (!rec) {
+      const root = el('div', { class: 'frame', 'data-frame': f.id });
+      const head = el('div', { class: 'head' });
+      const over = el('div', { class: 'over' });
+      const rz = el('div', { class: 'rz', title: 'Resize' });
+      root.append(head, el('div'), over, rz);
+      world.append(root);
+      rec = { root, head, over, rz, key: '' };
+      frameEls.set(f.id, rec);
+      wireFrame(rec, f.id);
+    }
+    const { root, head, over } = rec;
+    Object.assign(root.style, { left: `${f.x}px`, top: `${f.y}px`, width: `${f.w}px`, height: `${f.h}px` });
+    root.classList.toggle('sel', S.sel === f.id);
+    head.replaceChildren(el('span', { class: 't', text: f.title }), el('span', { class: `chip ${f.status}`, text: STATUS[f.status] || f.status }), f.task?.pr ? el('span', { class: 'chip', text: 'PR' }) : null);
+    const key = sourceKey(f);
+    if (key !== rec.key) { root.children[1].replaceWith(frameBody(f)); rec.key = key; }
+    else if (S.edit?.frameId === f.id) root.children[1].replaceWith(frameBody(f));
+    over.replaceChildren(...pinsFor(f));
+    over.style.pointerEvents = S.tool === 'comment' || S.tool === 'link' || S.edit?.frameId !== f.id ? 'auto' : 'none';
+    if (S.edit?.frameId === f.id) editorOverlay(rec, f);
+  }
+  for (const [id, rec] of frameEls) if (!seen.has(id)) { rec.root.remove(); frameEls.delete(id); }
+  renderLinks();
+  renderPanel();
+  renderPresence();
+}
+function pinsFor(f) {
+  const list = S.comments.filter((c) => c.frameId === f.id && (S.filter === 'all' || (S.filter === 'open' ? !c.resolved : c.resolved)));
+  return list.map((c) => {
+    const n = S.comments.indexOf(c) + 1;
+    const moved = f.source.kind === 'html' && c.frameVersion && c.frameVersion !== f.source.version;
+    return el('div', { class: `pin${c.resolved ? ' resolved' : ''}${moved ? ' moved' : ''}`, style: { left: `${c.anchor.x * 100}%`, top: `${c.anchor.y * 100}%` }, title: moved ? 'Made on an earlier version — might have moved' : c.author.name, role: 'button', tabindex: 0, 'aria-label': `Comment ${n} by ${c.author.name}`, text: n,
+      onclick: (e) => { e.stopPropagation(); S.thread = c.id; S.tab = 'comments'; openPanel(); renderPanel(); } });
+  });
+}
+function renderLinks() {
+  const svg = $('links');
+  [...svg.querySelectorAll('g')].forEach((g) => g.remove());
+  const b = Pure.bounds(S.board.frames);
+  svg.setAttribute('width', Math.max(1, b.x + b.w + 400)); svg.setAttribute('height', Math.max(1, b.y + b.h + 400));
+  for (const l of S.board.links) {
+    const a = S.board.frames.find((f) => f.id === l.from), z = S.board.frames.find((f) => f.id === l.to);
+    if (!a || !z) continue;
+    const back = z.x < a.x;
+    const x1 = back ? a.x : a.x + a.w, y1 = a.y + a.h / 2, x2 = back ? z.x + z.w : z.x, y2 = z.y + z.h / 2, mx = (x1 + x2) / 2;
+    const g = s('g');
+    g.append(s('path', { d: `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`, fill: 'none', stroke: '#5b8cff', 'stroke-width': 3 / Math.max(S.view.k, 0.2), 'marker-end': 'url(#arr)' }));
+    if (l.label) g.append(stext(mx, (y1 + y2) / 2 - 8, l.label, 14 / Math.max(S.view.k, 0.3), { fill: '#5b8cff', 'text-anchor': 'middle' }));
+    svg.append(g);
+  }
+}
+function renderPresence() {
+  const p = $('presence'); p.replaceChildren();
+  for (const v of S.visitors.slice(0, 6)) p.append(el('span', { class: 'chip', style: { borderColor: v.color, color: v.color }, text: v.name, title: `${v.name} is viewing` }));
+}
+function renderCursors() {
+  world.querySelectorAll('.cursor').forEach((c) => c.remove());
+  const now = Date.now();
+  for (const [name, c] of S.cursors) {
+    if (now - c.at > 10_000) { S.cursors.delete(name); continue; }
+    const f = S.board?.frames.find((x) => x.id === c.frameId); if (!f) continue;
+    world.append(el('div', { class: 'cursor', style: { left: `${f.x + c.x * f.w}px`, top: `${f.y + c.y * f.h}px`, background: c.color }, text: name }));
+  }
+}
+
+// ----- pointer handling: pan, pinch, frame move/resize, comment, link -----
+const pointers = new Map();
+let gesture = null;
+stage.addEventListener('pointerdown', (e) => {
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pointers.size === 2) { const [p, q] = [...pointers.values()]; gesture = { kind: 'pinch', d: Math.hypot(p.x - q.x, p.y - q.y), view: { ...S.view }, mid: { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 } }; return; }
+  if (e.target === stage || e.target === world || e.target.id === 'links') {
+    gesture = { kind: 'pan', sx: e.clientX, sy: e.clientY, view: { ...S.view } };
+    stage.classList.add('panning'); stage.setPointerCapture(e.pointerId);
+    if (S.sel && !S.edit) { S.sel = null; render(); }
+  }
+});
+stage.addEventListener('pointermove', (e) => {
+  if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (gesture?.kind === 'pan') { S.view.x = gesture.view.x + e.clientX - gesture.sx; S.view.y = gesture.view.y + e.clientY - gesture.sy; applyView(); }
+  else if (gesture?.kind === 'pinch' && pointers.size === 2) {
+    const [p, q] = [...pointers.values()];
+    const k = Math.min(3, Math.max(0.05, gesture.view.k * Math.hypot(p.x - q.x, p.y - q.y) / gesture.d));
+    const r = stage.getBoundingClientRect(), mx = gesture.mid.x - r.left, my = gesture.mid.y - r.top;
+    S.view = { k, x: mx - (mx - gesture.view.x) * (k / gesture.view.k), y: my - (my - gesture.view.y) * (k / gesture.view.k) };
+    applyView();
+  }
+  sendCursor(e);
+});
+const endPointer = (e) => { pointers.delete(e.pointerId); if (pointers.size === 0) { gesture = null; stage.classList.remove('panning'); renderLinks(); } };
+stage.addEventListener('pointerup', endPointer); stage.addEventListener('pointercancel', endPointer);
+stage.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  if (!e.ctrlKey && !e.metaKey) { S.view.x -= e.deltaX; S.view.y -= e.deltaY; applyView(); return; } // wheel pans; Ctrl+wheel and pinch zoom
+  const r = stage.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+  const k = Math.min(3, Math.max(0.05, S.view.k * Math.exp(-e.deltaY * 0.0015)));
+  S.view = { k, x: mx - (mx - S.view.x) * (k / S.view.k), y: my - (my - S.view.y) * (k / S.view.k) };
+  applyView();
+}, { passive: false });
+let lastCursor = 0;
+function sendCursor(e) {
+  if (S.owner || !rc || Date.now() - lastCursor < 80) return;
+  const fe = e.target.closest?.('.frame'); if (!fe) return;
+  const r = fe.getBoundingClientRect(); lastCursor = Date.now();
+  rc.send?.({ type: 'cursor', frameId: fe.dataset.frame, x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height });
+}
+function wireFrame(rec, id) {
+  const f = () => S.board.frames.find((x) => x.id === id);
+  rec.root.addEventListener('pointerdown', (e) => {
+    if (S.edit?.frameId === id && !e.target.closest('.head')) return; // the editor handles it
+    e.stopPropagation();
+    if (S.tool === 'link') return;
+    if (S.sel !== id) { S.sel = id; if (S.tab === 'frame' || innerWidth > 720) S.tab = S.tab === 'comments' ? 'comments' : 'frame'; render(); }
+  });
+  rec.over.addEventListener('click', (e) => {
+    const fr = f(); if (!fr) return;
+    const r = rec.root.getBoundingClientRect();
+    const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+    if (S.tool === 'comment' && canComment()) return newComment(fr, x, y);
+    if (S.tool === 'link' && canEdit()) {
+      if (!S.linkFrom) { S.linkFrom = id; toast('Now tap the frame the arrow goes to'); }
+      else if (S.linkFrom !== id) { const from = S.linkFrom; S.linkFrom = null; applyOps([{ op: 'addLink', link: { from, to: id } }], 'Arrow added'); }
+    }
+  });
+  rec.over.addEventListener('dblclick', () => { const fr = f(); if (fr && fr.source.kind === 'wireframe' && canEdit()) startEdit(fr); });
+  // move by the title, resize by the corner
+  const drag = (handle, mode) => handle.addEventListener('pointerdown', (e) => {
+    if (!canEdit() || S.tool !== 'select') return;
+    e.stopPropagation(); e.preventDefault(); handle.setPointerCapture(e.pointerId);
+    const fr = f(), start = toWorld(e.clientX, e.clientY), orig = { x: fr.x, y: fr.y, w: fr.w, h: fr.h };
+    S.sel = id;
+    const move = (ev) => {
+      const p = toWorld(ev.clientX, ev.clientY), dx = p.x - start.x, dy = p.y - start.y;
+      if (mode === 'move') { fr.x = Math.round(orig.x + dx); fr.y = Math.round(orig.y + dy); } else { fr.w = Math.max(40, Math.round(orig.w + dx)); fr.h = Math.max(40, Math.round(orig.h + dy)); }
+      Object.assign(rec.root.style, { left: `${fr.x}px`, top: `${fr.y}px`, width: `${fr.w}px`, height: `${fr.h}px` });
+      renderLinks();
+    };
+    const up = () => {
+      handle.removeEventListener('pointermove', move); handle.removeEventListener('pointerup', up);
+      if (fr.x !== orig.x || fr.y !== orig.y || fr.w !== orig.w || fr.h !== orig.h) applyOps([{ op: 'updateFrame', frameId: id, set: { x: fr.x, y: fr.y, w: fr.w, h: fr.h } }]);
+      else render();
+    };
+    handle.addEventListener('pointermove', move); handle.addEventListener('pointerup', up);
+  });
+  drag(rec.head, 'move'); drag(rec.rz, 'resize');
+}
+async function applyOps(ops, done) {
+  const r = await act(() => call('boardApply', { ops }));
+  if (!r) return load();
+  if (r.suggestion) { toast('Sent to the owner as a suggestion'); return load(); }
+  if (done) toast(done);
+  setData({ board: r.board, comments: S.comments, approvals: S.approvals });
+}
+
+// ===================== Wireframe editor =====================
+function startEdit(f) {
+  S.edit = { frameId: f.id, hist: Pure.history(f.source.nodes || []), sel: [], tool: 'select' };
+  S.sel = f.id; S.tab = 'frame'; openPanel(); render();
+}
+let saveTimer;
+function commitNodes(next) {
+  S.edit.hist.push(next); render();
+  clearTimeout(saveTimer);
+  if (S.suggest) return; // suggest mode: one suggestion when the editor presses Done
+  const frameId = S.edit.frameId;
+  saveTimer = setTimeout(() => applyOps([{ op: 'updateFrame', frameId, set: { source: { kind: 'wireframe', nodes: S.edit?.frameId === frameId ? S.edit.hist.get() : next } } }]), 600);
+}
+function stopEdit() { clearTimeout(saveTimer); const e = S.edit; S.edit = null; const f = e && S.board.frames.find((x) => x.id === e.frameId); if (e && f && JSON.stringify(f.source.nodes) === JSON.stringify(e.hist.get())) return render(); if (e) applyOps([{ op: 'updateFrame', frameId: e.frameId, set: { source: { kind: 'wireframe', nodes: e.hist.get() } } }]); else render(); }
+function newNode(type, x, y, extra = {}) { return { id: uid(), type, x: Pure.snap(x), y: Pure.snap(y), w: 120, h: 80, props: {}, ...extra }; }
+function editorOverlay(rec, f) {
+  const svg = rec.root.querySelector('svg'); if (!svg) return;
+  svg.style.touchAction = 'none';
+  const E = S.edit, nodes = E.hist.get();
+  const handleSize = matchMedia('(pointer: coarse)').matches ? 14 : 8;
+  for (const id of E.sel) {
+    const n = nodes.find((x) => x.id === id); if (!n) continue;
+    svg.append(s('rect', { x: Math.min(n.x, n.x + n.w), y: Math.min(n.y, n.y + n.h), width: Math.abs(n.w), height: Math.abs(n.h), fill: 'none', stroke: '#5b8cff', 'stroke-dasharray': '4 3', 'pointer-events': 'none' }));
+    if (E.sel.length === 1) svg.append(s('rect', { class: 'handle', x: n.x + n.w - handleSize / 2, y: n.y + n.h - handleSize / 2, width: handleSize, height: handleSize, 'data-handle': id }));
+  }
+  const local = (e) => { const r = svg.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * f.w, y: (e.clientY - r.top) / r.height * f.h }; };
+  svg.onpointerdown = (e) => {
+    e.stopPropagation(); e.preventDefault(); svg.setPointerCapture(e.pointerId);
+    const p = local(e), t = E.tool;
+    const hitId = e.target.getAttribute?.('data-hit') || e.target.closest?.('g[data-id]')?.getAttribute('data-id');
+    const handleId = e.target.getAttribute?.('data-handle');
+    if (t === 'select') {
+      if (handleId) { const n0 = nodes.find((n) => n.id === handleId); E.drag = { kind: 'resize', id: handleId, start: p, n0 }; return; }
+      if (hitId) {
+        if (e.shiftKey) E.sel = E.sel.includes(hitId) ? E.sel.filter((x) => x !== hitId) : [...E.sel, hitId];
+        else if (!E.sel.includes(hitId)) E.sel = [hitId];
+        E.drag = { kind: 'move', start: p, base: nodes };
+      } else E.sel = [];
+      render(); return;
+    }
+    if (t === 'text') { const n = newNode('text', p.x, p.y, { w: 160, h: 24, props: { text: 'Text', size: 16 } }); commitNodes([...nodes, n]); E.sel = [n.id]; editText(n); return; }
+    if (t === 'pen') { E.drag = { kind: 'pen', pts: [p] }; return; }
+    E.drag = { kind: 'draw', type: t, start: p };
+  };
+  svg.onpointermove = (e) => {
+    const d = E.drag; if (!d) return;
+    const p = local(e);
+    if (d.kind === 'move') { E.preview = Pure.moveNodes(d.base, E.sel, p.x - d.start.x, p.y - d.start.y); drawPreview(svg, f); }
+    else if (d.kind === 'resize') { E.preview = nodes.map((n) => (n.id === d.id ? Pure.resizeNode(d.n0, d.n0.w + p.x - d.start.x, d.n0.h + p.y - d.start.y) : n)); drawPreview(svg, f); }
+    else if (d.kind === 'pen') { d.pts.push(p); E.preview = [...nodes, penNode(d.pts)]; drawPreview(svg, f); }
+    else if (d.kind === 'draw') { E.preview = [...nodes, shapeNode(d.type, d.start, p)]; drawPreview(svg, f); }
+  };
+  svg.onpointerup = (e) => {
+    const d = E.drag; E.drag = null;
+    if (!d) return;
+    const p = local(e);
+    if (E.preview && (d.kind === 'move' || d.kind === 'resize')) { const moved = JSON.stringify(E.preview) !== JSON.stringify(nodes); const next = E.preview; E.preview = null; if (moved) commitNodes(next); else render(); return; }
+    E.preview = null;
+    if (d.kind === 'pen' && d.pts.length > 1) { const n = penNode(d.pts); commitNodes([...nodes, n]); E.sel = [n.id]; return; }
+    if (d.kind === 'draw') { const n = shapeNode(d.type, d.start, p); if (Math.abs(n.w) < 6 && Math.abs(n.h) < 6) { n.w = 120; n.h = d.type === 'line' || d.type === 'arrow' ? 0 : 80; } commitNodes([...nodes, n]); E.sel = [n.id]; E.tool = 'select'; renderPanel(); }
+  };
+  svg.ondblclick = (e) => { const id = e.target.closest?.('g[data-id]')?.getAttribute('data-id'); const n = nodes.find((x) => x.id === id); if (n && (n.type === 'text' || n.type === 'kit' || n.type === 'rect')) editText(n); };
+}
+function drawPreview(svg, f) { const fresh = wireSvg(f, S.edit.preview); fresh.style.touchAction = 'none'; svg.replaceChildren(...fresh.childNodes); }
+function shapeNode(type, a, b) {
+  const lineish = type === 'line' || type === 'arrow';
+  const x = lineish ? a.x : Math.min(a.x, b.x), y = lineish ? a.y : Math.min(a.y, b.y);
+  return { id: uid(), type, x: Pure.snap(x), y: Pure.snap(y), w: lineish ? b.x - a.x : Math.abs(b.x - a.x), h: lineish ? b.y - a.y : Math.abs(b.y - a.y), props: {} };
+}
+function penNode(pts) {
+  const x = Math.min(...pts.map((p) => p.x)), y = Math.min(...pts.map((p) => p.y));
+  const w = Math.max(...pts.map((p) => p.x)) - x, h = Math.max(...pts.map((p) => p.y)) - y;
+  const d = pts.map((p, i) => `${i ? 'L' : 'M'}${Math.round(p.x - x)},${Math.round(p.y - y)}`).join(' ');
+  return { id: uid(), type: 'path', x, y, w: Math.max(w, 1), h: Math.max(h, 1), props: { d } };
+}
+function editText(n) {
+  const key = n.type === 'text' ? 'text' : 'label';
+  modal((box, close) => {
+    const inp = el('textarea', { maxlength: 500, 'aria-label': 'Text' }); inp.value = n.props[key] || '';
+    const save = () => { const nodes = S.edit.hist.get().map((x) => (x.id === n.id ? { ...x, props: { ...x.props, [key]: inp.value } } : x)); close(); commitNodes(nodes); };
+    box.append(el('h3', { text: n.type === 'kit' ? 'Label' : 'Text', style: { marginTop: 0 } }), inp, el('div', { class: 'row end', style: { marginTop: '12px' } }, el('button', { text: 'Cancel', onclick: close }), el('button', { class: 'primary', text: 'Save text', onclick: save })));
+  });
+}
+function editPanel(f) {
+  const E = S.edit, nodes = E.hist.get();
+  const tool = (t, label, title) => el('button', { class: `icon${E.tool === t ? ' on' : ''}`, text: label, title, 'aria-label': title, onclick: () => { E.tool = t; renderPanel(); } });
+  const cmd = (label, title, fn, disabled) => el('button', { class: 'icon', text: label, title, 'aria-label': title, disabled: !!disabled, onclick: fn });
+  const selN = nodes.filter((n) => E.sel.includes(n.id));
+  const out = [
+    el('div', { class: 'row', style: { justifyContent: 'space-between' } }, el('strong', { text: `Editing ${f.title}` }), el('button', { class: 'primary', text: 'Done', onclick: stopEdit })),
+    el('div', { class: 'edit-tools', style: { marginTop: '8px' } },
+      tool('select', '⬚', 'Select and move'), tool('rect', '▭', 'Rectangle'), tool('text', 'T', 'Text'), tool('line', '╱', 'Line'), tool('arrow', '↗', 'Arrow'), tool('pen', '✎', 'Freehand'),
+      cmd('↶', 'Undo (Ctrl+Z)', () => { E.hist.undo(); commitSave(); }, !E.hist.canUndo()), cmd('↷', 'Redo (Ctrl+Shift+Z)', () => { E.hist.redo(); commitSave(); }, !E.hist.canRedo())),
+    el('div', { class: 'edit-tools' },
+      cmd('⧉', 'Duplicate (Ctrl+D)', () => { const r = Pure.duplicate(nodes, E.sel, uid); E.sel = r.ids; commitNodes(r.nodes); }, !selN.length),
+      cmd('🗑', 'Delete (Del)', () => { commitNodes(nodes.filter((n) => !E.sel.includes(n.id))); E.sel = []; }, !selN.length),
+      cmd('⊞', 'Group', () => { const gid = uid(); commitNodes(Pure.group(nodes, E.sel, gid)); E.sel = [gid]; }, selN.length < 2),
+      cmd('⊟', 'Ungroup', () => { commitNodes(Pure.ungroup(nodes, E.sel[0])); E.sel = []; }, !(selN.length === 1 && selN[0].type === 'group')),
+      ...['left', 'center', 'right', 'top', 'middle', 'bottom'].map((a) => cmd({ left: '⇤', center: '↔', right: '⇥', top: '⤒', middle: '↕', bottom: '⤓' }[a], `Align ${a}`, () => commitNodes(Pure.align(nodes, E.sel, a)), selN.length < 2))),
+    el('label', { text: 'Add from the kit' }),
+    el('div', { class: 'edit-tools' }, ...KIT.map(([k, name, w, h]) => el('button', { text: name, onclick: () => { const n = { id: uid(), type: 'kit', x: Pure.snap(Math.max(0, (f.w - Math.min(w, f.w)) / 2)), y: Pure.snap(nextY(nodes)), w: Math.min(w, f.w), h, props: { kind: k } }; E.sel = [n.id]; commitNodes([...nodes, n]); } })),
+      ...(S.board.components || []).map((c) => el('button', { text: c.name, title: c.description || c.name, onclick: () => { const n = { id: uid(), type: 'kit', x: 16, y: Pure.snap(nextY(nodes)), w: Math.min(c.w || 200, f.w), h: c.h || 60, props: { kind: `component:${c.name}`, label: c.name } }; E.sel = [n.id]; commitNodes([...nodes, n]); } }))),
+    el('label', { text: `Layers (${nodes.length})` }),
+    el('div', { class: 'list' }, ...[...nodes].reverse().map((n) => el('div', { class: `layer${E.sel.includes(n.id) ? ' sel' : ''}`, onclick: () => { E.sel = [n.id]; render(); } },
+      el('span', { text: n.type === 'kit' ? (n.props.label || n.props.kind) : n.type === 'text' ? `“${n.props.text || ''}”` : n.type }),
+      el('span', {}, el('button', { class: 'icon', text: '↑', title: 'Bring forward', 'aria-label': 'Bring forward', onclick: (e) => { e.stopPropagation(); commitNodes(reorder(nodes, n.id, 1)); } }), el('button', { class: 'icon', text: '↓', title: 'Send backward', 'aria-label': 'Send backward', onclick: (e) => { e.stopPropagation(); commitNodes(reorder(nodes, n.id, -1)); } }))))),
+  ];
+  return out;
+}
+function commitSave() { const n = S.edit.hist.get(); render(); clearTimeout(saveTimer); if (S.suggest) return; const id = S.edit.frameId; saveTimer = setTimeout(() => applyOps([{ op: 'updateFrame', frameId: id, set: { source: { kind: 'wireframe', nodes: n } } }]), 600); }
+function nextY(nodes) { return nodes.length ? Math.max(...nodes.map((n) => n.y + Math.max(n.h, 0))) + 16 : 16; }
+function reorder(nodes, id, dir) { const i = nodes.findIndex((n) => n.id === id), j = i + dir; if (i < 0 || j < 0 || j >= nodes.length) return nodes; const out = [...nodes]; [out[i], out[j]] = [out[j], out[i]]; return out; }
+
+// ===================== Comments =====================
+function newComment(f, x, y) {
+  modal((box, close) => {
+    const t = el('textarea', { maxlength: 4000, placeholder: 'What should change here?', 'aria-label': 'Comment' });
+    const err = el('p', { class: 'bad small' });
+    const send = async () => {
+      if (!t.value.trim()) { err.textContent = 'Write a comment first.'; return; }
+      const r = await act(() => call('commentAdd', { frameId: f.id, anchor: { x, y }, text: t.value }));
+      if (r) { close(); S.thread = r.comment.id; S.tab = 'comments'; openPanel(); load(); }
+    };
+    t.addEventListener('input', () => { err.textContent = ''; });
+    box.append(el('h3', { text: `Comment on ${f.title}`, style: { marginTop: 0 } }), t, err, el('div', { class: 'row end' }, el('button', { text: 'Cancel', onclick: close }), el('button', { class: 'primary', text: 'Add comment', onclick: send })));
+  });
+}
+function commentsPanel() {
+  const out = [el('div', { class: 'row' }, ...['open', 'resolved', 'all'].map((k) => el('button', { class: S.filter === k ? 'on' : '', text: k[0].toUpperCase() + k.slice(1), onclick: () => { S.filter = k; S.thread = null; render(); } })))];
+  if (S.thread) {
+    const c = S.comments.find((x) => x.id === S.thread);
+    if (c) return [...out, thread(c)];
+  }
+  const list = S.comments.filter((c) => (S.filter === 'all' || (S.filter === 'open' ? !c.resolved : c.resolved)) && (!S.sel || c.frameId === S.sel));
+  if (!list.length) out.push(el('div', { class: 'empty' }, el('p', { text: S.filter === 'open' ? 'No open comments.' : 'Nothing here.' }), canComment() ? el('button', { text: 'Add a comment', onclick: () => setTool('comment') }) : null));
+  else out.push(el('div', { class: 'list', style: { marginTop: '8px' } }, ...list.map((c) => {
+    const f = S.board.frames.find((x) => x.id === c.frameId);
+    return el('div', { role: 'button', tabindex: 0, style: { cursor: 'pointer' }, onclick: () => { S.thread = c.id; S.sel = c.frameId; render(); } },
+      el('div', { class: 'small muted', text: `#${S.comments.indexOf(c) + 1} · ${c.author.name} · ${f?.title ?? ''} · ${ago(c.createdAt)}${c.sentAt ? ' · sent to the agent' : ''}${c.task ? ` · ${c.task.kind}` : ''}` }),
+      el('div', { class: 'c-text', text: c.text }), c.replies.length ? el('div', { class: 'small muted', text: `${c.replies.length} repl${c.replies.length === 1 ? 'y' : 'ies'}` }) : null);
+  })));
+  const f = S.board.frames.find((x) => x.id === S.sel);
+  if (S.owner && f?.source.kind === 'html' && S.comments.some((c) => c.frameId === f.id && !c.resolved && !c.sentAt)) {
+    out.push(el('button', { class: 'primary', text: 'Send open comments to the agent', style: { width: '100%' }, onclick: () => act(() => call('commentsSend', { frameId: f.id }), 'Sent — a new version is being made') }));
+  }
+  return out;
+}
+function thread(c) {
+  const f = S.board.frames.find((x) => x.id === c.frameId);
+  const moved = f?.source.kind === 'html' && c.frameVersion && c.frameVersion !== f.source.version;
+  const reply = el('textarea', { maxlength: 4000, placeholder: 'Reply', 'aria-label': 'Reply' });
+  return el('div', { style: { marginTop: '8px' } },
+    el('button', { text: '← All comments', onclick: () => { S.thread = null; renderPanel(); } }),
+    el('div', { class: 'small muted', style: { marginTop: '8px' }, text: `#${S.comments.indexOf(c) + 1} · ${c.author.name} · ${ago(c.createdAt)}${c.voice ? ' · voice' : ''}` }),
+    moved ? el('div', { class: 'small', style: { color: 'var(--warn)' }, text: `Made on version ${c.frameVersion}; the frame now shows version ${f.source.version}, so the pin might have moved.` }) : null,
+    el('div', { class: 'c-text', text: c.text }),
+    ...c.replies.map((r) => el('div', { class: 'reply' }, el('div', { class: 'small muted', text: `${r.author.name} · ${ago(r.createdAt)}` }), el('div', { class: 'c-text', text: r.text }))),
+    c.task ? el('div', { class: 'small', text: c.task.url ? `Issue: ${c.task.url}` : `Session started` }) : null,
+    canComment() ? el('div', {}, reply, el('div', { class: 'row end', style: { marginTop: '6px' } }, el('button', { class: 'primary', text: 'Reply', onclick: async () => { if (!reply.value.trim()) return; if (await act(() => call('commentReply', { commentId: c.id, text: reply.value }))) load(); } }))) : null,
+    S.owner ? el('div', { class: 'row', style: { marginTop: '12px' } },
+      el('button', { text: c.resolved ? 'Reopen' : 'Resolve', onclick: async () => { if (await act(() => call('commentResolve', { commentId: c.id, resolved: !c.resolved }))) load(); } }),
+      !c.task ? el('button', { text: 'Make a GitHub issue', onclick: async () => { if (await act(() => call('commentToTask', { commentId: c.id, kind: 'issue' }), 'Issue created')) load(); } }) : null,
+      !c.task ? el('button', { text: 'Start a session', onclick: async () => { if (await act(() => call('commentToTask', { commentId: c.id, kind: 'session' }), 'Session started')) load(); } }) : null) : null);
+}
+
+// ===================== Panel =====================
+function openPanel() { $('panel').classList.remove('closed'); }
+$('bPanel').onclick = () => { $('panel').classList.toggle('closed'); };
+function renderPanel() {
+  if (!S.board) return;
+  const tabs = [['comments', `Comments (${S.comments.filter((c) => !c.resolved).length})`], ['frame', 'Frame']];
+  if (S.owner) tabs.push(['share', 'Share'], ['more', 'More']);
+  else if (canEdit()) tabs.push(['add', 'Add']);
+  $('tabs').replaceChildren(...tabs.map(([k, label]) => el('button', { class: S.tab === k ? 'on' : '', text: label, onclick: () => { S.tab = k; renderPanel(); } })));
+  const body = $('pbody');
+  const content = S.tab === 'frame' ? framePanel() : S.tab === 'share' ? sharePanel() : S.tab === 'more' ? morePanel() : S.tab === 'add' ? addPanel() : commentsPanel();
+  body.replaceChildren(...content.filter(Boolean));
+}
+function framePanel() {
+  const f = S.board.frames.find((x) => x.id === S.sel);
+  if (!f) return [el('div', { class: 'empty' }, el('p', { text: 'Tap a frame to see its details.' })), canEdit() ? addPanel() : null].flat();
+  if (S.edit?.frameId === f.id) return editPanel(f);
+  const out = [el('h3', { text: f.title, style: { marginTop: 0 } }), el('div', { class: 'row' }, el('span', { class: `chip ${f.status}`, text: STATUS[f.status] }), el('span', { class: 'small muted', text: f.source.kind === 'html' ? `Design · version ${f.source.version}` : f.source.kind === 'image' ? 'Image' : 'Wireframe' }))];
+  if (canComment()) out.push(el('div', { class: 'row', style: { marginTop: '12px' } },
+    el('button', { class: 'primary', text: 'Approve', onclick: () => decide(f, 'approved') }),
+    el('button', { text: 'Request changes', onclick: () => decide(f, 'changes_requested') })));
+  const hist = S.approvals.filter((a) => a.frameId === f.id);
+  if (hist.length) out.push(el('label', { text: 'Decisions' }), el('div', { class: 'list' }, ...hist.slice().reverse().map((a) => el('div', { class: 'small' }, el('strong', { class: a.decision === 'approved' ? 'ok' : 'bad', text: a.decision === 'approved' ? 'Approved' : 'Changes requested' }), ` by ${a.by} · ${ago(a.at)}${a.version ? ` · version ${a.version}` : ''}`, a.note ? el('div', { class: 'c-text', text: a.note }) : null))));
+  if (f.task) out.push(el('p', { class: 'small', text: f.task.pr ? `Implemented in ${f.task.pr}` : 'Being built in a session' }));
+  if (canEdit()) {
+    const title = el('input', { value: f.title, maxlength: 200, 'aria-label': 'Frame name' });
+    const dev = el('select', { 'aria-label': 'Device' }, ...['phone', 'tablet', 'desktop'].map((d) => el('option', { value: d, text: d, selected: f.device === d })));
+    out.push(el('label', { text: 'Name' }), title, el('label', { text: 'Device' }), dev,
+      el('div', { class: 'row', style: { marginTop: '12px' } },
+        el('button', { text: 'Save', onclick: () => applyOps([{ op: 'updateFrame', frameId: f.id, set: { title: title.value, ...(dev.value !== f.device ? { device: dev.value, ...DEVICE_SIZE[dev.value] } : {}) } }], 'Saved') }),
+        f.source.kind === 'wireframe' ? el('button', { class: 'primary', text: 'Edit wireframe', onclick: () => startEdit(f) }) : null,
+        el('button', { class: 'danger', text: 'Remove frame', onclick: () => confirmName(`Remove the frame "${f.title}"?`, 'Remove frame', () => applyOps([{ op: 'removeFrame', frameId: f.id }], 'Frame removed')) })),
+      S.board.links.filter((l) => l.from === f.id || l.to === f.id).length ? el('label', { text: 'Arrows' }) : null,
+      ...S.board.links.filter((l) => l.from === f.id || l.to === f.id).map((l) => el('div', { class: 'row small' }, `${frameName(l.from)} → ${frameName(l.to)}${l.label ? ` (${l.label})` : ''}`, el('button', { class: 'danger', text: 'Remove', onclick: () => applyOps([{ op: 'removeLink', linkId: l.id }]) }))));
+  }
+  if (S.owner) out.push(el('label', { text: 'Helpers' }), el('div', { class: 'row' },
+    f.source.kind === 'wireframe' ? el('button', { text: 'Fill from a prompt', onclick: () => aiPrompt('fill', f) }) : null,
+    f.source.kind === 'wireframe' ? el('button', { text: 'Make it hi-fi', onclick: () => ai('hifi', { frameId: f.id }) }) : null,
+    el('button', { text: 'Add loading, empty, error states', onclick: () => ai('states', { frameId: f.id }) }),
+    el('button', { text: 'AI review', onclick: () => ai('review', { frameId: f.id }) }),
+    f.source.kind === 'html' ? el('button', { text: 'Compare with the live app', onclick: () => compare(f) }) : null));
+  return out;
+}
+const frameName = (id) => S.board.frames.find((f) => f.id === id)?.title ?? '?';
+function decide(f, decision) {
+  modal((box, close) => {
+    const note = el('textarea', { maxlength: 1000, placeholder: 'Note (optional)', 'aria-label': 'Note' });
+    box.append(el('h3', { text: decision === 'approved' ? `Approve ${f.title}?` : `Request changes to ${f.title}?`, style: { marginTop: 0 } }), note,
+      el('div', { class: 'row end', style: { marginTop: '12px' } }, el('button', { text: 'Cancel', onclick: close }),
+        el('button', { class: 'primary', text: decision === 'approved' ? 'Approve' : 'Request changes', onclick: async () => { close(); if (await act(() => call('frameDecision', { frameId: f.id, decision, note: note.value }), 'Saved')) load(); } })));
+  });
+}
+function confirmName(q, verb, fn) {
+  modal((box, close) => box.append(el('p', { text: q }), el('div', { class: 'row end' }, el('button', { text: 'Cancel', onclick: close }), el('button', { class: 'danger', text: verb, onclick: () => { close(); fn(); } }))));
+}
+function addPanel() {
+  const spot = Pure.nextSpot(S.board.frames);
+  const add = (frame, msg) => applyOps([{ op: 'addFrame', frame: { ...spot, ...frame } }], msg);
+  const file = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif', style: { display: 'none' }, onchange: () => {
+    const fl = file.files[0]; if (!fl) return;
+    if (fl.size > 1.4 * 1024 * 1024) return toast('That image is too large (max about 1.4 MB).');
+    const rd = new FileReader(); rd.onload = () => add({ title: fl.name.slice(0, 60), source: { kind: 'image', dataUrl: rd.result } }, 'Image added'); rd.readAsDataURL(fl);
+  } });
+  const out = [el('label', { text: 'Add a frame' }), el('div', { class: 'row' },
+    ...['phone', 'tablet', 'desktop'].map((d) => el('button', { text: `Wireframe (${d})`, onclick: () => add({ title: 'New screen', device: d, source: { kind: 'wireframe', nodes: [] } }, 'Frame added') })),
+    S.owner ? el('button', { text: 'Image…', onclick: () => file.click() }) : null, S.owner ? file : null)]; // board links cap messages at 64 KB
+  if (S.owner) {
+    out.push(el('button', { text: 'Add a design from Design Studio…', style: { marginTop: '8px' }, onclick: pickDesign }));
+  }
+  return out;
+}
+async function pickDesign() {
+  const r = await act(() => call('designList'));
+  if (!r) return;
+  const spot = Pure.nextSpot(S.board.frames);
+  modal((box, close) => {
+    box.append(el('h3', { text: 'Add a design', style: { marginTop: 0 } }));
+    const ready = r.artifacts.filter((a) => a.ready.length);
+    if (!ready.length) box.append(el('p', { class: 'muted', text: 'No finished designs in this project yet. Make one in the Design tab first.' }));
+    box.append(el('div', { class: 'list' }, ...ready.map((a) => el('div', { class: 'row', style: { justifyContent: 'space-between' } }, el('span', { text: `${a.title} · v${a.ready.at(-1)}` }),
+      el('button', { text: 'Add', onclick: () => { close(); applyOps([{ op: 'addFrame', frame: { ...spot, title: a.title, source: { kind: 'html', artifactId: a.id, version: a.ready.at(-1) } } }], 'Design added'); } })))));
+    box.append(el('div', { class: 'row end' }, el('button', { text: 'Close', onclick: close })));
+  });
+}
+
+// ----- owner: share, suggestions, history, AI, build, export -----
+async function loadShares() { const r = await act(() => call('boardShares', {})); S.shares = r?.shares || []; if (S.tab === 'share') renderPanel(); }
+function sharePanel() {
+  if (S.shares === null) { loadShares(); return [el('p', { class: 'muted', text: 'Loading links…' })]; }
+  if (S.suggestions === null) { act(() => call('suggestions')).then((r) => { S.suggestions = r?.suggestions || []; if (S.tab === 'share') renderPanel(); }); }
+  const role = el('select', { 'aria-label': 'What they can do' }, el('option', { value: 'commenter', text: 'Comment and approve' }), el('option', { value: 'viewer', text: 'View only' }), el('option', { value: 'editor', text: 'Edit (as suggestions)' }));
+  const days = el('select', { 'aria-label': 'Expires after' }, ...[1, 3, 7, 14, 30].map((d) => el('option', { value: d, text: `${d} day${d > 1 ? 's' : ''}`, selected: d === 7 })));
+  const pass = el('input', { maxlength: 32, placeholder: 'Optional, 4–32 characters', 'aria-label': 'Passcode' });
+  const warn = el('p', { class: 'small', style: { color: 'var(--warn)' } });
+  role.onchange = () => { warn.textContent = role.value === 'editor' ? 'Anyone with this link can change the board (each change waits for your OK).' : ''; };
+  const out = [
+    el('p', { class: 'small muted', text: 'Clients open the link in any browser. The board is reachable only while this computer is on and awake.' }),
+    el('label', { text: 'What they can do' }), role, warn, el('label', { text: 'Expires after' }), days, el('label', { text: 'Passcode' }), pass,
+    el('button', { class: 'primary', style: { marginTop: '12px', width: '100%' }, text: 'Create link', onclick: async () => {
+      const r = await act(() => call('boardShare', { role: role.value, hours: Number(days.value) * 24, passcode: pass.value || undefined }));
+      if (r) { S.shares = null; showLink(r.url); renderPanel(); }
+    } }),
+  ];
+  if (S.suggestions?.length) out.push(el('label', { text: `Suggestions (${S.suggestions.length})` }), el('div', { class: 'list' }, ...S.suggestions.map((sg) => el('div', {},
+    el('div', { class: 'small muted', text: `${sg.by} · ${ago(sg.at)}` }),
+    el('ul', { class: 'small' }, ...sg.ops.map((o) => el('li', { text: describeOp(o) }))),
+    el('div', { class: 'row end' }, el('button', { text: 'Reject', onclick: async () => { await act(() => call('suggestionDecide', { suggestionId: sg.id, accept: false })); S.suggestions = null; renderPanel(); } }),
+      el('button', { class: 'primary', text: 'Accept', onclick: async () => { await act(() => call('suggestionDecide', { suggestionId: sg.id, accept: true }), 'Applied'); S.suggestions = null; load(); } }))))));
+  out.push(el('label', { text: 'Active links' }));
+  if (!S.shares.length) out.push(el('p', { class: 'muted small', text: 'No active links.' }));
+  else out.push(el('div', { class: 'list' }, ...S.shares.map((sh) => el('div', {},
+    el('div', { text: `${sh.role === 'commenter' ? 'Comment and approve' : sh.role === 'viewer' ? 'View only' : 'Edit (suggestions)'}${sh.passcode ? ' · passcode' : ''}` }),
+    el('div', { class: 'small muted', text: `Expires ${new Date(sh.expiresAt).toLocaleString()} · ${sh.visitors.length} viewing now${sh.recent.length ? ` · recent: ${[...new Set(sh.recent.map((r) => r.name))].slice(-5).join(', ')}` : ''}` }),
+    el('div', { class: 'row end' }, el('button', { class: 'danger', text: 'Revoke', onclick: () => confirmName('Close this link? Anyone viewing it is disconnected.', 'Revoke', async () => { await act(() => call('boardUnshare', { shareId: sh.shareId }), 'Link closed'); S.shares = null; renderPanel(); }) }))))));
+  return out;
+}
+/** Plain words for one suggested change, so the owner sees what they accept. */
+function describeOp(o) {
+  const name = (id) => S.board.frames.find((f) => f.id === id)?.title ?? 'a frame';
+  switch (o.op) {
+    case 'addFrame': return `Add frame "${o.frame?.title || 'Untitled'}"${o.frame?.source?.kind === 'image' ? ' (image)' : ''}`;
+    case 'removeFrame': return `Remove frame "${name(o.frameId)}"`;
+    case 'updateFrame': {
+      const set = o.set || {};
+      const parts = [];
+      if (set.title !== undefined) parts.push(`rename to "${set.title}"`);
+      if (set.x !== undefined || set.y !== undefined) parts.push('move');
+      if (set.w !== undefined || set.h !== undefined) parts.push('resize');
+      if (set.device) parts.push(`device ${set.device}`);
+      if (set.source?.kind === 'wireframe') parts.push(`wireframe with ${set.source.nodes?.length ?? 0} element(s): ${(set.source.nodes || []).slice(0, 6).map((n) => n.props?.text || n.props?.label || n.props?.kind || n.type).join(', ')}`);
+      return `Change "${name(o.frameId)}": ${parts.join(', ') || 'details'}`;
+    }
+    case 'addLink': return `Arrow from "${name(o.link?.from)}" to "${name(o.link?.to)}"${o.link?.label ? ` (${o.link.label})` : ''}`;
+    case 'removeLink': return 'Remove an arrow';
+    case 'rename': return `Rename the board to "${o.title}"`;
+    default: return o.op;
+  }
+}
+function showLink(url) {
+  modal((box, close) => {
+    const i = el('input', { value: url, readonly: true, 'aria-label': 'Link' });
+    box.append(el('h3', { text: 'Link ready', style: { marginTop: 0 } }), el('p', { class: 'small muted', text: 'This is the only time the full link is shown. Anyone with it can open the board until it expires.' }), i,
+      el('div', { class: 'row end', style: { marginTop: '12px' } }, el('button', { text: 'Close', onclick: close }), el('button', { class: 'primary', text: 'Copy link', onclick: () => copy(url) })));
+  });
+}
+function copy(text) {
+  if (rc?.copy) { rc.copy(text); toast('Copied'); return; }
+  if (window.RcBridge?.copy) { window.RcBridge.copy(text); toast('Copied'); return; }
+  navigator.clipboard?.writeText(text).then(() => toast('Copied'), () => toast('Select the link and copy it'));
+}
+function morePanel() {
+  const out = [el('label', { text: 'Board' }), el('div', { class: 'row' },
+    el('button', { text: 'Rename', onclick: () => { modal((box, close) => { const i = el('input', { value: S.board.title, maxlength: 200, 'aria-label': 'Board name' }); box.append(el('h3', { text: 'Rename board', style: { marginTop: 0 } }), i, el('div', { class: 'row end', style: { marginTop: '12px' } }, el('button', { text: 'Cancel', onclick: close }), el('button', { class: 'primary', text: 'Rename', onclick: () => { close(); applyOps([{ op: 'rename', title: i.value }]); } }))); }); } }),
+    el('button', { text: 'History', onclick: history }),
+    el('button', { text: 'Sign-off sheet', onclick: async () => { const r = await act(() => call('boardExport')); if (r) openHtml(`${S.board.title} sign-off.html`, r.html); } }),
+    el('button', { text: 'Export as HTML', onclick: async () => { const r = await act(() => call('boardExportSite')); if (r) openHtml(`${S.board.title}.html`, r.html); } }))];
+  out.push(el('label', { text: 'AI helpers' }), el('div', { class: 'row' },
+    el('button', { text: 'Sitemap from code', onclick: () => ai('sitemap') }),
+    el('button', { text: 'Sketch to wireframe…', onclick: sketch }),
+    el('button', { text: 'Components from code', onclick: () => ai('components') }),
+    el('button', { text: 'Review all screens', onclick: () => ai('review') }),
+    el('button', { text: 'Task plan', onclick: () => ai('plan') })));
+  const approved = S.board.frames.filter((f) => f.status === 'approved' && !f.task);
+  out.push(el('label', { text: 'Build' }), el('p', { class: 'small muted', text: `${approved.length} approved screen(s) not built yet. Each gets its own branch and session (2 at a time).` }),
+    el('div', { class: 'row' }, el('button', { class: 'primary', disabled: !approved.length, text: 'Build all approved screens', onclick: () => confirmName(`Start ${approved.length} build session(s)? Each works in its own worktree and opens a pull request.`, 'Start building', () => act(() => call('boardBuild', {}), 'Building started')) })));
+  const building = S.board.frames.filter((f) => f.task);
+  if (building.length) out.push(el('div', { class: 'list' }, ...building.map((f) => el('div', { class: 'small' }, `${f.title}: `, f.task.pr ? el('span', { class: 'ok', text: f.task.pr }) : el('span', { class: 'muted', text: 'session started' })))));
+  // design tokens
+  const tokens = Object.entries(S.board.tokens || {});
+  const area = el('textarea', { 'aria-label': 'Design tokens', placeholder: 'primary: #5b8cff\nradius: 12px' }); area.value = tokens.map(([k, v]) => `${k}: ${v}`).join('\n');
+  out.push(el('label', { text: 'Design tokens (name: value per line)' }), area, el('div', { class: 'row', style: { marginTop: '6px' } },
+    el('button', { text: 'Save tokens', onclick: () => applyOps([{ op: 'setTokens', tokens: Object.fromEntries(area.value.split('\n').map((l) => l.split(':')).filter((p) => p.length >= 2 && p[0].trim()).map(([k, ...v]) => [k.trim(), v.join(':').trim()])) }], 'Tokens saved') }),
+    el('button', { text: 'Apply tokens to the code', disabled: !tokens.length, onclick: () => act(() => call('boardApplyTokens', {}), 'A session is updating the code — review its diff') })));
+  return out;
+}
+function openHtml(name, html) {
+  if (rc?.openHtml) return rc.openHtml(name, html);
+  if (window.RcBridge?.openHtml) return window.RcBridge.openHtml(name, html);
+  const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+  const a = el('a', { href: url, download: name }); document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+async function history() {
+  const r = await act(() => call('boardHistory'));
+  if (!r) return;
+  modal((box, close) => box.append(el('h3', { text: 'History', style: { marginTop: 0 } }), el('div', { class: 'list' }, ...r.versions.map((v, i) => el('div', { class: 'row', style: { justifyContent: 'space-between' } }, el('span', { text: `Version ${v.version} · ${ago(v.at)}` }),
+    i === 0 ? el('span', { class: 'small muted', text: 'current' }) : el('button', { text: 'Restore', onclick: async () => { close(); await act(() => call('boardRestore', { version: v.version }), 'Restored'); load(); } })))), el('div', { class: 'row end' }, el('button', { text: 'Close', onclick: close }))));
+}
+function ai(action, extra = {}) { return act(() => call('boardAi', { action, ...extra }), 'The agent is working on it — you will see the result here'); }
+function aiPrompt(action, f) {
+  modal((box, close) => {
+    const t = el('textarea', { maxlength: 2000, placeholder: 'A login screen with email, password, a “Forgot password” link and a big sign-in button', 'aria-label': 'Describe the screen' });
+    box.append(el('h3', { text: `Fill ${f.title}`, style: { marginTop: 0 } }), t, el('div', { class: 'row end', style: { marginTop: '12px' } }, el('button', { text: 'Cancel', onclick: close }), el('button', { class: 'primary', text: 'Fill frame', onclick: () => { if (!t.value.trim()) return; close(); ai(action, { frameId: f.id, prompt: t.value }); } })));
+  });
+}
+function sketch() {
+  const file = el('input', { type: 'file', accept: 'image/*', capture: 'environment' });
+  file.onchange = () => { const fl = file.files[0]; if (!fl) return; if (fl.size > 4 * 1024 * 1024) return toast('That photo is too large (max 4 MB).'); const rd = new FileReader(); rd.onload = () => ai('sketch', { image: rd.result }); rd.readAsDataURL(fl); };
+  file.click();
+}
+function showPlan(plan) {
+  modal((box, close) => box.append(el('h3', { text: 'Task plan', style: { marginTop: 0 } }), el('div', { class: 'list' }, ...plan.steps.map((st, i) => el('div', {}, el('strong', { text: `${i + 1}. ${st.title}` }), el('div', { class: 'c-text small', text: st.prompt }),
+    el('div', { class: 'row end' }, el('button', { text: 'Start a session', onclick: () => act(() => call('newSession', { prompt: st.prompt, title: st.title, askBefore: 'risky' }), 'Session started') }))))), el('div', { class: 'row end' }, el('button', { text: 'Close', onclick: close }))));
+}
+
+// ===================== Present and compare =====================
+function setTool(t) {
+  S.tool = t; S.linkFrom = null;
+  for (const [id, name] of [['tSelect', 'select'], ['tComment', 'comment'], ['tLink', 'link']]) $(id).classList.toggle('on', S.tool === name);
+  stage.style.cursor = t === 'comment' ? 'crosshair' : '';
+  if (t === 'comment') toast('Tap a spot on a frame to comment');
+  if (t === 'link') toast('Tap the frame the arrow starts from');
+  render();
+}
+$('tSelect').onclick = () => setTool('select');
+$('tComment').onclick = () => (canComment() ? setTool('comment') : toast('This link is view only'));
+$('tLink').onclick = () => (canEdit() ? setTool('link') : toast('This link cannot change the board'));
+$('tFit').onclick = fit;
+$('tPresent').onclick = () => present(S.board.frames.find((f) => f.id === S.sel) || Pure.startFrame(S.board));
+function present(f) {
+  if (!f) return toast('Add a frame first');
+  const p = $('present'); p.style.display = 'flex';
+  const pv = $('pv'), bar = $('pbar');
+  const scale = Math.min((innerWidth - 16) / f.w, (innerHeight - 80) / f.h, 1);
+  const holder = el('div', { class: 'frame', style: { position: 'relative', width: `${f.w}px`, height: `${f.h}px`, transform: `scale(${scale})`, transformOrigin: 'center', flex: 'none' } });
+  holder.classList.add('live'); holder.append(frameBody(f));
+  pv.replaceChildren(holder);
+  const out = S.board.links.filter((l) => l.from === f.id);
+  bar.replaceChildren(el('strong', { text: f.title }), ...out.map((l) => el('button', { class: 'primary', text: `${l.label || frameName(l.to)} →`, onclick: () => present(S.board.frames.find((x) => x.id === l.to)) })),
+    el('span', { style: { flex: 1 } }), el('button', { text: 'Close', onclick: () => { p.style.display = 'none'; pv.replaceChildren(); } }));
+}
+function compare(f) {
+  const c = $('compare'); c.style.display = 'flex';
+  const url = el('input', { placeholder: 'Live app address (from the Preview tab)', 'aria-label': 'Live app address', style: { maxWidth: '360px' } });
+  const mode = el('select', { 'aria-label': 'Compare mode' }, el('option', { value: 'side', text: 'Side by side' }), el('option', { value: 'over', text: 'Overlay' }));
+  const op = el('input', { type: 'range', min: 0, max: 100, value: 50, 'aria-label': 'Overlay opacity', style: { width: '140px' } });
+  const show = () => {
+    const d = el('div', { style: { width: `${f.w}px`, height: `${f.h}px`, position: 'relative', flex: 'none' } }); const body = frameBody(f); body.style.position = 'absolute'; d.append(body);
+    const live = el('iframe', { src: url.value, sandbox: 'allow-scripts allow-same-origin allow-forms', style: { width: `${f.w}px`, height: `${f.h}px` }, title: 'Live app' });
+    if (mode.value === 'over') { live.style.position = 'absolute'; live.style.left = '0'; live.style.top = '0'; live.style.opacity = String(op.value / 100); op.oninput = () => { live.style.opacity = String(op.value / 100); }; d.append(live); $('cv').replaceChildren(d); }
+    else $('cv').replaceChildren(d, live);
+  };
+  $('cbar').replaceChildren(el('strong', { text: `Compare ${f.title}` }), url, mode, op, el('button', { class: 'primary', text: 'Show', onclick: () => (/^https?:\/\//.test(url.value) ? show() : toast('Enter an http or https address')) }), el('span', { style: { flex: 1 } }), el('button', { text: 'Close', onclick: () => { c.style.display = 'none'; $('cv').replaceChildren(); } }));
+}
+
+// ===================== Keyboard =====================
+addEventListener('keydown', (e) => {
+  if (e.target.closest('input,textarea,select')) return;
+  if (e.key === 'Escape') { if ($('modal').style.display === 'flex') $('modal').style.display = 'none'; else if (S.edit) stopEdit(); else if (S.tool !== 'select') setTool('select'); return; }
+  if (S.edit) {
+    const E = S.edit, mod = e.ctrlKey || e.metaKey;
+    if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? E.hist.redo() : E.hist.undo(); commitSave(); return; }
+    if (mod && e.key.toLowerCase() === 'd' && E.sel.length) { e.preventDefault(); const r = Pure.duplicate(E.hist.get(), E.sel, uid); E.sel = r.ids; commitNodes(r.nodes); return; }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && E.sel.length) { commitNodes(E.hist.get().filter((n) => !E.sel.includes(n.id))); E.sel = []; return; }
+    const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+    if (arrows[e.key] && E.sel.length) { e.preventDefault(); const [dx, dy] = arrows[e.key].map((v) => v * (e.shiftKey ? 8 : 1)); commitNodes(Pure.moveNodes(E.hist.get(), E.sel, dx, dy, false)); return; }
+    return;
+  }
+  const k = e.key.toLowerCase();
+  if (k === 'v') setTool('select'); else if (k === 'c' && canComment()) setTool('comment'); else if (k === 'l' && canEdit()) setTool('link'); else if (k === 'p') $('tPresent').click(); else if (k === 'f') fit();
+});
+
+// ===================== Start =====================
+function showGate(msg, closed) {
+  $('gate').style.display = 'flex'; $('loading').style.display = 'none';
+  $('gErr').textContent = msg || '';
+  if (closed) { $('gName').disabled = true; $('gGo').disabled = true; }
+}
+async function startClient() {
+  const saved = localStorage.getItem('rc-board-name') || '';
+  $('gName').value = saved;
+  const go = async () => {
+    const name = $('gName').value.trim();
+    if (!name) { $('gErr').textContent = 'Enter your name.'; return; }
+    localStorage.setItem('rc-board-name', name);
+    $('gGo').disabled = true; $('gErr').textContent = '';
+    try {
+      rc = await socket(name, $('gPass').value || undefined);
+      const h = rc.hello;
+      S.role = h.role; S.suggest = h.suggest; S.assetKey = h.assetKey; S.visitors = h.visitors || [];
+      $('gate').style.display = 'none';
+      setData(h); fit();
+      if (innerWidth > 720) openPanel();
+    } catch (e) {
+      $('gGo').disabled = false;
+      if (e.code === 'unauthorized' || e.code === 'passcode_required') { $('gPassWrap').style.display = 'block'; $('gErr').textContent = e.code === 'passcode_required' ? 'This board needs a passcode.' : 'Wrong passcode.'; $('gPass').focus(); }
+      else $('gErr').textContent = e.message;
+    }
+  };
+  $('gGo').onclick = go;
+  $('gName').onkeydown = $('gPass').onkeydown = (e) => { if (e.key === 'Enter') go(); };
+  showGate('');
+}
+async function startOwner() {
+  rc = bridge(); S.owner = true; S.role = 'owner';
+  try { await load(); fit(); if (innerWidth > 720) openPanel(); }
+  catch (e) { $('loading').textContent = `Couldn't open the board: ${e.message}`; }
+}
+/** An exported board (boardExportSite): read-only, data embedded in the page. */
+function startStatic() {
+  const D = window.RC_STATIC;
+  rc = { owner: false, inline: true, req: async (type, body) => (type === 'boardGet' ? { ok: true, board: D.board, comments: [], approvals: [] } : type === 'designGet' ? { ok: true, files: D.designs[`${body.artifactId}@${body.version}`] || {} } : { ok: false, error: { message: 'This is an exported copy.' } }) };
+  S.role = 'viewer';
+  for (const id of ['tComment', 'tLink', 'bPanel']) $(id).style.display = 'none';
+  load().then(() => { fit(); present(Pure.startFrame(S.board)); });
+}
+applyView();
+if (window.RC_STATIC) startStatic();
+else if (window.RcBridge) startOwner(); else if (/\/b\/[0-9a-f]{64}\//.test(location.pathname)) startClient(); else $('loading').textContent = 'Open this board from the Remote Control app or a board link.';
+</script>
+</body>
+</html>
