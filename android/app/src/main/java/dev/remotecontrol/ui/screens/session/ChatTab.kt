@@ -47,12 +47,15 @@ import dev.remotecontrol.ui.components.StatusDot
 import dev.remotecontrol.ui.theme.Rc
 import dev.remotecontrol.ui.theme.RcType
 
-/** The conversation: user bubbles, agent text, one quiet line per tool call, the plan, and queued follow-ups. */
+/** The conversation: user bubbles, agent text, one quiet line per tool call, a card per sub-agent (tap to open it), the plan, and queued follow-ups. */
 @Composable
-fun ChatTab(s: SessionUi, modifier: Modifier = Modifier, sendNow: ((queueId: String) -> Unit)? = null) {
+fun ChatTab(s: SessionUi, modifier: Modifier = Modifier, sendNow: ((queueId: String) -> Unit)? = null, onOpenAgent: (agentId: String) -> Unit = {},
+    /** Hoist this to keep the scroll position when the chat leaves the screen (for example while a sub-agent is open). */
+    listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
+) {
     /** Queued items the user pushed with "Send now", until the daemon starts them. */
     var pushed by remember { mutableStateOf(emptySet<String>()) }
-    val list = rememberLazyListState()
+    val list = listState
     val noAnim = dev.remotecontrol.ui.components.animationsOff()
     val rise = with(androidx.compose.ui.platform.LocalDensity.current) { 6.dp.roundToPx() }
     val settle = with(androidx.compose.ui.platform.LocalDensity.current) { 4.dp.roundToPx() }
@@ -62,7 +65,8 @@ fun ChatTab(s: SessionUi, modifier: Modifier = Modifier, sendNow: ((queueId: Str
     val startedAt = remember(turnKey, working != null) { System.currentTimeMillis() }
 
     // Follow the newest output until the user drags up to read; scrolling back to the end follows again.
-    var follow by remember { mutableStateOf(true) }
+    // Start following only when the list is at its end: coming back to a chat that was scrolled up must not jump down.
+    var follow by remember { mutableStateOf(!list.canScrollForward) }
     var dragging by remember { mutableStateOf(false) }
     LaunchedEffect(list) {
         list.interactionSource.interactions.collect { i ->
@@ -107,7 +111,9 @@ fun ChatTab(s: SessionUi, modifier: Modifier = Modifier, sendNow: ((queueId: Str
                     }
                     else -> MarkdownView(item.text)
                 } }
-                is Item.Tool -> ToolLine(item, active = item.id == s.activeToolId)
+                is Item.Tool ->
+                    if (item.subAgent != null) AgentCard(s.agents.firstOrNull { it.id == item.id }, item, onOpen = { onOpenAgent(item.id) })
+                    else ToolLine(item, active = item.id == s.activeToolId)
                 is Item.PlanItem -> PlanBlock(item.entries)
                 is Item.Notice -> SelectionContainer { Text(item.text, style = RcType.small11_5.copy(color = if (item.error) Rc.coral else Rc.soft)) }
             }

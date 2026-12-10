@@ -57,7 +57,7 @@ fun sessionSubtitle(s: SessionSummary, clis: List<CliInfo>): String {
     return listOfNotNull(s.project, s.branch, tool).joinToString(" · ")
 }
 
-/** The session's tab strip. Later phases append Git, Preview and Terminal here. */
+/** The session's tab strip. Sub-agents are not a tab: they appear in the chat and open from there. */
 fun sessionTabs(u: SessionUi): List<TabSpec> = listOf(
     TabSpec("chat", "Chat"),
     TabSpec("changes", "Changes", count = u.changes.count { it.fromSession }),
@@ -65,7 +65,6 @@ fun sessionTabs(u: SessionUi): List<TabSpec> = listOf(
     TabSpec("preview", "Preview"),
     TabSpec("terminal", "Terminal"),
     TabSpec("files", "Files"),
-    TabSpec("agents", "Agents", count = u.agents.size),
 )
 
 /** Short name of the agent for copy like "Tell Claude what to do instead". */
@@ -96,6 +95,8 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit, onSearch: (St
     var fileAt by rememberSaveable { mutableStateOf<String?>(null) }
     var fileLine by rememberSaveable { mutableStateOf<Int?>(null) }
     var commitAt by rememberSaveable { mutableStateOf<String?>(null) }
+    var agentAt by rememberSaveable { mutableStateOf<String?>(null) }
+    val chatList = androidx.compose.foundation.lazy.rememberLazyListState() // kept here so the chat keeps its place while an agent is open
     val outgoing = remember(id) { Store.outgoing(id) }
     var attaching by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
@@ -121,7 +122,7 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit, onSearch: (St
     LaunchedEffect(id) {
         Store.paletteRequest.collect { a ->
             when (a) {
-                is dev.remotecontrol.ui.palette.PaletteAction.OpenTab -> if (a.sessionId == id) { diffAt = null; fileAt = null; commitAt = null; tab = a.tab; Store.paletteRequest.value = null }
+                is dev.remotecontrol.ui.palette.PaletteAction.OpenTab -> if (a.sessionId == id) { diffAt = null; fileAt = null; commitAt = null; agentAt = null; tab = a.tab; Store.paletteRequest.value = null }
                 is dev.remotecontrol.ui.palette.PaletteAction.OpenFile -> if (a.sessionId == id) { fileAt = a.path; fileLine = null; Store.paletteRequest.value = null }
                 else -> Unit
             }
@@ -146,6 +147,11 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit, onSearch: (St
     diffAt?.let { path ->
         androidx.activity.compose.BackHandler { diffAt = null }
         DiffScreen(id, if (s.changes.any { it.path == path }) s.changes else listOf(dev.remotecontrol.model.ChangeFile(path, "M")), path, onClose = { diffAt = null }, onAsk = toChat, dock = dock)
+        return
+    }
+    agentAt?.let { agent ->
+        androidx.activity.compose.BackHandler { agentAt = null } // Back returns to the chat, where the agent was started
+        AgentScreen(s, agent, onClose = { agentAt = null }, dock = dock)
         return
     }
     commitAt?.let { sha ->
@@ -196,6 +202,7 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit, onSearch: (St
                                 Text("${(c.fraction * 100).toInt()}% context", style = RcType.tiny11.copy(color = Rc.faint))
                             }
                         }
+                        s.costUsd?.let { c -> Text("$" + "%.2f".format(c), style = RcType.tiny11.copy(color = Rc.faint)) }
                         if (s.queued > 0) Text("${s.queued} queued", style = RcType.tiny11.copy(color = Rc.faint))
                         if (working) Chip("Stop", icon = R.drawable.ic_stop) { Store.launch { Store.cancel(id) } }
                     },
@@ -205,7 +212,7 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit, onSearch: (St
     ) {
         Box(Modifier.fillMaxSize()) {
             when (tab) {
-                "chat" -> ChatTab(s, sendNow = if (state.machine?.has(dev.remotecontrol.model.Feature.SEND_NOW) == true) { q -> Store.launch { Store.sendNow(id, q) } } else null)
+                "chat" -> ChatTab(s, sendNow = if (state.machine?.has(dev.remotecontrol.model.Feature.SEND_NOW) == true) { q -> Store.launch { Store.sendNow(id, q) } } else null, onOpenAgent = { agentAt = it }, listState = chatList)
                 "changes" -> ChangesTab(
                     s, onAsk = { text -> draft = text; tab = "chat" }, onOpen = { diffAt = it },
                     onSendReview = { text -> tab = "chat"; Store.launch { Store.prompt(id, text); Store.clearComments(id) } },
@@ -218,7 +225,6 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit, onSearch: (St
                     boardCwd = sum.cwd.takeIf { state.machine?.has(dev.remotecontrol.model.Feature.BOARDS) == true })
                 "terminal" -> dev.remotecontrol.ui.screens.session.term.TerminalTab(id, onAsk = toChat, onOpenFile = { p, n -> fileAt = p; fileLine = n })
                 "files" -> FilesTab(id, s.changes, onOpenFile = { p, l -> fileAt = p; fileLine = l }, onAsk = toChat, onAttach = mention)
-                "agents" -> AgentsTab(s)
             }
         }
     }
