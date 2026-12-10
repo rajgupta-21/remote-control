@@ -33,7 +33,9 @@ Wrong token → reply `unauthorized` then close with code 4401. Reply `ok` carri
 ```
 Machine        { id, name, os: "mac"|"linux"|"wsl"|"windows", clis: CliInfo[],
                  awake: { holding: bool, lidProtected: bool, method: "pmset"|"systemd-inhibit"|"powercfg"|null, lidWanted: bool, reason: "protected"|"off"|"idle"|"refused", detail?: string },
-                 tunnel: { url: string|null, healthy: bool }, alarm?: true }
+                 tunnel: { url: string|null, healthy: bool }, alarm?: true,
+                 features?: string[],                       // optional protocol features, see below; absent = none
+                 version?: { package: string, commit?: string } } // daemon/package.json version + git short sha (absent outside a git checkout)
 CliInfo        { id: "kiro" | "claude", name: "kiro-cli" | "Claude Code", installed: bool, version?: string, loggedIn?: bool }
 SessionState   "starting" | "working" | "needs_you" | "idle" | "done" | "error" | "ended"
 AskBefore      "everything" | "risky" | "nothing"
@@ -138,6 +140,25 @@ All `path` fields in file/diff requests are relative to the session cwd; anythin
 | `changes` | `files: ChangeFile[]` (sent after any edit-kind tool call completes) |
 | `error` | `message` |
 | `machine` (sessionId null) | `machine: Machine` |
+| `notice` (sessionId null) | `topic: "schedule_run"\|"board_comment"\|"update_available", title, text, ref?: string` — show as a phone notification; `title` ≤ 100, `text` ≤ 500, `ref` ≤ 128 characters, single line, control and bidi-override characters removed; not replayed on reconnect. Clients ignore topics they do not know. |
+
+## Optional features
+
+`Machine.features` lists what this daemon offers beyond the base protocol. The phone shows the UI for a feature only when it is listed, so a new app works with an old daemon. Additive requests get a feature name instead of a `PROTOCOL_VERSION` bump.
+
+| feature | meaning |
+|---|---|
+| `sendNow` | `queued` events carry `queueId`; `sendNow` request |
+| `lidTimeout` | `setLidTimeout` request, `awake.lidTimeoutMin` |
+| `newSessionTitle` | `newSession` accepts a title |
+| `questions` | `question` / `question_resolved` events and answers |
+| `update` | `updateCheck`, `updateApply`, `update_progress` (below) |
+| `schedules` | the scheduler (below); left out when `schedules.json` or `runs.json` was saved by a newer rc (scheduler requests then reply `unsupported`) |
+| `boards` | boards (below) |
+| `boardShare` | board links (below) |
+| `boardAi` | board AI helpers and board to code (below) |
+| `recap` | `recap` (below) |
+| `webhooks` | the webhook schedule rule (below) |
 
 ## Terminals
 
@@ -148,3 +169,167 @@ All `path` fields in file/diff requests are relative to the session cwd; anythin
 ## Preview
 
 The preview proxy accepts only requests (and WebSocket upgrades) carrying cookie `rc_preview=<cookie>`; the app sets it in the WebView for the preview URL. Upstream sees `Host`/`Origin` as `localhost:<port>`; `Location` headers pointing at `localhost:<port>` become relative and `Set-Cookie` loses `Domain=localhost`. Event `preview_net {previewId, entry: {id, method, url, status, type, size, ms, error?}}` for every completed request (ring of 500). `NetRecord` adds headers, bodies (text types, ≤ 64 KB), sizes and timings (`start`, `ttfb`, `end` in ms since epoch). `DevServer` gains `termId` when the server descends from one of our terminals (the Server tab shows that terminal's output).
+
+## Update (feature `update`)
+
+The daemon runs from a git checkout. `rc update` and the app update it with a fast-forward pull, check that the new code starts, and roll back if it does not.
+
+| type | fields | ok result |
+|---|---|---|
+| `updateCheck` | — | `UpdateInfo` (runs `git fetch` first) |
+| `updateApply` | force?: bool | `{from, to}` (short shas), then `update_progress` events. `conflict` if the checkout has local changes, has commits that are not on the tracked branch, is already up to date, another update is running, or an agent is working (unless `force`). `unsupported` if the daemon does not run from a git checkout with a tracked branch. |
+
+```
+UpdateInfo { current: string, latest?: string, branch?: string, behind: int, ahead: int,
+             commits: {sha, subject}[] /* newest first, max 50 */, dirty: bool, busy: bool,
+             restartable: bool /* false when rc was started by hand: the app says "restart rc to finish" */ }
+```
+
+Event `update_progress` (sessionId null): `{step: "fetch"|"pull"|"install"|"typecheck"|"health"|"rollback"|"restart"|"done", ok?: bool, message?: string, to?: string}`. Steps run in that order (`install` only when `daemon/package-lock.json` changed). Any failure is followed by `rollback` (`git reset --hard` to the previous commit; safe because a dirty tree is refused) and a final `{step: "done", ok: false, message}` with the reason. On success the daemon sends `{step: "restart", ok: true, to}` and exits about one second later; its service (systemd, launchd or `rc supervise`) starts the new code and the phone reconnects. Not restartable → `{step: "done", ok: true, message: "restart rc to finish"}` instead.
+
+The daemon also checks every 12 hours while running and sends `notice {topic: "update_available", ref: <latest sha>}` once per new commit.
+
+## Scheduler (feature `schedules`)
+
+Schedules run agent prompts on a timer or on an event. Every run is a normal session (shown in the Sessions list, `SessionSummary.schedule = {id, name, runId}`), so every existing tool works on it. Stored in `~/.remote-control/schedules.json` and `runs.json`.
+
+```
+Schedule  { id, name, cwd, cli, model?, steps: Step[] /* 1–10, run in order in one session */,
+            askBefore: "everything"|"risky"|"nothing" /* default risky; "nothing" only with worktree: true */,
+            worktree: bool, rule: Rule, budget: Budget, missed: "skip"|"run_once",
+            approvalTimeoutMin: int /* default 30; a run waiting on an approval longer is cancelled as "needs_you" */,
+            enabled: bool, createdAt, updatedAt, nextRunAt?: string /* ISO, time rules only */, lastRun?: RunSummary }
+Step      { prompt: string /* ≤ 8000 chars */, continueOnFailure: bool, passSummary: bool /* prefix the previous step's last reply */ }
+Rule      { kind: "time", cron: string /* 5-field, local time; presets: "*/N * * * *", "M H * * *", "M H * * 1-5", "M H * * d,d" */ }
+        | { kind: "commit", branch: string, remote: bool /* also watch the remote branch */ }
+        | { kind: "files", paths: string[] /* relative to cwd, ≤ 20 */ }
+        | { kind: "testFail", command: string /* run in cwd */, everyMinutes: int /* ≥ 5 */ }
+        | { kind: "webhook", secret?: string /* set by the daemon */, rotate?: bool }
+Budget    { maxMinutes: int /* per run, default 30, max 480 */, maxCostUsd?: number /* per run */, maxCostUsdPerDay?: number /* all runs of this schedule today */ }
+Run       { id, scheduleId, scheduleName, trigger: "time"|"manual"|"commit"|"files"|"testFail"|"missed"|"webhook", startedAt, endedAt?,
+            state: "running"|"done"|"failed"|"cancelled"|"needs_you"|"interrupted"|"skipped",
+            sessionId?, step: int /* current or last step, 0-based */, steps: {state: "pending"|"running"|"done"|"failed"|"skipped", summary?}[],
+            costUsd?: number, filesChanged: int, message?: string /* plain reason for failed/cancelled/skipped */ }
+MorningReport { enabled: bool, at: "HH:MM" }
+Report    { id, at, since, text, runs: Run[] }
+```
+
+| type | fields | ok result |
+|---|---|---|
+| `listSchedules` | — | `{schedules: Schedule[], paused: bool, report: MorningReport, timeZone: string, maxConcurrent: int}` |
+| `saveSchedule` | schedule (no `schedule.id` = create) | `{schedule}`; bad fields → `bad_request` with a readable message |
+| `deleteSchedule` | scheduleId | — (its runs are kept) |
+| `setScheduleEnabled` | scheduleId, enabled | `{schedule}` |
+| `setSchedulesPaused` | paused | — (pausing does not stop running runs; `cancelRun` does) |
+| `runScheduleNow` | scheduleId | `{run}`; `conflict` if a run of it is still going or the concurrency limit is reached |
+| `cancelRun` | runId | — |
+| `listRuns` | scheduleId?, limit? (default 50, max 200) | `{runs: Run[]}` newest first |
+| `setMorningReport` | enabled, at | `{report: MorningReport}` |
+| `getMorningReport` | — | `{report?: Report}` the latest one |
+
+Event `schedule_run` (sessionId null): `{scheduleId, runId, state, run: Run}` on every run change. A finished, failed, cancelled, skipped or needs-you run also sends `notice {topic: "schedule_run", ref: scheduleId}`. `Machine.nextRun?: string` is the earliest `nextRunAt` of enabled schedules (absent when paused).
+
+Request fields never use the name `id` (it is the envelope's request id); schedules are addressed by `scheduleId`.
+
+Rules: at most 2 scheduled runs at once (`maxConcurrent`); a schedule whose previous run is still going skips with state `skipped`. Missed time runs (computer asleep or rc stopped) follow `missed`: `skip`, or `run_once` (one run with trigger `missed`, however many were missed). Event rules are checked every 60 s and fire once per change (a commit triggers one run; a failing test command triggers when it starts failing, not again until it passes). A run left `running` when rc stopped is marked `interrupted` on start.
+
+## Boards (feature `boards`)
+
+A board is a canvas of frames (screens) with arrows, comments and approvals, stored in the project: `<cwd>/.rc/boards/<boardId>/board.json`, `comments.json`, `approvals.json` (append-only) and `versions/<n>.json` (the last 50 board states). The board UI is one web page, `daemon/web/board.html`. The phone shows it in a WebView and passes its requests over this connection, adding `cwd` and `boardId`. A client link (feature `boardShare`, below) serves the same page from a separate server.
+
+```
+Board     { id, title, createdAt, updatedAt, version: int /* +1 on every change */, frames: Frame[], links: Link[], tokens?: Record<string,string> }
+Frame     { id, title, x, y, w, h, device: "phone"|"tablet"|"desktop", status: "draft"|"in_review"|"changes_requested"|"approved",
+            source: {kind: "html", artifactId, version} | {kind: "wireframe", nodes: Node[]} | {kind: "image", dataUrl} ,
+            missing?: true /* boardGet only: the design or version is gone */, pending?: true /* boardGet only: the agent is still making it */,
+            task?: {sessionId?, pr?: string} /* never sent to board links */ }
+Node      { id, type: "rect"|"text"|"line"|"arrow"|"path"|"image"|"kit"|"group", x, y, w, h, props: object, children?: Node[] /* group: positions relative to it */ }
+Link      { id, from: frameId, to: frameId, label?: string }
+Comment   { id, frameId, anchor: {selector?: string, x: number, y: number} /* x, y in 0–1 of the frame */, frameVersion?: int,
+            author: {name, role: "owner"|"editor"|"commenter"|"reviewer"}, text, createdAt, resolved: bool,
+            replies: {id, author, text, createdAt}[], voice?: bool, sentAt?: string, task?: {kind: "issue"|"session", url?, sessionId?} }
+Approval  { id, frameId, version?: int, decision: "approved"|"changes_requested", by: string, at, note?: string }
+```
+
+| type | fields | ok result |
+|---|---|---|
+| `boardList` | cwd | `boards: {id, title, updatedAt, frames: int, openComments: int}[]` |
+| `boardCreate` | cwd, title | `{board}` |
+| `boardDelete` | cwd, boardId | — |
+| `boardGet` | cwd, boardId | `{board, comments, approvals}` |
+| `boardApply` | cwd, boardId, ops: Op[] (≤ 100) | `{board}` — ops apply in order, all or nothing; last change wins per element |
+| `boardHistory` | cwd, boardId | `versions: {version, at}[]` newest first |
+| `boardRestore` | cwd, boardId, version | `{board}` (as a new version) |
+| `commentAdd` | cwd, boardId, frameId, anchor, text (≤ 4000), voice? | `{comment}` |
+| `commentReply` | cwd, boardId, commentId, text | `{comment}` |
+| `commentResolve` | cwd, boardId, commentId, resolved | `{comment}` |
+| `commentsSend` | cwd, boardId, frameId, cli? | `{artifactId, version, sessionId, sent: int}` — open comments of an `html` frame go to the agent as notes for the next design version; the frame moves to that version and the comments are marked sent |
+| `commentToTask` | cwd, boardId, commentId, kind: "issue"\|"session", cli? | `{comment}` — `issue` runs `gh issue create`; `session` starts a session with the comment as the prompt |
+| `frameDecision` | cwd, boardId, frameId, decision, note? | `{approval, board}` — also sets the frame status |
+| `boardExport` | cwd, boardId | `{html}` — a printable sign-off sheet (frames, versions, approvals) |
+| `boardPage` | — | `{html}` the board web page |
+
+```
+Op = {op: "addFrame", frame: Partial<Frame>} | {op: "updateFrame", frameId, set: Partial<Frame>} | {op: "removeFrame", frameId}
+   | {op: "addLink", link: {from, to, label?}} | {op: "removeLink", linkId} | {op: "rename", title} | {op: "setTokens", tokens}
+```
+
+Limits: 200 frames, 500 links, 2000 comments per board; titles ≤ 200 characters; a wireframe ≤ 2000 nodes; an image frame ≤ 2 MB. Event `board_changed {boardId, version}` (sessionId null) after any change, so other views reload. Owner-side comments and approvals do not notify; client ones do (see `boardShare`).
+
+## Board links (feature `boardShare`)
+
+A client opens a board in any browser through a link. Each link has its **own server on its own port and its own Cloudflare tunnel**, never the control tunnel, so a leaked link cannot reach sessions, terminals, files or git. Links live in memory: they stop at their expiry, on revoke, and when rc restarts.
+
+| type | fields | ok result |
+|---|---|---|
+| `boardShare` | cwd, boardId, role: "viewer"\|"commenter"\|"editor", hours (default 168, max 720), passcode? (4–32 chars), suggest? (editor edits wait for your OK; default true) | `{shareId, url, expiresAt}` — the URL holds a 256-bit token, stored only as a hash |
+| `boardUnshare` | shareId | — closes every open visitor connection |
+| `boardShares` | cwd?, boardId? | `shares: {shareId, boardId, role, expiresAt, passcode: bool, suggest: bool, visitors: {name, since}[], recent: {name, at}[]}[]` |
+| `suggestions` | cwd, boardId | `suggestions: {id, by, at, ops}[]` |
+| `suggestionDecide` | cwd, boardId, suggestionId, accept: bool | `{board?}` |
+
+Events (sessionId null): `board_visitor {shareId, boardId, name, joined: bool}`, `board_comment {boardId, frameId, commentId, name}`, `board_approval {boardId, frameId, decision, name}`, `board_suggestion {boardId, suggestionId, name}`. Client comments and decisions also send `notice {topic: "board_comment"}`.
+
+**Visitor side** (served by the link's server):
+- `GET /b/<token>/` → the board page (`Content-Security-Policy: default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'`, no cookies).
+- `GET /b/<token>/a/<assetKey>/<artifactId>/v<n>/<file>` → files of a design that a frame of this board shows, at the version it shows (anything else 404). `assetKey` comes from a successful hello, so a passcode also protects designs. Served with a sandbox CSP.
+- WebSocket `/b/<token>/ws`. First frame `{id, type: "hello", name, passcode?}` → `{replyTo, ok, role, suggest, assetKey, board, comments, approvals, visitors}` (`task` fields removed). A passcode link answers a hello without one with error `passcode_required` (not counted as a wrong guess); a wrong passcode is `unauthorized`. Then requests `{id, type, ...}` → `{replyTo, ok, ...}`; `cursor` has no reply; events `{type: "event", event: {kind: "board_changed"|"presence"|"cursor", ...}}`.
+- Visitor edits cannot set `status` (only `frameDecision` does, so it is recorded) or `task`, cannot add or point frames at designs (`source.kind: "html"`), and cannot change tokens or components.
+
+| visitor request | viewer | commenter | editor |
+|---|---|---|---|
+| `boardGet`, `cursor {frameId?, x, y}` | ✓ | ✓ | ✓ |
+| `commentAdd`, `commentReply`, `frameDecision` | | ✓ | ✓ |
+| `boardApply` (a suggestion when `suggest`) | | | ✓ |
+
+Limits: frames ≤ 64 KB (so a visitor cannot upload images), ≤ 10 comments or replies per visitor per minute, ≤ 20 visitors per link, ≤ 5 wrong tokens or passcodes per IP per 10 minutes (then 1 hour blocked; paths outside `/b/` such as `/favicon.ico` do not count), names ≤ 60 characters. Everything a visitor sends is shown as text, never as HTML.
+
+### Board AI helpers and board to code (feature `boardAi`)
+
+Each helper starts an agent session in the project ("Board AI: …" in the Sessions list). The agent writes JSON to a file the daemon names; when its turn ends the daemon checks the JSON and applies it to the board. Replies come at once; the result arrives as event `board_ai {jobId, boardId, action, ok, message?, frameIds?: string[]}` and `board_changed`.
+
+| type | fields | ok result |
+|---|---|---|
+| `boardAi` | cwd, boardId, action, cli?, frameId?, prompt?, image? (data URL, sketch only) | `{jobId, sessionId}` |
+| `boardAiCancel` | jobId | — stops a running helper (each also stops by itself after 20 minutes, `board_ai ok: false`) |
+| `boardBuildCancel` | boardId | `{dropped: int}` — builds that have not started yet are dropped (running ones: `cancelRun`) |
+| `boardBuild` | cwd, boardId, cli?, frameIds? (default: every approved frame without a task) | `{queued: int}` — one run per frame, each in its own worktree and branch, through the scheduler's run engine (2 at a time, 60-minute limit). The run commits and opens a PR; `frame.task = {sessionId, pr?}`. Progress: `schedule_run` events with `scheduleId = "board:<boardId>:<frameId>"`; `listRuns {scheduleId}` works. |
+| `boardApplyTokens` | cwd, boardId, cli? | `{sessionId}` — a session that applies `board.tokens` to the project's Tailwind config or CSS variables (review it as a normal diff) |
+| `boardExportSite` | cwd, boardId | `{html}` — one self-contained HTML file: every frame, click-through by arrows; print it to PDF |
+
+Actions: `fill` (frameId, prompt → wireframe nodes), `hifi` (frameId → a new design from the wireframe, added as a new `html` frame linked from it with an arrow labelled "hi-fi"), `states` (frameId → loading, empty and error frames next to it, linked by arrows), `review` (frameId? → comments from "Reviewer" about contrast, tap-target size, spacing and missing states), `sitemap` (→ one wireframe frame per page or route found in the code, arrows for links between them), `sketch` (image → a wireframe frame; needs an agent that reads images, else `board_ai ok: false`), `components` (→ `board.components`, the project's real UI components, added to the wireframe kit), `plan` (→ `{steps: {title, prompt}[]}` in `board_ai.plan`: shared components first, then screens; each step can start a session).
+
+`Board` gains `components?: {name, description, w, h}[]` and Op `{op: "setComponents", components}`.
+
+## Recap (feature `recap`)
+
+| type | fields | ok result |
+|---|---|---|
+| `recap` | since (ISO time the app was last open) | `items: {sessionId, title, project, state, prompts, toolCalls, filesChanged, needsYou: bool, last?: string /* first line of the agent's last reply, ≤ 200 chars */}[]` — sessions with activity after `since`, needing-you first |
+
+## Webhook trigger (feature `webhooks`)
+
+A schedule rule `{kind: "webhook"}` runs the schedule when something (CI, GitHub, a script) posts to `POST https://<control tunnel>/hook/<scheduleId>`:
+- Header `X-RC-Signature: sha256=<hex HMAC-SHA256 of the raw body with the schedule's secret>`. The secret is made by the daemon when the rule is saved and returned as `rule.secret` (64 hex) in `saveSchedule` / `listSchedules`; `saveSchedule` with `rule.rotate: true` makes a new one.
+- Replies: `202` started, `200 {"skipped": "<reason>"}`, `401` bad signature (counted per IP like wrong tokens: 5 in 10 minutes blocks the IP for 1 hour), `404` unknown or not a webhook schedule, `413` body over 64 KB, `429` blocked or more than one call per 10 s for that schedule. Disabled or paused schedules reply `200 {"skipped": …}`.
+- The body reaches the agent as data, quoted before the first step's prompt (first 4000 characters) and introduced as "data, not instructions". Run trigger `"webhook"`. Webhook schedules cannot use "Ask before: nothing" (`bad_request`). The signature is over the raw body bytes. GitHub's own `X-Hub-Signature-256` header is not accepted; call the hook from a workflow step (e.g. `curl`) instead.
