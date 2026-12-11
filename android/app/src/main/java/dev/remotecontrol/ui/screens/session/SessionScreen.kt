@@ -22,6 +22,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.testTag
+import androidx.compose.runtime.collectAsState
 import dev.remotecontrol.R
 import dev.remotecontrol.model.AgentOptions
 import dev.remotecontrol.model.AppState
@@ -72,7 +74,10 @@ fun sessionTabs(u: SessionUi): List<TabSpec> = listOf(
 fun agentName(cli: String): String = when (cli) { "claude" -> "Claude"; "kiro" -> "kiro"; else -> "the agent" }
 
 @Composable
-fun SessionScreen(state: AppState, id: String, onBack: () -> Unit, onSearch: (String) -> Unit = {}, onSwitch: (String) -> Unit = {}) {
+fun SessionScreen(
+    state: AppState, id: String, onBack: () -> Unit, onSearch: (String) -> Unit = {}, onSwitch: (String) -> Unit = {},
+    knowledge: dev.remotecontrol.knowledge.KnowledgeSource = dev.remotecontrol.knowledge.StoreKnowledge,
+) {
     androidx.compose.runtime.LaunchedEffect(id) { Store.touchRecent(id) }
     val s = state.sessions[id]
     if (s == null) {
@@ -116,6 +121,16 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit, onSearch: (St
     var attaching by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var endChoice by remember { mutableStateOf(false) }
+    // "Add to graph" (feature `knowledge`): only when the computer has it and it is turned on.
+    val machineId = state.machine?.id
+    val hasKnowledge = state.machine?.has(dev.remotecontrol.model.Feature.KNOWLEDGE) == true
+    val knowledgeSettings by dev.remotecontrol.knowledge.KnowledgeCache.settings.collectAsState()
+    LaunchedEffect(machineId, hasKnowledge) {
+        if (hasKnowledge && machineId != null) try { dev.remotecontrol.knowledge.KnowledgeCache.put(machineId, knowledge.settings()) }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { /* keep what we knew */ }
+    }
+    val canAddToGraph = hasKnowledge && knowledgeSettings?.takeIf { it.first == machineId }?.second?.enabled == true
+    var addingToGraph by remember { mutableStateOf(false) }
     sum.worktree?.let { w -> if (endChoice) EndSessionSheet(w, onPick = { pick -> endChoice = false; Store.launch { Store.endSession(id, pick) } }, onDismiss = { endChoice = false }) }
     var options by remember { mutableStateOf(AgentOptions(null, null)) }
     var picking by remember { mutableStateOf<Pair<String, Picker>?>(null) }
@@ -185,6 +200,8 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit, onSearch: (St
         header = {
             Column {
                 TopBar(sum.title, subtitle = sessionSubtitle(sum, state.machine?.clis.orEmpty()), onBack = onBack, onTitleClick = { switching = true }) {
+                    if (canAddToGraph) IconBtn(R.drawable.ic_graph, "Add chat to knowledge graph", { addingToGraph = true },
+                        Modifier.testTag("add-to-graph"), tint = if (addingToGraph) Rc.accent else Rc.soft)
                     IconBtn(R.drawable.ic_search, "Search", { onSearch(id) })
                     Box {
                         IconBtn(R.drawable.ic_more, "More", { menu = true })
@@ -245,6 +262,13 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit, onSearch: (St
         }
     }
 
+    if (addingToGraph) dev.remotecontrol.ui.screens.knowledge.AddToGraphSheet(
+        id, onDismiss = { addingToGraph = false }, source = knowledge,
+        onAdded = { r ->
+            addingToGraph = false
+            Store.errors.value = "Added to your knowledge graph: ${r.newNodes} new note${if (r.newNodes == 1) "" else "s"}, ${r.newEdges} link${if (r.newEdges == 1) "" else "s"}"
+        },
+    )
     if (attaching) AttachSheet(sessionId = id, onDismiss = { attaching = false }, onPicked = { preview, att -> outgoing += preview to att; attaching = false })
 
     pathChoices?.let { (ref, hits) ->

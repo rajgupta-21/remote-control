@@ -1,0 +1,177 @@
+package dev.remotecontrol.knowledge
+
+import dev.remotecontrol.model.KEdge
+import dev.remotecontrol.model.KGraph
+import dev.remotecontrol.model.KJob
+import dev.remotecontrol.model.KNode
+import dev.remotecontrol.model.KProposal
+import dev.remotecontrol.model.KSettings
+import dev.remotecontrol.model.KType
+import dev.remotecontrol.model.KUpdate
+import dev.remotecontrol.model.KVault
+import dev.remotecontrol.model.RcJson
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.ZoneId
+
+class KnowledgeTest {
+    private fun n(id: String, type: String, project: String? = null, summary: String? = null) = KNode(id, type, id.substringAfter(':'), summary, project)
+    private val g = KGraph(
+        listOf(
+            n("chat:1", KType.CHAT, "rc", "Fixed by [[Stop by sending count 0]] and [[Foreground services|services]]."),
+            n("code:Live.kt", KType.CODE, "rc"),
+            n("decision:stop", KType.DECISION, "rc").copy(label = "Stop by sending count 0"),
+            n("topic:fg", KType.TOPIC).copy(label = "Foreground services"),
+            n("chat:2", KType.CHAT, "shop"),
+            n("topic:cart", KType.TOPIC),
+            n("design:shop#a", KType.DESIGN, "shop"),
+        ),
+        listOf(
+            KEdge("chat:1", "code:Live.kt", "touched"), KEdge("chat:1", "decision:stop", "decided"), KEdge("code:Live.kt", "topic:fg", "about"),
+            KEdge("chat:2", "topic:cart", "about"), KEdge("design:shop#a", "chat:2", "made"),
+        ),
+    )
+
+    @Test fun decodesTheContractShapes() {
+        val job = RcJson.decodeFromString(KJob.serializer(), """{"state":"ready","steps":[{"label":"Read 42 messages","state":"done"},{"label":"Found 3 ideas","state":"running","detail":"x"}],
+            "proposal":{"nodes":[{"id":"chat:s","type":"chat","label":"A","createdAt":"t","updatedAt":"t","extra":1}],"edges":[{"from":"chat:s","to":"topic:x","kind":"about"}],"newNodes":1,"newEdges":1,"updatedNodes":0}}""")
+        assertEquals("ready", job.state)
+        assertEquals(2, job.steps.size)
+        assertEquals("x", job.steps[1].detail)
+        assertEquals("about", job.proposal!!.edges.single().kind)
+        val s = RcJson.decodeFromString(KSettings.serializer(), "{}")
+        assertEquals(KSettings(false, true, true, true, false, KUpdate.MANUAL, false, KVault(false, "~/rc-knowledge")), s)
+    }
+
+    @Test fun requestsUseTheDocumentedNamesAndBodies() = runBlocking {
+        val sent = mutableListOf<Pair<String, JsonObject>>()
+        val src = RequestKnowledge { t, b, _ ->
+            sent += t to b
+            when (t) {
+                "knowledgeSettings", "knowledgeSetSettings" -> buildJsonObject { put("settings", buildJsonObject { put("enabled", true) }) }
+                "knowledgeAddSession", "knowledgeRebuild" -> buildJsonObject { put("jobId", "j1") }
+                "knowledgeCommit" -> buildJsonObject { put("newNodes", 2) }
+                else -> JsonObject(emptyMap())
+            }
+        }
+        assertTrue(src.settings().enabled)
+        src.setSettings(buildJsonObject { put("memory", true) })
+        src.graph("rc"); src.graph()
+        assertEquals("j1", src.addSession("s1"))
+        src.addSession("s2", commit = true)
+        src.job("j1"); assertEquals(2, src.commit("j1").newNodes); src.discard("j1")
+        assertEquals("j1", src.rebuild()); src.delete()
+        assertEquals(
+            listOf("knowledgeSettings", "knowledgeSetSettings", "knowledgeGraph", "knowledgeGraph", "knowledgeAddSession", "knowledgeAddSession",
+                "knowledgeJob", "knowledgeCommit", "knowledgeDiscard", "knowledgeRebuild", "knowledgeDelete"),
+            sent.map { it.first },
+        )
+        assertEquals("""{"patch":{"memory":true}}""", sent[1].second.toString())
+        assertEquals("""{"project":"rc"}""", sent[2].second.toString())
+        assertEquals("{}", sent[3].second.toString())
+        assertEquals("""{"sessionId":"s1"}""", sent[4].second.toString())
+        assertEquals("""{"sessionId":"s2","commit":true}""", sent[5].second.toString())
+        assertEquals("""{"jobId":"j1"}""", sent[6].second.toString())
+    }
+
+    @Test fun patchHasOnlyWhatChanged() {
+        val a = KSettings()
+        assertEquals("{}", settingsPatch(a, a).toString())
+        assertEquals("""{"enabled":true,"update":"daily"}""", settingsPatch(a, a.copy(enabled = true, update = KUpdate.DAILY)).toString())
+        val p = settingsPatch(a, a.copy(vault = KVault(true, "~/notes")))
+        assertEquals(JsonPrimitive(true), p["vault"]!!.jsonObject["enabled"])
+        assertEquals(JsonPrimitive("~/notes"), p["vault"]!!.jsonObject["path"])
+    }
+
+    @Test fun projectScopeKeepsLinkedTopicsAndDecisions() {
+        val rc = scopeGraph(g, "rc")
+        assertEquals(setOf("chat:1", "code:Live.kt", "decision:stop", "topic:fg"), rc.nodes.map { it.id }.toSet())
+        assertEquals(3, rc.edges.size)
+        val shop = scopeGraph(g, "shop")
+        assertEquals(setOf("chat:2", "topic:cart", "design:shop#a"), shop.nodes.map { it.id }.toSet())
+        assertEquals(g, scopeGraph(g, null))
+        assertEquals(listOf("rc", "shop"), projectsIn(g))
+    }
+
+    @Test fun typeFilterAndAround() {
+        val noCode = filterTypes(g, KType.ALL.toSet() - KType.CODE)
+        assertFalse(noCode.nodes.any { it.type == KType.CODE })
+        assertFalse(noCode.edges.any { it.from == "code:Live.kt" || it.to == "code:Live.kt" })
+        assertEquals(setOf("chat:1", "code:Live.kt", "decision:stop"), around(g, "chat:1", 1).nodes.map { it.id }.toSet())
+        assertEquals(setOf("chat:1", "code:Live.kt", "decision:stop", "topic:fg"), around(g, "chat:1", 2).nodes.map { it.id }.toSet())
+        assertTrue(around(g, "missing").nodes.isEmpty())
+    }
+
+    @Test fun noteGroupsByTypeWithBacklinks() {
+        val chat = g.nodes.first { it.id == "chat:1" }
+        val groups = noteGroups(g, chat)
+        assertEquals(listOf("Decisions made here", "Code it touched"), groups.map { it.title })
+        // the topic is linked only through [[…]] from the chat: it lists the chat under "Linked from"
+        val topic = g.nodes.first { it.id == "topic:fg" }
+        val tg = noteGroups(g, topic)
+        assertEquals(listOf("Code", "Linked from"), tg.map { it.title })
+        assertEquals("chat:1", tg.last().nodes.single().id)
+    }
+
+    @Test fun wikiLinksSplitAndResolve() {
+        val s = wikiSegments("Fixed by [[Stop by sending count 0]] and [[Foreground services|services]].")
+        assertEquals(listOf("Fixed by ", "Stop by sending count 0", " and ", "Foreground services", "."), s.map { it.text })
+        assertEquals(listOf(false, true, false, true, false), s.map { it.link })
+        assertEquals(listOf(Segment("plain", false)), wikiSegments("plain"))
+        assertTrue(wikiSegments("").isEmpty())
+        assertEquals("decision:stop", findByLabel(g, "stop BY sending count 0")!!.id)
+        assertNull(findByLabel(g, "nope"))
+    }
+
+    @Test fun searchRanksPrefixFirst() {
+        val r = searchNotes(g, "fo")
+        assertEquals("topic:fg", r.first().id)
+        assertTrue(searchNotes(g, "   ").isEmpty())
+        assertEquals(listOf("code:Live.kt"), searchNotes(g, "live").map { it.id })
+    }
+
+    @Test fun labelRules() {
+        assertFalse(showLabel(1f, 2, near = false, hot = false))
+        assertTrue(showLabel(1.2f, 0, near = false, hot = false)) // zoomed in
+        assertTrue(showLabel(0.5f, 6, near = false, hot = false)) // well linked
+        assertTrue(showLabel(0.5f, 0, near = true, hot = false)) // around the selection
+        assertTrue(showLabel(0.5f, 0, near = false, hot = true)) // new in the sheet
+    }
+
+    @Test fun words() {
+        assertEquals("Dec 10", noteDate("2026-12-10T09:00:00Z", ZoneId.of("UTC")))
+        assertNull(noteDate(""))
+        assertEquals("Chats", typePlural(KType.CHAT))
+        assertEquals("Code", typePlural(KType.CODE))
+        assertEquals("38 notes · 63 links · tap a dot", graphHint(38, 63))
+        assertEquals("1 note · 1 link · tap a dot", graphHint(1, 1))
+        assertEquals("6 new notes · 9 new links · 2 notes updated", proposalCounts(KProposal(newNodes = 6, newEdges = 9, updatedNodes = 2)))
+        assertEquals("src/a.kt", relativeTo("/p/x/src/a.kt", "/p/x/"))
+        assertEquals("/q/a.kt", relativeTo("/q/a.kt", "/p/x"))
+    }
+
+    @Test fun askPromptNamesTheNoteAndNeighbours() {
+        val chat = g.nodes.first { it.id == "chat:1" }
+        val p = askPrompt(chat, linksOf(g, "chat:1").map { it.first })
+        assertTrue(p, p.startsWith("About \"1\" (chat) from my knowledge graph. Fixed by Stop by sending count 0 and Foreground services."))
+        assertTrue(p, p.contains("Related notes: Live.kt (code), Stop by sending count 0 (decision)."))
+        assertTrue(p.endsWith("\n\n"))
+    }
+
+    @Test fun previewMergesAndMarksNew() {
+        val p = KProposal(listOf(n("chat:3", KType.CHAT, "rc"), g.nodes.first { it.id == "topic:fg" }), listOf(KEdge("chat:3", "topic:fg", "about")), 1, 1, 1)
+        assertEquals(setOf("chat:3"), newNodeIds(g, p))
+        val pv = previewGraph(g, p)
+        assertEquals(setOf("chat:3", "topic:fg", "code:Live.kt"), pv.nodes.map { it.id }.toSet())
+        assertTrue(pv.edges.any { it.from == "chat:3" })
+    }
+}

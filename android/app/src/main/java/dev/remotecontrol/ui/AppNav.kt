@@ -62,6 +62,8 @@ object Routes {
     const val PAIR = "pair"
     const val PAIR_MANUAL = "pair/manual"
     const val FOLDERS = "folders"
+    const val KNOWLEDGE = "knowledge"
+    const val KNOWLEDGE_SETTINGS = "knowledge/settings"
     fun session(id: String) = "session/$id"
 }
 
@@ -80,6 +82,11 @@ fun AppNav(startSession: String? = null) {
     /** Command palette: null = closed, "" = from Home, else the session it was opened from. */
     var palette by remember { mutableStateOf<String?>(null) }
     var pickedProject by remember { mutableStateOf<String?>(null) }
+    /** "Ask about this" from a knowledge note: the new-session sheet opens in the note's folder with this prompt. */
+    var askProject by remember { mutableStateOf<String?>(null) }
+    var askTask by remember { mutableStateOf("") }
+    /** A design or board a knowledge note asked the Design tab to open. */
+    var designOpen by remember { mutableStateOf<dev.remotecontrol.ui.screens.design.DesignOpen?>(null) }
     val scope = rememberCoroutineScope()
     val back by nav.currentBackStackEntryAsState()
     val route = back?.destination?.route
@@ -135,9 +142,32 @@ fun AppNav(startSession: String? = null) {
     val start = Routes.HOME
     val open: (String) -> Unit = { id -> scope.launch { nav.navigate(Routes.session(id)) } }
     val go: (Tab) -> Unit = { t ->
-        val r = when (t) { Tab.Home -> Routes.HOME; Tab.Sessions -> Routes.SESSIONS; Tab.Design -> Routes.DESIGN; Tab.Settings -> Routes.SETTINGS }
+        val r = when (t) { Tab.Home -> Routes.HOME; Tab.Sessions -> Routes.SESSIONS; Tab.Design -> Routes.DESIGN; Tab.Knowledge -> Routes.KNOWLEDGE; Tab.Settings -> Routes.SETTINGS }
         nav.navigate(r) { popUpTo(Routes.HOME) { saveState = true }; launchSingleTop = true; restoreState = true }
     }
+    // Knowledge note actions: open the chat (live, or resume the saved one), a file in a session's Files tab, a design,
+    // or start a new session about the note through the usual new-session sheet.
+    val noteActions = dev.remotecontrol.ui.screens.knowledge.NoteActions(
+        openChat = { n ->
+            n.sessionId?.let { sid -> if (sid in state.sessions) open(sid) else Store.launch { open(Store.resume(sid).id) } }
+        },
+        openFile = { n, sid ->
+            n.path?.let { p ->
+                Store.lastTab[sid] = "files"
+                Store.paletteRequest.value = dev.remotecontrol.ui.palette.PaletteAction.OpenFile(sid, dev.remotecontrol.knowledge.relativeTo(p, n.cwd.orEmpty()))
+                open(sid)
+            }
+        },
+        openDesign = { n ->
+            val cwd = n.cwd ?: n.id.substringAfter(':').substringBefore('#')
+            designOpen = dev.remotecontrol.ui.screens.design.DesignOpen(cwd, n.artifactId, n.boardId, n.label)
+            go(Tab.Design)
+        },
+        ask = { n, prompt ->
+            askProject = n.cwd; askTask = prompt
+            if (state.conn is Conn.Unpaired) connect() else sheet = true
+        },
+    )
 
     Box(Modifier.fillMaxSize().background(Rc.base)) {
         Column(Modifier.fillMaxSize()) {
@@ -160,7 +190,12 @@ fun AppNav(startSession: String? = null) {
                 composable(Routes.HOME) { HomeScreen(state, pickedProject ?: lastProject, lastTool, onOpen = open, onNewSession = { if (state.conn is Conn.Unpaired) connect() else sheet = true }, onNavigate = go, onSearch = { palette = "" },
                     recap = recapItems, onDismissRecap = { Store.recap.dismiss() }, scheduleTimeZone = scheduleZone,
                     onOpenSchedules = { sessionsTab = dev.remotecontrol.ui.screens.SCHEDULES_TAB; go(Tab.Sessions) }) }
-                composable(Routes.DESIGN) { dev.remotecontrol.ui.screens.design.DesignScreen(state, pickedProject ?: lastProject, onNavigate = go, onOpenSession = open) }
+                composable(Routes.DESIGN) { dev.remotecontrol.ui.screens.design.DesignScreen(state, pickedProject ?: lastProject, onNavigate = go, onOpenSession = open,
+                    openRequest = designOpen, onOpenRequestDone = { designOpen = null }) }
+                composable(Routes.KNOWLEDGE) {
+                    dev.remotecontrol.ui.screens.knowledge.KnowledgeScreen(state, onNavigate = go, onOpenSettings = { nav.navigate(Routes.KNOWLEDGE_SETTINGS) }, actions = noteActions)
+                }
+                composable(Routes.KNOWLEDGE_SETTINGS) { dev.remotecontrol.ui.screens.knowledge.KnowledgeSettingsScreen(state, onBack = { if (!nav.popBackStack()) go(Tab.Settings) }) }
                 composable(Routes.SESSIONS) { SessionsScreen(state, onOpen = open, onNew = { if (state.conn is Conn.Unpaired) connect() else sheet = true }, onNavigate = go,
                     board = sessionsBoard, onBoardChange = { on -> Store.launch { Store.prefs.setSessionsBoard(on) } },
                     requestedTab = sessionsTab, onTabRequestDone = { sessionsTab = null }) }
@@ -179,6 +214,7 @@ fun AppNav(startSession: String? = null) {
                         computers = computers, activeId = active?.id,
                         onSwitch = { id -> Store.launch { Store.choose(id) } },
                         onForget = { id -> Store.launch { Store.forget(id) } },
+                        onKnowledge = { nav.navigate(Routes.KNOWLEDGE_SETTINGS) },
                     )
                 }
                 composable(Routes.SESSION) { e -> SessionScreen(state, e.arguments?.getString("id") ?: "", onBack = { nav.popBackStack() }, onSearch = { palette = it },
@@ -226,13 +262,14 @@ fun AppNav(startSession: String? = null) {
             onDismiss = { picker = false },
         )
         if (sheet) NewSessionSheet(
-            initialProject = pickedProject ?: lastProject,
+            initialProject = askProject ?: pickedProject ?: lastProject,
             clis = state.machine?.clis.orEmpty(),
             lastTool = lastTool,
             defaultAsk = askDefault,
-            onDismiss = { sheet = false },
-            onBrowse = { sheet = false; nav.navigate(Routes.FOLDERS) },
-            onStarted = { id -> sheet = false; open(id) },
+            onDismiss = { sheet = false; askTask = ""; askProject = null },
+            onBrowse = { sheet = false; askProject = null; nav.navigate(Routes.FOLDERS) },
+            onStarted = { id -> sheet = false; askTask = ""; askProject = null; open(id) },
+            initialTask = askTask,
         )
         AnimatedVisibility(error != null, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter)) {
             Text(
