@@ -14,6 +14,8 @@ import dev.remotecontrol.model.SessionState
 import dev.remotecontrol.model.SessionSummary
 import dev.remotecontrol.model.SessionUi
 import dev.remotecontrol.ui.components.smallPhone
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.hasText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Rule
@@ -46,7 +48,9 @@ class AgentViewTest {
     @Test fun subAgentShowsAsACardInTheChatNotAToolLine() {
         rule.smallPhone { ChatTab(ui()) }
         rule.onNodeWithTag("agent-card").assertIsDisplayed()
-        rule.onNodeWithTag("agent-card").assertTextContains("test-writer").assertTextContains("Write refresh.spec.ts").assertTextContains("Working")
+        rule.onNodeWithTag("agent-card").assertTextContains("test-writer").assertTextContains("Working")
+        // The prompt stays out of the chat; it is shown on the agent's own screen.
+        rule.onNodeWithTag("agent-card").assert(hasText("Write refresh.spec.ts", substring = true).not())
     }
 
     @Test fun tappingTheCardOpensThatAgent() {

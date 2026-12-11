@@ -89,6 +89,22 @@ class ReducerTest {
         assertEquals(SessionState.done, st.s1().agents.single().state)
     }
 
+    /** Claude Code's Task/Agent tool: no "agent" key and a title that may not say "agent"; named by its description. */
+    @Test fun claudeTaskToolIsASubAgentNamedByItsDescriptionNotItsPrompt() {
+        var st = start()
+        st = reduce(st, f(acp("""{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Find auth bugs","kind":"think","status":"in_progress","_meta":{"claudeCode":{"toolName":"Task"}},"rawInput":{"description":"Find auth bugs","prompt":"Read every file under src/auth and list...","subagent_type":"Explore"}}""")))
+        val node = st.s1().agents.single()
+        assertEquals("Find auth bugs", node.name)
+        assertEquals("Read every file under src/auth and list...", node.activity)
+        assertEquals("Find auth bugs", (st.s1().timeline.single() as Item.Tool).subAgent)
+    }
+
+    @Test fun ordinaryToolIsNotASubAgent() {
+        var st = start()
+        st = reduce(st, f(acp("""{"sessionUpdate":"tool_call","toolCallId":"r1","title":"Read file","kind":"read","status":"in_progress","_meta":{"claudeCode":{"toolName":"Read"}},"rawInput":{"file_path":"a.kt"}}""")))
+        assertTrue(st.s1().agents.isEmpty())
+    }
+
     @Test fun tenThousandChunksReduceQuickly() {
         var st = start()
         val t0 = System.nanoTime()

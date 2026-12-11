@@ -150,14 +150,20 @@ private fun toolFrom(u: SessionUi, up: JsonObject, old: Item.Tool?): Item.Tool {
 }
 
 /**
- * ACP has no standard sub-agent concept. Until docs/kiro-acp-notes.md pins kiro's shape, treat a tool call as a
- * sub-agent when its title or raw input says so; the name comes from rawInput.agent / name, else the title.
+ * ACP has no standard sub-agent concept. Claude Code's adapter marks its sub-agent calls with
+ * `_meta.claudeCode.toolName` "Agent" or "Task"; for other agents (until docs/kiro-acp-notes.md pins kiro's shape),
+ * treat a tool call as a sub-agent when its title or raw input says so.
+ * The name is a short label, never the prompt: agent / subagent / name, then Claude's short `description`, then
+ * `subagent_type`, else the title.
  */
 private fun subAgentName(up: JsonObject, title: String): String? {
     val raw = up["rawInput"].obj()
-    val looksLikeAgent = title.contains("agent", ignoreCase = true) || raw?.containsKey("agent") == true || raw?.containsKey("subagent") == true
+    val claudeTool = up["_meta"].obj()?.get("claudeCode").obj()?.str("toolName")
+    val looksLikeAgent = claudeTool == "Agent" || claudeTool == "Task" ||
+        title.contains("agent", ignoreCase = true) || raw?.containsKey("agent") == true || raw?.containsKey("subagent") == true
     if (!looksLikeAgent) return null
-    return raw?.str("agent") ?: raw?.str("subagent") ?: raw?.str("name") ?: title.substringAfter(':').trim().ifEmpty { title }
+    return raw?.str("agent") ?: raw?.str("subagent") ?: raw?.str("name") ?: raw?.str("description")
+        ?: raw?.str("subagent_type") ?: title.substringAfter(':').trim().ifEmpty { title }
 }
 
 private fun subTask(up: JsonObject): String? = up["rawInput"].obj()?.let { it.str("task") ?: it.str("prompt") ?: it.str("description") }

@@ -20,6 +20,8 @@ data class HomeModel(
     val needsYou: List<SessionSummary>,
     val running: List<SessionSummary>,
     val sessionCount: Int,
+    /** Recently used sessions that are neither waiting nor running (idle, finished a while ago), to jump back into. */
+    val recent: List<SessionSummary> = emptyList(),
 )
 
 private fun epoch(iso: String): Long = runCatching { Instant.parse(iso).toEpochMilli() }.getOrDefault(0L)
@@ -54,7 +56,21 @@ fun homeModel(s: AppState, now: Long = System.currentTimeMillis()): HomeModel {
         needsYou = all.filter { it.state == SessionState.needs_you },
         running = running,
         sessionCount = all.size,
+        recent = all.filter { it.state != SessionState.needs_you && it.state != SessionState.ended && it !in running }.take(RECENT_COUNT),
     )
+}
+
+private const val RECENT_COUNT = 3
+
+/**
+ * The session to open a dev server's preview in: previews live in a session's Preview tab. Prefers the newest
+ * not-ended session whose folder contains (or is inside) the server's project folder; else the newest not-ended session.
+ */
+fun previewSessionFor(d: dev.remotecontrol.model.DevServer, sessions: Map<String, dev.remotecontrol.model.SessionUi>): String? {
+    val live = sessions.values.map { it.summary }.filter { it.state != SessionState.ended }.sortedByDescending { it.updatedAt }
+    val dirs = listOfNotNull(d.project, d.cwd)
+    fun related(a: String, b: String) = a == b || a.startsWith("$b/") || b.startsWith("$a/")
+    return (live.firstOrNull { s -> dirs.any { related(it, s.cwd) } } ?: live.firstOrNull())?.id
 }
 
 private val TOOL_NAMES = mapOf("claude" to "Claude Code", "kiro" to "kiro-cli")
