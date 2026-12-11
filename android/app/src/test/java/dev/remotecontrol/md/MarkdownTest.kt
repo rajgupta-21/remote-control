@@ -180,8 +180,8 @@ class MarkdownTest {
 
     @Test fun repairedTableStillGetsBadges() {
         val t = parseMarkdown("| Item | State | |---|---| | API | Done | | UI | Pending |").single() as MdBlock.Table
-        assertEquals(listOf(Span.Badge("Done", Tone.Ok), ), t.rows[0].drop(1))
-        assertEquals(listOf(Span.Badge("Pending", Tone.Warn)), t.rows[1].drop(1))
+        assertEquals(listOf(Span.Badge("Done", Tone.Ok)), t.rows[0][1])
+        assertEquals(listOf(Span.Badge("Pending", Tone.Warn)), t.rows[1][1])
     }
 
     @Test fun statusMarksInsideASentenceAreFoundByTheMarkPattern() {

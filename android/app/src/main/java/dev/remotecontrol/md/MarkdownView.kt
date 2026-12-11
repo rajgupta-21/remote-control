@@ -104,7 +104,8 @@ private fun Blocks(blocks: List<MdBlock>, style: TextStyle, modifier: Modifier =
                     style = when (b.level) { 1 -> RcType.sheet16; 2 -> RcType.head14; else -> RcType.label13 }.copy(color = style.color),
                     modifier = Modifier.padding(top = if (idx == 0) 0.dp else 6.dp),
                 )
-                is MdBlock.Code -> CodeBlock(b.lang, b.text)
+                // mermaid / dot / plain "A -> B" blocks are drawn as a diagram; anything else stays code
+                is MdBlock.Code -> CodeOrGraph(b.lang, b.text) { CodeBlock(b.lang, b.text) }
                 is MdBlock.Bullet -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     b.items.forEach { Row { Text("•  ", style = style.copy(color = Rc.faint)); Text(spansToAnnotated(it), style = style, modifier = Modifier.weight(1f)) } }
                 }
