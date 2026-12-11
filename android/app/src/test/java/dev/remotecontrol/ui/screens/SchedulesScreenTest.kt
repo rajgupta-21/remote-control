@@ -77,6 +77,9 @@ private open class FakeSchedules(
     override suspend fun projects() = listOf(Project("/p/shop", "shop"))
 }
 
+/** Always tomorrow (UTC) at 02:00, so "Next: Tomorrow 02:00" holds whatever day the tests run. */
+private val tomorrowAt2Utc = java.time.LocalDate.now(java.time.ZoneOffset.UTC).plusDays(1).atTime(2, 0).toInstant(java.time.ZoneOffset.UTC).toString()
+
 @RunWith(AndroidJUnit4::class)
 @Config(qualifiers = "w360dp-h640dp")
 class SchedulesScreenTest {
@@ -84,7 +87,7 @@ class SchedulesScreenTest {
     private val clis = listOf(CliInfo("claude", "Claude Code", installed = true, loggedIn = true))
     private val nightly = Schedule(
         id = "s1", name = "Nightly tests", cwd = "/p/shop", cli = "claude", steps = listOf(ScheduleStep("run the tests and fix failures")),
-        rule = ScheduleRule(RuleKind.TIME, cron = "0 2 * * *"), ruleText = "Every day at 02:00", nextRunAt = "2026-12-11T02:00:00Z",
+        rule = ScheduleRule(RuleKind.TIME, cron = "0 2 * * *"), ruleText = "Every day at 02:00", nextRunAt = tomorrowAt2Utc,
         lastRun = ScheduleRun("r0", "s1", "Nightly tests", "time", "2026-12-10T02:00:00Z", state = "failed"),
     )
     private val listed = SchedulesReply(listOf(nightly), timeZone = "UTC")
