@@ -108,6 +108,8 @@ fun SettingsScreen(
     /** The update sheet (tests swap it); [onUpdateClosed] runs after it closes. */
     updateSheet: @Composable (onDismiss: () -> Unit) -> Unit = { UpdateSheet(it) },
     onUpdateClosed: () -> Unit = { Store.clearFinishedUpdate() },
+    /** Settings → Knowledge graph (shown when the computer has [dev.remotecontrol.model.Feature.KNOWLEDGE]). */
+    onKnowledge: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
     var forgetting by remember { mutableStateOf<dev.remotecontrol.data.SavedComputer?>(null) }
@@ -118,7 +120,7 @@ fun SettingsScreen(
     val exempt = pm?.isIgnoringBatteryOptimizations(ctx.packageName) == true
     val version = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?"
 
-    RcScreen(bottom = { BottomNav(Tab.Settings, onNavigate) }) {
+    RcScreen(bottom = { BottomNav(Tab.Settings, onNavigate, knowledge = state.machine?.has(dev.remotecontrol.model.Feature.KNOWLEDGE) == true) }) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             ScreenTitle("Settings")
             SectionTitle("Computer")
@@ -154,6 +156,18 @@ fun SettingsScreen(
                         leading = { RcIcon(R.drawable.ic_box) }, modifier = Modifier.testTag("rc-version"))
                     if (canUpdate) GroupItem("Check for updates", divider = true, titleColor = Rc.accentHi, leading = { RcIcon(R.drawable.ic_refresh, tint = Rc.accentHi) },
                         modifier = Modifier.testTag("check-updates"), onClick = { updateOpen = true })
+                }
+            }
+            if (m?.has(dev.remotecontrol.model.Feature.KNOWLEDGE) == true) {
+                SectionTitle("Knowledge")
+                val ks by dev.remotecontrol.knowledge.KnowledgeCache.settings.collectAsState()
+                val on = ks?.takeIf { it.first == m.id }?.second?.enabled
+                Group {
+                    GroupItem(
+                        "Knowledge graph", subtitle = when (on) { true -> "On · linked notes from your chats, code and designs"; false -> "Off"; null -> "Linked notes from your chats, code and designs" },
+                        leading = { RcIcon(R.drawable.ic_graph) }, trailing = { RcIcon(R.drawable.ic_right, tint = Rc.faint) },
+                        modifier = Modifier.testTag("knowledge-settings"), onClick = onKnowledge,
+                    )
                 }
             }
             SectionTitle("Keep awake")

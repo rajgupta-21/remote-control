@@ -95,6 +95,9 @@ internal val WIDTHS = listOf("Fit" to 0, "Phone" to 390, "Tablet" to 768, "Lapto
 fun DesignScreen(
     state: AppState, lastProject: String?, onNavigate: (Tab) -> Unit, onOpenSession: (String) -> Unit,
     boardsSource: dev.remotecontrol.ui.screens.board.BoardsSource? = null,
+    /** Open this design or board on arrival (from a knowledge note); [onOpenRequestDone] clears it. */
+    openRequest: DesignOpen? = null,
+    onOpenRequestDone: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
     val store = remember { ArtifactStore(ctx) }
@@ -138,6 +141,14 @@ fun DesignScreen(
     }
     LaunchedEffect(online) { if (online) runCatching { Store.listProjects() }.onSuccess { l -> projects = (listOfNotNull(lastProject) + l.map { it.path } + store.projects()).distinct(); if (cwd == null) cwd = projects.firstOrNull() } }
     LaunchedEffect(cwd, all, online) { refresh() }
+    LaunchedEffect(openRequest) {
+        val r = openRequest ?: return@LaunchedEffect
+        when {
+            r.artifactId != null -> open = r.cwd to r.artifactId
+            r.boardId != null -> openBoard = r.cwd to dev.remotecontrol.model.BoardSummary(r.boardId, r.title, cwd = r.cwd)
+        }
+        onOpenRequestDone()
+    }
 
     open?.let { (c, id) ->
         ArtifactViewer(state, store, c, id, onBack = { open = null; local = store.all() }, onOpenSession = onOpenSession)
@@ -166,7 +177,7 @@ fun DesignScreen(
                 if (hasBoards) Box(Modifier.testTag("design-switch")) { Segmented(listOf("Designs", "Boards"), section) { section = it } }
             }
         },
-        bottom = { BottomNav(Tab.Design, onNavigate) },
+        bottom = { BottomNav(Tab.Design, onNavigate, knowledge = state.machine?.has(dev.remotecontrol.model.Feature.KNOWLEDGE) == true) },
     ) {
         if (showBoards) {
             dev.remotecontrol.ui.screens.board.BoardsPane(
@@ -222,6 +233,9 @@ fun DesignScreen(
         }
     }
 }
+
+/** A design ([artifactId]) or board ([boardId]) in project [cwd] to open, e.g. from a knowledge note. */
+data class DesignOpen(val cwd: String, val artifactId: String? = null, val boardId: String? = null, val title: String = "")
 
 private fun agentName(state: AppState) = if (state.machine?.clis?.any { it.id == "claude" && it.installed } == true) "Claude Code" else "the agent"
 
