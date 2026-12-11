@@ -102,9 +102,10 @@ export const FEATURE = {
   boardAi: 'boardAi', // board AI helpers and board to code
   recap: 'recap', // while-you-were-away summary
   webhooks: 'webhooks', // signed webhook trigger for schedules
+  globalLists: 'globalLists', // designList / boardList with {all: true} list every known project
 } as const;
 /** Optional features this daemon offers; the phone shows their UI only when listed. Add a name only once it works. */
-export const FEATURES: string[] = [FEATURE.sendNow, FEATURE.lidTimeout, FEATURE.newSessionTitle, FEATURE.questions, FEATURE.update, FEATURE.schedules, FEATURE.boards, FEATURE.boardShare, FEATURE.boardAi, FEATURE.recap, FEATURE.webhooks];
+export const FEATURES: string[] = [FEATURE.sendNow, FEATURE.lidTimeout, FEATURE.newSessionTitle, FEATURE.questions, FEATURE.update, FEATURE.schedules, FEATURE.boards, FEATURE.boardShare, FEATURE.boardAi, FEATURE.recap, FEATURE.webhooks, FEATURE.globalLists];
 
 // Designs: Tailwind Play CDN, pinned and bundled into each version so designs render offline on the phone
 export const TAILWIND_URL = 'https://cdn.tailwindcss.com/3.4.17';
@@ -193,6 +194,12 @@ export const SHARE_COMMENTS_PER_MIN = 10;
 export const SHARE_CURSOR_MIN_MS = 50;
 /** Link expiry timers are re-armed at most this far ahead (setTimeout's limit is ~24.8 days). */
 export const SHARE_TIMER_MAX_MS = 24 * 3_600_000;
+/** Making a link: cloudflared must print its address within this long. */
+export const SHARE_TUNNEL_TIMEOUT_MS = 30_000;
+/** Then we wait at most this long for the new address to resolve on public DNS... */
+export const SHARE_DNS_WAIT_MS = 15_000;
+/** ...and never past this much in all, so the reply beats the phone's 60 s request timeout. */
+export const SHARE_CREATE_BUDGET_MS = 45_000;
 /** Largest JSON result an AI helper may write. */
 export const BOARD_AI_OUT_MAX = 2 * 1024 * 1024;
 /** Time limit for one "build this screen" run. */

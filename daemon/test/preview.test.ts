@@ -219,3 +219,32 @@ test('waitForDns waits until the tunnel host resolves, and gives up after the ti
   assert.equal(n, 3);
   assert.equal(await waitForDns('b.trycloudflare.com', async () => { throw new Error('ENOTFOUND'); }, 50, 10), false);
 });
+
+test('cloudflaredTunnel: onExit reports a tunnel that stopped by itself, not one stopped with stop()', async () => {
+  const { cloudflaredTunnel } = await import('../src/preview.ts');
+  const { EventEmitter } = await import('node:events');
+  const { PassThrough } = await import('node:stream');
+  const fake = () => {
+    const child: any = new EventEmitter();
+    child.stdout = new PassThrough(); child.stderr = new PassThrough();
+    child.kill = () => { setImmediate(() => child.emit('exit', null)); return true; };
+    setImmediate(() => child.stderr.write('INF |  https://brave-fox-one.trycloudflare.com  |\n'));
+    return child;
+  };
+  let child: any;
+  const t = await cloudflaredTunnel('/bin/cf', 2_000, ((..._a: any[]) => (child = fake())) as any)(1234);
+  assert.equal(t.url, 'https://brave-fox-one.trycloudflare.com');
+  const codes: any[] = [];
+  t.onExit!((c) => codes.push(c));
+  child.emit('exit', 1);
+  assert.deepEqual(codes, [1]);
+  t.onExit!((c) => (codes as unknown[]).push(c)); // registered after the exit: told at once
+  assert.deepEqual(codes, [1, 1]);
+
+  const t2 = await cloudflaredTunnel('/bin/cf', 2_000, ((..._a: any[]) => (child = fake())) as any)(1235);
+  const codes2: (number | null)[] = [];
+  t2.onExit!((c) => codes2.push(c));
+  t2.stop();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(codes2, []);
+});

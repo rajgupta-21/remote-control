@@ -42,6 +42,11 @@ import dev.remotecontrol.ui.components.SectionTitle
 import dev.remotecontrol.ui.components.StatusDot
 import dev.remotecontrol.ui.components.Tab
 import dev.remotecontrol.ui.homeModel
+import dev.remotecontrol.ui.previewSessionFor
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import dev.remotecontrol.ui.homeSubline
 import dev.remotecontrol.ui.theme.Rc
 import dev.remotecontrol.ui.theme.RcType
@@ -73,8 +78,20 @@ fun HomeScreen(
     /** The computer's time zone (from `listSchedules`) for the next scheduled run; null = the phone's. */
     scheduleTimeZone: String? = null,
     onOpenSchedules: () -> Unit = {},
+    /** Sessions started on the computer outside rc (Claude Code / kiro-cli in a terminal), newest first; resumable here. */
+    laptopSessions: suspend () -> List<dev.remotecontrol.model.SessionRow> = { Store.listAllSessions(state = "saved").sessions },
+    onResume: (savedId: String) -> Unit = { sid -> Store.launch { runCatching { onOpen(Store.resume(sid).id) }.onFailure { Store.errors.value = it.message } } },
+    /** Open a dev server's preview in a session's Preview tab (see [previewSessionFor]). */
+    onOpenPreview: (sessionId: String) -> Unit = { id ->
+        Store.paletteRequest.value = dev.remotecontrol.ui.palette.PaletteAction.OpenTab(id, "preview"); onOpen(id)
+    },
 ) {
     val m = homeModel(state)
+    val online = state.conn is dev.remotecontrol.model.Conn.Online
+    var laptop by remember { mutableStateOf(emptyList<dev.remotecontrol.model.SessionRow>()) }
+    LaunchedEffect(online) {
+        if (online) runCatching { laptopSessions() }.onSuccess { rows -> laptop = rows.filter { it.savedId != null }.take(LAPTOP_COUNT) }
+    }
     RcScreen(
         onRefresh = { if (state.conn is dev.remotecontrol.model.Conn.Online) runCatching { Store.refreshUsage() } else Store.reconnect() },
         header = {
@@ -107,20 +124,6 @@ fun HomeScreen(
     ) {
         LazyColumn(Modifier.fillMaxSize()) {
             if (recap.isNotEmpty()) item { RecapCard(recap, onOpen, onDismissRecap) }
-            nextRunText(state.machine?.nextRun, scheduleTimeZone)?.let { next ->
-                item {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = Rc.gutter).padding(top = 10.dp).testTag("next-run").clip(RoundedCornerShape(12.dp)).background(Rc.raised)
-                            .clickable(onClick = onOpenSchedules).padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        RcIcon(R.drawable.ic_clock, tint = Rc.faint, size = 14.dp)
-                        Text("Next scheduled run: $next", style = RcType.body13, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        RcIcon(R.drawable.ic_right, tint = Rc.faint, size = 14.dp)
-                    }
-                }
-            }
-            state.machine?.stats?.let { st -> item { SectionTitle("Computer") }; item { ComputerHealth(st, (state.conn as? dev.remotecontrol.model.Conn.Online)?.latencyMs) } }
             if (m.needsYou.isNotEmpty()) {
                 item { SectionTitle("Needs you") }
                 item {
@@ -140,31 +143,74 @@ fun HomeScreen(
                     }
                 }
             }
-            item { SectionTitle("Running") }
+            item { SectionTitle("Working now") }
             item {
                 if (m.running.isEmpty()) EmptyState("Nothing running. Start a task below.")
-                else Group {
+                else Group(Modifier.testTag("home-running")) {
                     m.running.forEachIndexed { i, s ->
                         GroupItem(s.title, subtitle = activity(s), divider = i > 0, leading = { StatusDot(s.state) },
                             trailing = { DeltaText(s.added, s.removed) }, onClick = { onOpen(s.id) })
                     }
                 }
             }
+            if (m.recent.isNotEmpty()) {
+                item { SectionTitle("Continue") }
+                item {
+                    Group(Modifier.testTag("home-continue")) {
+                        m.recent.forEachIndexed { i, s ->
+                            GroupItem(s.title, subtitle = listOfNotNull(s.project, s.branch).joinToString(" · "), divider = i > 0, leading = { StatusDot(s.state, pulse = false) },
+                                trailing = { RcIcon(R.drawable.ic_right, tint = Rc.faint, size = 14.dp) }, onClick = { onOpen(s.id) })
+                        }
+                    }
+                }
+            }
+            if (laptop.isNotEmpty()) {
+                item { SectionTitle("From your laptop") }
+                item {
+                    Group(Modifier.testTag("home-laptop")) {
+                        laptop.forEachIndexed { i, r ->
+                            GroupItem(r.title, subtitle = listOfNotNull(r.project, if (r.cli == "claude") "Claude Code" else if (r.cli == "kiro") "kiro-cli" else null, r.updatedAt.take(10)).joinToString(" · "),
+                                divider = i > 0, leading = { StatusDot(SessionState.idle, pulse = false) },
+                                trailing = { Text("Resume", style = RcType.tiny11.copy(color = Rc.accentHi)) }, onClick = { r.savedId?.let(onResume) })
+                        }
+                        GroupItem("All sessions on this computer", divider = true, leading = { RcIcon(R.drawable.ic_search, tint = Rc.faint) },
+                            onClick = { onNavigate(Tab.Sessions) })
+                    }
+                }
+            }
             val servers = state.machine?.devServers.orEmpty()
             if (servers.isNotEmpty()) {
-                item { SectionTitle("Running on your laptop") }
+                item { SectionTitle("Previews") }
                 item {
-                    Group {
+                    Group(Modifier.testTag("home-previews")) {
                         servers.forEachIndexed { i, d ->
+                            val target = previewSessionFor(d, state.sessions)
                             GroupItem(
                                 listOfNotNull(":${d.port}", d.framework).joinToString(" · "), mono = true, divider = i > 0,
-                                subtitle = listOfNotNull(d.project?.substringAfterLast('/') ?: d.cwd?.substringAfterLast('/') ?: d.process.ifEmpty { null }, if (d.fromTerminal) "from terminal" else null).joinToString(" · ").ifEmpty { null },
+                                subtitle = listOfNotNull(d.project?.substringAfterLast('/') ?: d.cwd?.substringAfterLast('/') ?: d.process.ifEmpty { null }, if (d.fromTerminal) "from terminal" else null,
+                                    if (target == null) "start a session to preview it" else null).joinToString(" · ").ifEmpty { null },
                                 leading = { RcIcon(R.drawable.ic_globe) },
+                                trailing = if (target != null) { { Text("Open", style = RcType.tiny11.copy(color = Rc.accentHi)) } } else null,
+                                onClick = target?.let { t -> { onOpenPreview(t) } },
                             )
                         }
                     }
                 }
             }
+            nextRunText(state.machine?.nextRun, scheduleTimeZone)?.let { next ->
+                item {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = Rc.gutter).padding(top = 10.dp).testTag("next-run").clip(RoundedCornerShape(12.dp)).background(Rc.raised)
+                            .clickable(onClick = onOpenSchedules).padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        RcIcon(R.drawable.ic_clock, tint = Rc.faint, size = 14.dp)
+                        Text("Next scheduled run: $next", style = RcType.body13, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        RcIcon(R.drawable.ic_right, tint = Rc.faint, size = 14.dp)
+                    }
+                }
+            }
+            state.machine?.stats?.let { st -> item { SectionTitle("Computer") }; item { ComputerHealth(st, (state.conn as? dev.remotecontrol.model.Conn.Online)?.latencyMs) } }
             val changed = state.sessions.values.map { it.summary }.filter { it.added + it.removed > 0 }.sortedByDescending { it.updatedAt }.take(5)
             if (changed.isNotEmpty()) {
                 item { SectionTitle("Recent changes") }
@@ -310,3 +356,5 @@ private fun uptime(s: Long) = when {
     s >= 3600 -> "${s / 3600}h ${(s % 3600) / 60}m"
     else -> "${s / 60}m"
 }
+
+private const val LAPTOP_COUNT = 3

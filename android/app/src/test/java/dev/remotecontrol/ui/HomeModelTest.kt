@@ -27,6 +27,32 @@ class HomeModelTest {
         assertEquals(6, m.sessionCount)
     }
 
+    @Test fun continueListsRecentIdleSessionsNotAlreadyShown() {
+        val st = AppState(sessions = listOf(
+            s("a", SessionState.needs_you), s("b", SessionState.working), s("i1", SessionState.idle, "2026-12-04T11:00:00Z"),
+            s("i2", SessionState.idle, "2026-12-04T11:30:00Z"), s("old", SessionState.done, "2026-12-01T10:00:00Z"), s("e", SessionState.ended),
+            s("i3", SessionState.idle, "2026-12-04T09:00:00Z"), s("i4", SessionState.idle, "2026-12-04T08:00:00Z"),
+        ).associateBy { it.summary.id })
+        // Newest first, capped, never repeating Needs you / Running, never ended
+        assertEquals(listOf("i2", "i1", "i3"), homeModel(st, now).recent.map { it.id })
+    }
+
+    private fun at(id: String, cwd: String, st: SessionState, updated: String) =
+        SessionUi(SessionSummary(id, id, cwd, cwd.substringAfterLast('/'), cli = "claude", state = st, createdAt = updated, updatedAt = updated))
+
+    @Test fun previewOpensTheLiveSessionInThatServersProject() {
+        val sessions = listOf(
+            at("other", "/w/api", SessionState.working, "2026-12-04T11:59:00Z"),
+            at("web-old", "/w/web", SessionState.ended, "2026-12-04T11:58:00Z"),
+            at("web", "/w/web", SessionState.idle, "2026-12-04T11:00:00Z"),
+        ).associateBy { it.summary.id }
+        val server = dev.remotecontrol.model.DevServer(3000, cwd = "/w/web/apps/site", project = "/w/web")
+        assertEquals("web", previewSessionFor(server, sessions))
+        // No session in that project: the most recent live session anywhere (the preview list is machine-wide)
+        assertEquals("other", previewSessionFor(dev.remotecontrol.model.DevServer(5173, cwd = "/x/y"), sessions))
+        assertNull(previewSessionFor(server, emptyMap()))
+    }
+
     @Test fun usageWithoutCreditsFallsBackToPrompts() {
         val days = (1..7).map { UsageDay("2026-11-2$it", prompts = it, activeMinutes = it * 10) }
         val m = homeModel(AppState(usage = days), now)

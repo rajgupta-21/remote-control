@@ -79,8 +79,35 @@ class HomeScreenTest {
         rule.smallPhone { HomeScreen(state.copy(machine = m), "/p/storefront", "claude", onOpen = {}, onNewSession = {}, onNavigate = {}) }
         // Home is a lazy list with more sections above now: scroll the list to each row
         val list = rule.onNode(androidx.compose.ui.test.hasScrollToNodeAction())
-        list.performScrollToNode(androidx.compose.ui.test.hasText("Running on your laptop")); rule.onNodeWithText("Running on your laptop").assertIsDisplayed()
+        list.performScrollToNode(androidx.compose.ui.test.hasText("Previews")); rule.onNodeWithText("Previews").assertIsDisplayed()
         list.performScrollToNode(androidx.compose.ui.test.hasText(":3000 · next")); rule.onNodeWithText(":3000 · next").assertIsDisplayed()
         list.performScrollToNode(androidx.compose.ui.test.hasText(":5173")); rule.onNodeWithText(":5173").assertIsDisplayed()
+    }
+
+    @Test fun tappingAPreviewOpensItInThatProjectsSession() {
+        val m = dev.remotecontrol.model.Machine("m", "Mac", devServers = listOf(
+            dev.remotecontrol.model.DevServer(3000, process = "node", cwd = "/p/storefront", project = "/p/storefront", framework = "next"),
+        ))
+        val ses = dev.remotecontrol.model.SessionUi(dev.remotecontrol.model.SessionSummary("s9", "Shop", "/p/storefront", "storefront", cli = "claude",
+            state = dev.remotecontrol.model.SessionState.idle, createdAt = "2026-12-04T11:00:00Z", updatedAt = "2026-12-04T11:00:00Z"))
+        var opened: String? = null
+        rule.smallPhone { HomeScreen(state.copy(machine = m, sessions = mapOf("s9" to ses)), null, "claude", onOpen = {}, onNewSession = {}, onNavigate = {},
+            laptopSessions = { emptyList() }, onOpenPreview = { opened = it }) }
+        val list = rule.onNode(androidx.compose.ui.test.hasScrollToNodeAction())
+        list.performScrollToNode(androidx.compose.ui.test.hasText(":3000 · next"))
+        rule.onNodeWithText(":3000 · next").performClick()
+        org.junit.Assert.assertEquals("s9", opened)
+    }
+
+    @Test fun laptopSessionsCanBeResumedFromHome() {
+        val online = state.copy(conn = dev.remotecontrol.model.Conn.Online(0))
+        var resumed: String? = null
+        rule.smallPhone { HomeScreen(online, null, "claude", onOpen = {}, onNewSession = {}, onNavigate = {},
+            laptopSessions = { listOf(dev.remotecontrol.model.SessionRow(savedId = "abc", cli = "claude", title = "Fix login", project = "shop")) },
+            onResume = { resumed = it }) }
+        val list = rule.onNode(androidx.compose.ui.test.hasScrollToNodeAction())
+        list.performScrollToNode(androidx.compose.ui.test.hasText("Fix login"))
+        rule.onNodeWithText("Fix login").performClick()
+        org.junit.Assert.assertEquals("abc", resumed)
     }
 }

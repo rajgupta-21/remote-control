@@ -69,8 +69,9 @@ private fun rememberNow(running: Boolean): Long {
 }
 
 /**
- * A sub-agent, shown in the chat where the main agent started it: its name, what it was asked, its state and how long
- * it has run. Tap it to open the agent's own view; Back returns to the chat.
+ * A sub-agent, shown in the chat where the main agent started it: just its title, its state and how long it has run.
+ * What it was asked (the prompt) is kept out of the chat; tap to open the agent's own view, which shows the task and
+ * report. Back returns to the chat.
  */
 @Composable
 fun AgentCard(node: AgentNode?, tool: Item.Tool, onOpen: () -> Unit) {
@@ -85,10 +86,7 @@ fun AgentCard(node: AgentNode?, tool: Item.Tool, onOpen: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         StatusDot(state)
-        Column(Modifier.weight(1f)) {
-            Text(name, style = RcType.label13, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(node?.activity ?: tool.title, style = RcType.small11_5, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
+        Text(name, style = RcType.label13, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         Column(horizontalAlignment = Alignment.End) {
             Text(agentStateLabel(state), style = RcType.tiny11.copy(color = stateColor(state), fontWeight = FontWeight(600)))
             if (node != null) Text(agentElapsed(node, now), style = RcType.small11_5)
