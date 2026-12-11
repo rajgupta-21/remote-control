@@ -31,6 +31,8 @@ data class SessionUi(
     val context: ContextUse? = null,
     /** Session cost so far (agent-reported, USD). */
     val costUsd: Double? = null,
+    /** [costUsd] when the current turn started, so its card can show what the turn alone cost. */
+    val turnCostStart: Double? = null,
     val changes: List<ChangeFile> = emptyList(),
     val agents: List<AgentNode> = emptyList(),
     val commands: List<SlashCommand> = emptyList(),
@@ -85,6 +87,22 @@ sealed interface Item {
 
     data class PlanItem(override val id: String, val entries: List<PlanEntry>) : Item
     data class Notice(override val id: String, val text: String, val error: Boolean) : Item
+
+    /**
+     * End of a turn that used tools: what it did at a glance. [files] were edited (relative paths), [added]/[removed]
+     * are lines, [testsPassed] is null when no test command ran, [costUsd] is this turn's cost (null if unknown).
+     */
+    data class TurnSummary(
+        override val id: String,
+        val stopReason: String,
+        val tools: Int,
+        val failedTools: Int,
+        val files: List<String>,
+        val added: Int,
+        val removed: Int,
+        val testsPassed: Boolean?,
+        val costUsd: Double?,
+    ) : Item
 }
 
 data class PlanEntry(val content: String, val status: String)

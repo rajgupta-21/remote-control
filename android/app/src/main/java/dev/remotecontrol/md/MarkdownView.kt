@@ -70,7 +70,11 @@ private fun AnnotatedString.Builder.appendPlain(text: String) {
     append(text.substring(last))
 }
 
-fun spansToAnnotated(spans: List<Span>): AnnotatedString = buildAnnotatedString {
+/**
+ * Spans as styled text. With [onPath], code spans that name a file in the project ([chatPath] against [cwd]) become
+ * tappable links; everything else is unchanged.
+ */
+fun spansToAnnotated(spans: List<Span>, cwd: String = "", onPath: ((ChatPath) -> Unit)? = null): AnnotatedString = buildAnnotatedString {
     spans.forEach { s ->
         when (s) {
             is Span.Plain -> appendPlain(s.text)
@@ -79,12 +83,24 @@ fun spansToAnnotated(spans: List<Span>): AnnotatedString = buildAnnotatedString 
             is Span.Strike -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough, color = Rc.faint)) { append(s.text) }
             is Span.Mark -> withStyle(SpanStyle(background = Rc.amber.copy(alpha = 0.28f))) { append(s.text) }
             is Span.Badge -> withStyle(SpanStyle(color = toneColor(s.tone), background = toneColor(s.tone).copy(alpha = 0.16f), fontWeight = FontWeight(600))) { append("\u00A0${s.text}\u00A0") }
-            is Span.Code -> withStyle(SpanStyle(fontFamily = JetBrainsMono, color = if (PATH.matches(s.text)) Rc.sky else Rc.accentHi, background = Rc.sunken, fontSize = RcType.mono11.fontSize)) { append(s.text) }
+            is Span.Code -> {
+                val style = SpanStyle(fontFamily = JetBrainsMono, color = if (PATH.matches(s.text)) Rc.sky else Rc.accentHi, background = Rc.sunken, fontSize = RcType.mono11.fontSize)
+                val ref = onPath?.let { chatPath(s.text, cwd) }
+                if (ref != null) withLink(LinkAnnotation.Clickable("path", TextLinkStyles(style.copy(color = Rc.sky, textDecoration = TextDecoration.Underline))) { onPath(ref) }) { append(s.text) }
+                else withStyle(style) { append(s.text) }
+            }
             is Span.Link ->
                 if (isWebUrl(s.url)) withLink(LinkAnnotation.Url(s.url, TextLinkStyles(SpanStyle(color = Rc.accentHi, textDecoration = TextDecoration.Underline)))) { append(s.text) }
                 else withStyle(SpanStyle(color = Rc.accentHi)) { append(s.text) }
         }
     }
+}
+
+/** [spansToAnnotated] with the chat's path opener, if this text is inside the chat. */
+@Composable
+private fun ann(spans: List<Span>): AnnotatedString {
+    val o = LocalPathOpener.current
+    return spansToAnnotated(spans, o?.cwd ?: "", o?.open)
 }
 
 @Composable
@@ -98,16 +114,16 @@ private fun Blocks(blocks: List<MdBlock>, style: TextStyle, modifier: Modifier =
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         blocks.forEachIndexed { idx, b ->
             when (b) {
-                is MdBlock.Para -> Text(spansToAnnotated(b.spans), style = style)
+                is MdBlock.Para -> Text(ann(b.spans), style = style)
                 is MdBlock.Heading -> Text(
-                    spansToAnnotated(b.spans),
+                    ann(b.spans),
                     style = when (b.level) { 1 -> RcType.sheet16; 2 -> RcType.head14; else -> RcType.label13 }.copy(color = style.color),
                     modifier = Modifier.padding(top = if (idx == 0) 0.dp else 6.dp),
                 )
                 // mermaid / dot / plain "A -> B" blocks are drawn as a diagram; anything else stays code
                 is MdBlock.Code -> CodeOrGraph(b.lang, b.text) { CodeBlock(b.lang, b.text) }
                 is MdBlock.Bullet -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    b.items.forEach { Row { Text("•  ", style = style.copy(color = Rc.faint)); Text(spansToAnnotated(it), style = style, modifier = Modifier.weight(1f)) } }
+                    b.items.forEach { Row { Text("•  ", style = style.copy(color = Rc.faint)); Text(ann(it), style = style, modifier = Modifier.weight(1f)) } }
                 }
                 is MdBlock.Numbered -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     b.items.forEachIndexed { i, it ->
@@ -115,13 +131,13 @@ private fun Blocks(blocks: List<MdBlock>, style: TextStyle, modifier: Modifier =
                             Box(Modifier.size(20.dp).clip(CircleShape).background(Rc.accentWash), contentAlignment = Alignment.Center) {
                                 Text("${i + 1}", style = RcType.tiny11.copy(color = Rc.accentHi, fontWeight = FontWeight(600)))
                             }
-                            Text(spansToAnnotated(it), style = style, modifier = Modifier.weight(1f).padding(top = 1.dp))
+                            Text(ann(it), style = style, modifier = Modifier.weight(1f).padding(top = 1.dp))
                         }
                     }
                 }
                 is MdBlock.Tasks -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { b.items.forEach { TaskRow(it, style) } }
                 is MdBlock.Status -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    b.items.forEach { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Dot(toneColor(it.tone)); Text(spansToAnnotated(it.spans), style = style, modifier = Modifier.weight(1f)) } }
+                    b.items.forEach { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Dot(toneColor(it.tone)); Text(ann(it.spans), style = style, modifier = Modifier.weight(1f)) } }
                 }
                 is MdBlock.Facts -> FactsView(b, style)
                 is MdBlock.Details -> DetailsView(b, style)
@@ -145,7 +161,7 @@ private fun TaskRow(t: TaskItem, style: TextStyle) {
             Modifier.padding(top = 2.dp).size(15.dp).clip(shape).background(if (t.done) Rc.mint else Color.Transparent).border(1.5.dp, if (t.done) Rc.mint else Rc.faint, shape),
             contentAlignment = Alignment.Center,
         ) { if (t.done) Text("\u2713", style = RcType.tiny11.copy(color = Rc.base, fontWeight = FontWeight(700))) }
-        Text(spansToAnnotated(t.spans), style = if (t.done) style.copy(color = Rc.soft) else style, modifier = Modifier.weight(1f))
+        Text(ann(t.spans), style = if (t.done) style.copy(color = Rc.soft) else style, modifier = Modifier.weight(1f))
     }
 }
 
@@ -157,8 +173,8 @@ private fun FactsView(f: MdBlock.Facts, style: TextStyle) {
         f.items.forEachIndexed { i, fact ->
             if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(Rc.hair))
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(spansToAnnotated(fact.label), style = style.copy(color = Rc.soft, fontWeight = FontWeight(600)), modifier = Modifier.weight(0.34f))
-                Text(spansToAnnotated(fact.value), style = style, modifier = Modifier.weight(0.66f))
+                Text(ann(fact.label), style = style.copy(color = Rc.soft, fontWeight = FontWeight(600)), modifier = Modifier.weight(0.34f))
+                Text(ann(fact.value), style = style, modifier = Modifier.weight(0.66f))
             }
         }
     }
@@ -172,7 +188,7 @@ private fun DetailsView(d: MdBlock.Details, style: TextStyle) {
     Column(Modifier.fillMaxWidth().clip(shape).border(1.dp, Rc.hair, shape).testTag("md-details")) {
         Row(Modifier.fillMaxWidth().clickable { open = !open }.padding(horizontal = 12.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(if (open) "\u25BE" else "\u25B8", style = style.copy(color = Rc.faint))
-            Text(spansToAnnotated(d.summary), style = style.copy(fontWeight = FontWeight(600)), modifier = Modifier.weight(1f))
+            Text(ann(d.summary), style = style.copy(fontWeight = FontWeight(600)), modifier = Modifier.weight(1f))
         }
         if (open) Blocks(d.body, style, Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp))
     }
@@ -241,7 +257,7 @@ private fun TableRow(cells: List<List<Span>>, widths: List<Dp>, aligns: List<Ali
         cells.forEachIndexed { c, spans ->
             val align = when (aligns.getOrNull(c)) { Align.Center -> TextAlign.Center; Align.End -> TextAlign.End; else -> TextAlign.Start }
             Box(Modifier.width(widths[c]).fillMaxHeight().padding(horizontal = 10.dp, vertical = 8.dp)) {
-                Text(spansToAnnotated(spans), style = style.copy(textAlign = align), modifier = Modifier.fillMaxWidth())
+                Text(ann(spans), style = style.copy(textAlign = align), modifier = Modifier.fillMaxWidth())
             }
         }
     }

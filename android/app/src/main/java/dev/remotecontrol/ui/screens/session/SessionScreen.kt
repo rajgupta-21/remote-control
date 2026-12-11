@@ -1,5 +1,6 @@
 package dev.remotecontrol.ui.screens.session
 
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -94,6 +95,20 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit, onSearch: (St
     var diffAt by rememberSaveable { mutableStateOf<String?>(null) }
     var fileAt by rememberSaveable { mutableStateOf<String?>(null) }
     var fileLine by rememberSaveable { mutableStateOf<Int?>(null) }
+    /** A bare file name from the chat that matched several files: pick one. */
+    var pathChoices by remember { mutableStateOf<Pair<dev.remotecontrol.md.ChatPath, List<String>>?>(null) }
+    val pathScope = androidx.compose.runtime.rememberCoroutineScope()
+    val openPath: (dev.remotecontrol.md.ChatPath) -> Unit = { p ->
+        if (!p.bare) { fileAt = p.path; fileLine = p.line }
+        else pathScope.launch {
+            val hits = runCatching { dev.remotecontrol.md.sameName(p.path, Store.searchFiles(id, p.path)) }.getOrElse { emptyList() }
+            when (hits.size) {
+                0 -> Store.errors.value = "Couldn't find ${p.path} in this project."
+                1 -> { fileAt = hits[0]; fileLine = p.line }
+                else -> pathChoices = p to hits.take(10)
+            }
+        }
+    }
     var commitAt by rememberSaveable { mutableStateOf<String?>(null) }
     var agentAt by rememberSaveable { mutableStateOf<String?>(null) }
     val chatList = androidx.compose.foundation.lazy.rememberLazyListState() // kept here so the chat keeps its place while an agent is open
@@ -212,7 +227,8 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit, onSearch: (St
     ) {
         Box(Modifier.fillMaxSize()) {
             when (tab) {
-                "chat" -> ChatTab(s, sendNow = if (state.machine?.has(dev.remotecontrol.model.Feature.SEND_NOW) == true) { q -> Store.launch { Store.sendNow(id, q) } } else null, onOpenAgent = { agentAt = it }, listState = chatList)
+                "chat" -> ChatTab(s, sendNow = if (state.machine?.has(dev.remotecontrol.model.Feature.SEND_NOW) == true) { q -> Store.launch { Store.sendNow(id, q) } } else null, onOpenAgent = { agentAt = it }, listState = chatList,
+                    onOpenPath = openPath, onReviewChanges = { tab = "changes" })
                 "changes" -> ChangesTab(
                     s, onAsk = { text -> draft = text; tab = "chat" }, onOpen = { diffAt = it },
                     onSendReview = { text -> tab = "chat"; Store.launch { Store.prompt(id, text); Store.clearComments(id) } },
@@ -230,6 +246,16 @@ fun SessionScreen(state: AppState, id: String, onBack: () -> Unit, onSearch: (St
     }
 
     if (attaching) AttachSheet(sessionId = id, onDismiss = { attaching = false }, onPicked = { preview, att -> outgoing += preview to att; attaching = false })
+
+    pathChoices?.let { (ref, hits) ->
+        RcSheet(onDismiss = { pathChoices = null }, title = "Which ${ref.path}?") {
+            Column(Modifier.fillMaxWidth()) {
+                hits.forEachIndexed { i, h ->
+                    GroupItem(h, divider = i > 0, onClick = { pathChoices = null; fileAt = h; fileLine = ref.line })
+                }
+            }
+        }
+    }
 
     picking?.let { (what, p) ->
         RcSheet(onDismiss = { picking = null }, title = if (what == "model") "Model" else "Mode") {
