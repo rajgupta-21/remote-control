@@ -7,6 +7,7 @@
 //   "blocks…"  -> replies with the prompt's content block types, e.g. "text,image"
 //   "two"      -> asks two permissions at once (like two sub-agents), replies with both choices
 //   "ask"      -> asks a form question (elicitation/create) and replies "<action>:<content json>"
+//   "Notes from earlier work…" -> replies with the whole prompt text (knowledge memory tests)
 import { agent, ndJsonStream, methods } from '@agentclientprotocol/sdk/unstable';
 import { Readable, Writable } from 'node:stream';
 import { writeFileSync } from 'node:fs';
@@ -41,6 +42,10 @@ const app = agent({ name: 'fake' })
         sessionId: params.sessionId,
         update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: t } },
       });
+    if (text.startsWith('Notes from earlier work')) {
+      await say(text);
+      return { stopReason: 'end_turn' };
+    }
     if (text.startsWith('echo ')) {
       await say(text.slice(5));
       return { stopReason: 'end_turn' };

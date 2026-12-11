@@ -33,7 +33,7 @@ import { needsTailwind, tailwindScript, vendorTailwind } from './vendor.ts';
 import { artifactsRoot, attachSession, deleteArtifact, designPrompt, designTokens, listArtifacts, newVersion, readVersion, serveVersion, type ArtifactKind } from './artifacts.ts';
 import { listScripts } from './scripts.ts';
 import { DevServerPoller, listListeners, cwdOf, parentOf } from './ports.ts';
-import { WEBHOOK_MAX_BODY, ACTIVE_STATES, FEATURES, LID_TIMEOUT_CHOICES, UPDATE_CHECK_EVERY_MS, UPDATE_RESTART_DELAY_MS, NOTICE_REF_MAX, NOTICE_TEXT_MAX, NOTICE_TITLE_MAX, NOTICE_TOPICS, PORTS_POLL_MS, SHARE_TUNNEL_TIMEOUT_MS, SHARE_DNS_WAIT_MS, SHARE_CREATE_BUDGET_MS } from './constants/index.ts';
+import { CLAUDE_BIN, KNOWLEDGE_AI_TIMEOUT_MS, WEBHOOK_MAX_BODY, ACTIVE_STATES, FEATURES, LID_TIMEOUT_CHOICES, UPDATE_CHECK_EVERY_MS, UPDATE_RESTART_DELAY_MS, NOTICE_REF_MAX, NOTICE_TEXT_MAX, NOTICE_TITLE_MAX, NOTICE_TOPICS, PORTS_POLL_MS, SHARE_TUNNEL_TIMEOUT_MS, SHARE_DNS_WAIT_MS, SHARE_CREATE_BUDGET_MS } from './constants/index.ts';
 import { daemonVersion, DAEMON_DIR } from './version.ts';
 import { clip } from './text.ts';
 import { recapItems } from './recap.ts';
@@ -41,6 +41,9 @@ import { Boards, commentsPrompt } from './boards.ts';
 import { boardPage, ghIssue } from './boardweb.ts';
 import { BoardShares } from './boardshare.ts';
 import { BoardAi, exportSite } from './boardai.ts';
+import { Knowledge, type KnowledgeDeps } from './knowledge.ts';
+import { oneShot } from './adapters/oneshot.ts';
+import { tmpdir } from 'node:os';
 import { Updater, healthCheck, restartable, runIn, type UpdateProgress } from './update.ts';
 import { RunEngine, type Run } from './runs.ts';
 import { Scheduler } from './schedules.ts';
@@ -81,6 +84,8 @@ export type ServerDeps = {
   probe?: TriggerProbe;
   /** Client board links; default: real cloudflared tunnels. */
   boardShares?: BoardShares;
+  /** Overrides for the knowledge graph (tests: a stubbed `ai`, temp folders). */
+  knowledge?: Partial<KnowledgeDeps>;
 };
 export type Handler = (msg: any, ctx: ServerDeps) => Promise<object | void>;
 
@@ -314,6 +319,35 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
   const onAiChanged = (e: any) => changedIn(e.cwd)(e.boardId, e.version);
   boardAi.on('done', onAiDone);
   boardAi.on('changed', onAiChanged);
+  // ---- knowledge graph ----
+  // Ideas are found by `claude -p` with no tools and no saved session (the same headless call as commit-message
+  // suggestions), so extraction never shows up as a session of its own. Only called when the user turned it on.
+  const claudeAdapter = adapters.find((a) => a.id === 'claude');
+  const knowledge = new Knowledge({
+    sessionsDir: sessions.dir,
+    live: () => sessions.list(),
+    listSaved: async () => (await Promise.all(adapters.map((a) => a.listSaved?.().catch(() => []) ?? []))).flat(),
+    projects: knownProjects,
+    ai: claudeAdapter
+      ? (prompt) => oneShot(CLAUDE_BIN, ['-p', '--output-format', 'text', '--no-session-persistence', ...(process.platform === 'win32' ? [] : ['--tools', ''])], tmpdir(), prompt, KNOWLEDGE_AI_TIMEOUT_MS)
+      : null,
+    ...deps.knowledge,
+  });
+  const onKnowledgeEvent = (sid: string, _seq: number, ev: any) => knowledge.onSessionEvent(sid, ev);
+  sessions.on('event', onKnowledgeEvent);
+  knowledge.start();
+  const knowledgeHandlers: Record<string, Handler> = {
+    knowledgeSettings: async () => ({ settings: knowledge.settings() }),
+    knowledgeSetSettings: async (m) => ({ settings: knowledge.setSettings(m.patch) }),
+    knowledgeGraph: async (m) => knowledge.graph(typeof m.project === 'string' && m.project ? m.project : undefined),
+    knowledgeAddSession: async (m) => ({ jobId: await knowledge.addSession(String(m.sessionId ?? ''), m.commit === true) }),
+    knowledgeJob: async (m) => knowledge.job(String(m.jobId ?? '')),
+    knowledgeCommit: async (m) => knowledge.commit(String(m.jobId ?? '')),
+    knowledgeDiscard: async (m) => { knowledge.discard(String(m.jobId ?? '')); },
+    knowledgeRebuild: async () => ({ jobId: knowledge.rebuild() }),
+    knowledgeDelete: async () => { knowledge.deleteGraph(); },
+  };
+
   const owner = { name: config.name, role: 'owner' as const };
   const boardHandlers: Record<string, Handler> = {
     boardList: async (m) => ({ boards: m.all === true ? acrossProjects((cwd) => new Boards(cwd).list()) : boardsOf(m).list() }),
@@ -453,9 +487,11 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
       validateAttachments(atts, cwd);
       const title = typeof m.title === 'string' && m.title.trim() ? m.title : undefined;
       const wt = m.worktree ? await createWorktree(cwd, title || String(m.prompt ?? '') || 'session') : undefined;
+      // Memory: notes from the knowledge graph go before the first prompt (not shown in the chat), when turned on.
+      const memory = typeof m.prompt === 'string' ? knowledge.memoryFor(m.prompt, cwd) : '';
       let session;
       try {
-        session = await sessions.create({ cwd: wt?.cwd ?? cwd, cli: String(m.cli ?? 'kiro'), model: m.model, agent: m.agent, askBefore, prompt: m.prompt, title, attachments: atts, worktree: wt });
+        session = await sessions.create({ cwd: wt?.cwd ?? cwd, cli: String(m.cli ?? 'kiro'), model: m.model, agent: m.agent, askBefore, prompt: m.prompt, title, attachments: atts, worktree: wt, ...(memory ? { context: memory } : {}) });
       } catch (e) {
         if (wt) await finishWorktree(wt, 'delete').catch(() => {});
         throw e;
@@ -570,6 +606,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     searchSessions: async (m) => ({ hits: await searchSessions(sessions.dir, String(m.query ?? '')) }),
     listScripts: async (m) => listScripts(projectCwd(m)),
     ...boardHandlers,
+    ...knowledgeHandlers,
     // ---- scheduler ----
     listSchedules: async () => sched().list(),
     saveSchedule: async (m) => {
@@ -786,6 +823,8 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     notify,
     async close() {
       sessions.off('event', onEvent);
+      sessions.off('event', onKnowledgeEvent);
+      knowledge.stop();
       for (const [k, f] of Object.entries(shareEvents)) boardShares.off(k, f);
       boardAi.off('done', onAiDone);
       boardAi.off('changed', onAiChanged);
