@@ -2,6 +2,7 @@ package dev.remotecontrol.ui.screens.session
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,14 +18,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import dev.remotecontrol.model.Item
 import dev.remotecontrol.state.turnHeadline
-import dev.remotecontrol.ui.components.ButtonKind
-import dev.remotecontrol.ui.components.RcButton
+import dev.remotecontrol.R
+import dev.remotecontrol.ui.components.RcIcon
 import dev.remotecontrol.ui.theme.Rc
 import dev.remotecontrol.ui.theme.RcType
 import java.util.Locale
@@ -46,34 +51,36 @@ internal fun costText(usd: Double?): String? = when {
 }
 
 /**
- * End of a turn at a glance: how it ended, files and lines changed, tests, steps, cost. "Review changes" opens the
- * Changes tab, where commit and discard live with their confirmations (not duplicated here).
+ * End of a turn at a glance, in one row: how it ended, then files and lines changed, tests, steps and cost. When files
+ * changed the whole card opens the Changes tab (a chevron shows it can be tapped); commit and discard live there with
+ * their confirmations, so they aren't duplicated here.
  */
 @Composable
 fun TurnSummaryCard(t: Item.TurnSummary, onReviewChanges: () -> Unit) {
     val shape = RoundedCornerShape(12.dp)
     val tone = when (t.stopReason) { "end_turn" -> Rc.mint; "refusal" -> Rc.coral; else -> Rc.amber }
     val headline = turnHeadline(t.stopReason)
-    Column(
-        Modifier.fillMaxWidth().testTag("turn-summary").clip(shape).background(Rc.raised).border(1.dp, Rc.hair, shape).padding(12.dp)
-            .semantics(mergeDescendants = false) { contentDescription = "Turn summary: $headline" },
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+    val opens = t.files.isNotEmpty()
+    val details = buildAnnotatedString {
+        val sep = { withStyle(SpanStyle(color = Rc.faint)) { append("  ·  ") } }
+        withStyle(SpanStyle(color = if (opens) Rc.text else Rc.soft)) { append(filesLine(t)) }
+        t.testsPassed?.let { ok -> sep(); withStyle(SpanStyle(color = if (ok) Rc.mint else Rc.coral)) { append(if (ok) "Tests passed" else "Tests failed") } }
+        sep(); withStyle(SpanStyle(color = if (t.failedTools > 0) Rc.amber else Rc.faint)) { append(stepsLine(t)) }
+        costText(t.costUsd)?.let { sep(); withStyle(SpanStyle(color = Rc.faint)) { append(it) } }
+    }
+    Row(
+        Modifier.fillMaxWidth().testTag("turn-summary").clip(shape).background(Rc.raised).border(1.dp, Rc.hair, shape)
+            .then(if (opens) Modifier.clickable(onClickLabel = "Review changes", role = Role.Button, onClick = onReviewChanges) else Modifier)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .semantics(mergeDescendants = true) { contentDescription = "Turn summary: $headline" },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(8.dp).clip(CircleShape).background(tone))
-            Text(headline, style = RcType.label13.copy(color = Rc.text, fontWeight = FontWeight(600)), modifier = Modifier.padding(start = 8.dp))
+        Box(Modifier.size(8.dp).clip(CircleShape).background(tone))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(headline, style = RcType.label13.copy(color = Rc.text, fontWeight = FontWeight(600)))
+            Text(details, style = RcType.small11_5)
         }
-        Text(filesLine(t), style = RcType.small11_5.copy(color = if (t.files.isEmpty()) Rc.soft else Rc.text))
-        t.testsPassed?.let { ok ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(6.dp).clip(CircleShape).background(if (ok) Rc.mint else Rc.coral))
-                Text(if (ok) "Tests passed" else "Tests failed", style = RcType.small11_5.copy(color = if (ok) Rc.mint else Rc.coral), modifier = Modifier.padding(start = 6.dp))
-            }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(stepsLine(t), style = RcType.small11_5.copy(color = if (t.failedTools > 0) Rc.amber else Rc.faint))
-            costText(t.costUsd)?.let { Text(it, style = RcType.small11_5.copy(color = Rc.faint)) }
-        }
-        if (t.files.isNotEmpty()) RcButton("Review changes", ButtonKind.Ghost, Modifier.padding(top = 2.dp), onClick = onReviewChanges)
+        if (opens) RcIcon(R.drawable.ic_chev, tint = Rc.faint, size = 18.dp)
     }
 }

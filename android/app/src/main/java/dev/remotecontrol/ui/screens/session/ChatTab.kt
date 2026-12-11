@@ -52,7 +52,7 @@ import dev.remotecontrol.ui.theme.RcType
 fun ChatTab(s: SessionUi, modifier: Modifier = Modifier, sendNow: ((queueId: String) -> Unit)? = null, onOpenAgent: (agentId: String) -> Unit = {},
     /** Tapping a file path in a reply (`src/a.ts:42`). Null: paths are not tappable. */
     onOpenPath: ((dev.remotecontrol.md.ChatPath) -> Unit)? = null,
-    /** "Review changes" on a turn's summary card. */
+    /** Tapping a turn's summary card (when files changed) opens the Changes tab. */
     onReviewChanges: () -> Unit = {},
     /** Hoist this to keep the scroll position when the chat leaves the screen (for example while a sub-agent is open). */
     listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
