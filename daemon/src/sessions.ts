@@ -65,6 +65,8 @@ type Sess = {
   keepQueue?: boolean;
   refreshing: Promise<void>;
   realCwd: string;
+  /** Sent before the first prompt only (knowledge memory); the chat shows the prompt alone. */
+  context?: string;
 };
 
 type QueuedPrompt = { id: string; text: string; attachments?: Attachment[] };
@@ -161,6 +163,7 @@ export class SessionManager extends EventEmitter {
       queue: [],
       refreshing: Promise.resolve(),
       realCwd: realCwd(o.cwd),
+      ...(o.context && o.prompt ? { context: o.context } : {}),
     };
     this.sessions.set(id, s);
     this.attach(s, agent);
@@ -225,8 +228,10 @@ export class SessionManager extends EventEmitter {
     }
     const agent = s.agent!;
     let blocks;
+    const context = s.context;
+    s.context = undefined; // first prompt only
     try {
-      blocks = toContentBlocks(text, attachments, { cwd: s.summary.cwd, imageOk: agent.imageOk });
+      blocks = toContentBlocks(context ? `${context}\n\n${text}` : text, attachments, { cwd: s.summary.cwd, imageOk: agent.imageOk });
     } catch (e) {
       // The message never reached the agent: say so, and don't leave the session stuck or the queue stalled.
       s.turn = false;
