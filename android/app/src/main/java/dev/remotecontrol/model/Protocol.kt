@@ -89,6 +89,8 @@ object Feature {
     const val WEBHOOKS = "webhooks"
     /** `designList` / `boardList` with `{all: true}` list every project on the computer (Design → "All projects"). */
     const val GLOBAL_LISTS = "globalLists"
+    /** Knowledge graph: the Knowledge tab, "Add to graph" in a session, Settings → Knowledge graph (`knowledge*` requests). */
+    const val KNOWLEDGE = "knowledge"
 }
 
 /** Topics of the machine-level `notice` event; each one becomes a phone notification. */
