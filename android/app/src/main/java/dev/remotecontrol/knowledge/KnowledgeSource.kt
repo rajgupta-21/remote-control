@@ -63,4 +63,11 @@ object KnowledgeCache {
     val settings = MutableStateFlow<Pair<String, KSettings>?>(null)
     fun put(machineId: String, s: KSettings) = settings.update { machineId to s }
     fun get(machineId: String?): KSettings? = settings.value?.takeIf { it.first == machineId }?.second
+
+    /** The last graph shown, so coming back to the tab draws at once while a fresh copy loads. */
+    @Volatile private var graph: Pair<String, KGraph>? = null
+    fun putGraph(machineId: String, g: KGraph) { graph = machineId to g }
+    fun graph(machineId: String?): KGraph? = graph?.takeIf { it.first == machineId }?.second
+
+    fun clear() { settings.value = null; graph = null }
 }
