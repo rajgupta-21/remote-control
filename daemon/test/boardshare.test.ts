@@ -147,6 +147,77 @@ test('revoke closes live sockets, stops the tunnel and the server', async () => 
   assert.deepEqual(t.shares.list(), []);
 });
 
+/** Shares with a tunnel the test controls: [ready] as given, [exit] makes the last tunnel stop by itself. */
+function controlled(ready?: boolean) {
+  const t = setup();
+  let exitCb: ((code: number | null) => void) | null = null;
+  let tunnels = 0;
+  const stopped: number[] = [];
+  const shares = new BoardShares({
+    tunnel: async (port) => { tunnels++; await new Promise((r) => setTimeout(r, 20)); return { url: `http://127.0.0.1:${port}`, stop: () => stopped.push(port), ready, onExit: (cb) => { exitCb = cb; } }; },
+    page: () => '<!doctype html><p>board page</p>',
+  });
+  all.add(shares);
+  return { ...t, shares, stopped, tunnels: () => tunnels, exit: (code: number | null) => exitCb?.(code) };
+}
+
+test('create says whether the link is ready (its address reached DNS); a link that is not yet is still returned', async () => {
+  const a = setup();
+  assert.equal((await a.shares.create({ cwd: a.cwd, boardId: a.boardId, role: 'viewer' })).ready, true);
+  const b = controlled(false);
+  const s = await b.shares.create({ cwd: b.cwd, boardId: b.boardId, role: 'viewer' });
+  assert.equal(s.ready, false);
+  assert.match(s.url, /\/b\/[0-9a-f]{64}\/$/);
+  assert.equal(b.shares.list()[0]!.status, 'active');
+});
+
+test('a link whose tunnel stops by itself is listed as dead (with the reason) until revoked', async () => {
+  const t = controlled();
+  const s = await t.shares.create({ cwd: t.cwd, boardId: t.boardId, role: 'commenter' });
+  const v = await visit(s.url);
+  const dead: any[] = [];
+  t.shares.on('dead', (e) => dead.push(e));
+  t.exit(1);
+  assert.equal(await v.closed, 4503);
+  const [info] = t.shares.list();
+  assert.equal(info!.status, 'dead');
+  assert.match(info!.error!, /cloudflared exited with code 1/);
+  assert.equal(dead.length, 1);
+  assert.equal(dead[0].shareId, s.shareId);
+  t.exit(1); // a second report changes nothing
+  assert.equal(dead.length, 1);
+  t.shares.revoke(s.shareId);
+  assert.deepEqual(t.shares.list(), []);
+});
+
+test('the same link asked for twice at once makes one tunnel; a different one makes its own', async () => {
+  const t = controlled();
+  const o = { cwd: t.cwd, boardId: t.boardId, role: 'viewer', hours: 24, passcode: 'blue42' };
+  const [a, b] = await Promise.all([t.shares.create(o), t.shares.create({ ...o })]);
+  assert.equal(a.shareId, b.shareId);
+  assert.equal(t.tunnels(), 1);
+  assert.equal(t.shares.list().length, 1);
+  const [c, d] = await Promise.all([t.shares.create({ ...o, role: 'commenter' }), t.shares.create({ ...o, passcode: 'other1' })]);
+  assert.notEqual(c.shareId, d.shareId);
+  assert.equal(t.tunnels(), 3);
+  // once finished, asking again makes a new link
+  const e = await t.shares.create(o);
+  assert.notEqual(e.shareId, a.shareId);
+  assert.equal(t.tunnels(), 4);
+});
+
+test('a failed tunnel fails the request and frees the guard, so a retry starts a new attempt', async () => {
+  const t = setup();
+  let n = 0;
+  const shares = new BoardShares({ tunnel: async (port) => { if (++n === 1) throw new Error('no tunnel address after 30 s'); return { url: `http://127.0.0.1:${port}`, stop: () => {} }; }, page: () => '' });
+  all.add(shares);
+  await assert.rejects(shares.create({ cwd: t.cwd, boardId: t.boardId, role: 'viewer' }), /couldn't create the link: no tunnel address/);
+  assert.deepEqual(shares.list(), []);
+  const ok = await shares.create({ cwd: t.cwd, boardId: t.boardId, role: 'viewer' });
+  assert.equal(ok.ready, true);
+  assert.equal(n, 2);
+});
+
 test('presence, cursors and board_changed reach other visitors; the owner hears about comments', async () => {
   const t = setup();
   const events: any[] = [];

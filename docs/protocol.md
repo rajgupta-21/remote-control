@@ -282,11 +282,13 @@ A client opens a board in any browser through a link. Each link has its **own se
 
 | type | fields | ok result |
 |---|---|---|
-| `boardShare` | cwd, boardId, role: "viewer"\|"commenter"\|"editor", hours (default 168, max 720), passcode? (4–32 chars), suggest? (editor edits wait for your OK; default true) | `{shareId, url, expiresAt}` — the URL holds a 256-bit token, stored only as a hash |
+| `boardShare` | cwd, boardId, role: "viewer"\|"commenter"\|"editor", hours (default 168, max 720), passcode? (4–32 chars), suggest? (editor edits wait for your OK; default true) | `{shareId, url, expiresAt, ready: bool}` — the URL holds a 256-bit token, stored only as a hash. `ready: false`: the new address had not reached public DNS when the daemon stopped waiting (it answers within about 45 s in all); the link usually works within a minute. The same request made twice at once returns one link |
 | `boardUnshare` | shareId | — closes every open visitor connection |
-| `boardShares` | cwd?, boardId? | `shares: {shareId, boardId, role, expiresAt, passcode: bool, suggest: bool, visitors: {name, since}[], recent: {name, at}[]}[]` |
+| `boardShares` | cwd?, boardId? | `shares: {shareId, boardId, role, expiresAt, passcode: bool, suggest: bool, status: "active"\|"dead", error?: string, visitors: {name, since}[], recent: {name, at}[]}[]` |
 | `suggestions` | cwd, boardId | `suggestions: {id, by, at, ops}[]` |
 | `suggestionDecide` | cwd, boardId, suggestionId, accept: bool | `{board?}` |
+
+A link is `dead` when its tunnel (cloudflared) stopped by itself after the link was handed out: the URL no longer works; it stays listed (with `error`) until revoked or expired.
 
 Events (sessionId null): `board_visitor {shareId, boardId, name, joined: bool}`, `board_comment {boardId, frameId, commentId, name}`, `board_approval {boardId, frameId, decision, name}`, `board_suggestion {boardId, suggestionId, name}`. Client comments and decisions also send `notice {topic: "board_comment"}`.
 
