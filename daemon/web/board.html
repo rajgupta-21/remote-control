@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Board</title>
 <style>
-:root{--bg:#0f1115;--canvas:#14161b;--panel:#171a21;--panel2:#1e222b;--line:#2a2f3a;--text:#e7e9ee;--muted:#9aa3b2;--accent:#5b8cff;--ok:#2fb36d;--warn:#e6a23c;--bad:#e5484d;--paper:#fff;--wire:#8a8f98;--wirefill:#eceef1;--dot:rgba(255,255,255,.1);--shadow:0 8px 28px rgba(0,0,0,.4);--r:8px;--hit:40px;--top:48px;--lw:0px;--rw:0px}
+:root{--bg:#0f1115;--canvas:#14161b;--panel:#171a21;--panel2:#1e222b;--line:#2a2f3a;--text:#e7e9ee;--muted:#9aa3b2;--accent:#5b8cff;--ok:#2fb36d;--warn:#e6a23c;--bad:#e5484d;--paper:#fff;--wire:#8a8f98;--wirefill:#eceef1;--dot:rgba(255,255,255,.1);--shadow:0 8px 28px rgba(0,0,0,.4);--r:8px;--hit:40px;--top:48px;--lw:0px;--rw:0px;--bh:0px;--kb:0px}
 @media (prefers-color-scheme: light){:root{--bg:#f3f4f6;--canvas:#e8eaee;--panel:#fff;--panel2:#f4f5f7;--line:#d9dce3;--text:#14161a;--muted:#5d6470;--dot:rgba(0,0,0,.13);--shadow:0 8px 28px rgba(20,22,26,.16)}}
 *{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
 button,input,select,textarea{font:inherit;color:inherit}
@@ -20,6 +20,9 @@ label{display:block;font-size:12px;color:var(--muted);margin:8px 0 4px}
 #top{position:fixed;inset:0 0 auto 0;height:var(--top);display:flex;align-items:center;gap:6px;padding:0 8px;background:var(--panel);border-bottom:1px solid var(--line);z-index:20}
 #title{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0;padding:6px 8px;border-radius:6px}
 #title.rename{cursor:text}#title.rename:hover{background:var(--panel2)}
+#presence{flex-wrap:nowrap;min-width:0;overflow:hidden;flex:none;max-width:40%}
+/* In the app, its own top bar already shows the board's name: keep only the actions (the empty title still fills the space). */
+body.embedded #title{visibility:hidden;pointer-events:none}
 #stage{position:fixed;inset:var(--top) 0 0 0;overflow:hidden;touch-action:none;cursor:grab;background-color:var(--canvas)}
 #stage.panning{cursor:grabbing}
 #world{position:absolute;left:0;top:0;transform-origin:0 0}
@@ -52,7 +55,8 @@ label{display:block;font-size:12px;color:var(--muted);margin:8px 0 4px}
 .cursor{position:absolute;pointer-events:none;font-size:11px;color:#fff;padding:1px 6px;border-radius:4px;white-space:nowrap;transform:translate(8px,8px);z-index:5}
 #panel{position:fixed;right:0;top:var(--top);bottom:0;width:360px;max-width:100%;background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;z-index:15;transition:transform .18s ease-out}
 #panel.closed{transform:translateX(100%)}
-@media (max-width:720px){#panel{top:auto;left:0;width:auto;height:58%;border-left:0;border-top:1px solid var(--line);border-radius:14px 14px 0 0}#panel.closed{transform:translateY(100%)}}
+/* Phone: a bottom sheet. It sits above the on-screen keyboard (--kb, from visualViewport) and never grows past the visible height (--vvh). */
+@media (max-width:720px){#panel{top:auto;left:0;width:auto;bottom:var(--kb);height:58%;height:min(58dvh,calc(var(--vvh,100dvh) - var(--top) - 8px));border-left:0;border-top:1px solid var(--line);border-radius:14px 14px 0 0}#panel.closed{transform:translateY(calc(100% + var(--kb)))}#bHelp{display:none}}
 @media (prefers-reduced-motion: reduce){#panel{transition:none}}
 #tabs{display:flex;gap:2px;padding:0 8px;border-bottom:1px solid var(--line);overflow-x:auto}
 #tabs button{flex:none;border:0;border-bottom:2px solid transparent;border-radius:0;background:none;color:var(--muted);min-height:40px}
@@ -66,15 +70,21 @@ label{display:block;font-size:12px;color:var(--muted);margin:8px 0 4px}
 .reply{border-left:2px solid var(--line);padding-left:8px;margin:6px 0}
 .empty{text-align:center;color:var(--muted);padding:24px 8px}
 #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#222;color:#fff;padding:10px 16px;border-radius:var(--r);z-index:50;max-width:90%;display:none}
-#modal{position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;align-items:center;justify-content:center;z-index:40;padding:16px}
-#modal .box{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;width:420px;max-width:100%;max-height:90vh;overflow:auto}
+#modal{position:fixed;inset:0 0 var(--kb) 0;background:rgba(0,0,0,.5);display:none;align-items:center;justify-content:center;z-index:40;padding:16px}
+#modal .box{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;width:420px;max-width:100%;max-height:90vh;max-height:calc(var(--vvh,100dvh) - var(--kb) - 32px);overflow:auto}
 #present{position:fixed;inset:0;background:#000;z-index:45;display:none;flex-direction:column}
 #present .pv{flex:1;display:flex;align-items:center;justify-content:center;overflow:hidden}
 #present .bar{display:flex;gap:8px;padding:8px;background:#111;flex-wrap:wrap;align-items:center;color:#fff}
 #compare{position:fixed;inset:0;background:var(--bg);z-index:45;display:none;flex-direction:column}
-#compare .cv{flex:1;display:flex;gap:8px;overflow:auto;padding:8px;position:relative}
-#compare iframe{border:1px solid var(--line);background:#fff;flex:none}
-#gate{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:var(--bg);z-index:60;padding:16px}
+#compare .bar{display:flex;gap:8px;padding:8px;flex-wrap:wrap;align-items:center;border-bottom:1px solid var(--line)}
+#compare .bar input:not([type=range]){flex:1 1 200px;min-width:0;width:auto}#compare .bar select{width:auto}#compare .bar input[type=range]{flex:0 1 140px;min-width:80px;width:auto}
+#compare .cv{flex:1;min-height:0;display:flex;gap:8px;overflow:auto;padding:8px;position:relative;align-items:flex-start;justify-content:center}
+#compare .cv.stack{flex-direction:column;align-items:center;justify-content:flex-start}
+#compare .pane{flex:none;position:relative;overflow:hidden;border:1px solid var(--line);background:#fff}
+#compare .pane>.inner{position:absolute;left:0;top:0;transform-origin:0 0}
+#compare iframe{border:0;background:#fff;display:block}
+#compare .cap{font-size:12px;color:var(--muted);margin:0 0 4px}
+#gate{position:fixed;inset:0 0 var(--kb) 0;display:none;align-items:center;justify-content:center;background:var(--bg);z-index:60;padding:16px;overflow:auto}
 #gate .box{width:360px;max-width:100%}
 #loading{position:fixed;inset:var(--top) 0 0 0;display:flex;align-items:center;justify-content:center;color:var(--muted);z-index:10}
 .edit-tools{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px}
@@ -92,7 +102,8 @@ button.icon svg,#dock button svg{pointer-events:none}
 #dock button:hover,#zoom button:hover{background:var(--panel2)}
 #dock button.on{background:var(--accent);color:#fff}
 #dock .sep{width:1px;align-self:stretch;background:var(--line);margin:6px 4px}
-@media (max-width:720px){#zoom{display:none}body.sheet #dock{bottom:calc(58% + 12px)}}
+/* Phone: zoom buttons stand on the right above the dock (no percentage), and step aside while the sheet is open. */
+@media (max-width:720px){#zoom{right:8px;bottom:76px;flex-direction:column}#zoom #zPct{display:none}body.sheet #zoom{display:none}body.sheet #dock{bottom:calc(var(--bh) + 12px)}}
 #layers{position:fixed;left:0;top:var(--top);bottom:0;width:232px;background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;z-index:14;transition:transform .18s ease-out}
 #layers.closed{transform:translateX(-100%)}
 @media (max-width:720px){#layers{display:none}}
@@ -112,7 +123,12 @@ button.icon svg,#dock button svg{pointer-events:none}
 kbd{font:11px ui-monospace,Menlo,monospace;background:var(--panel2);border:1px solid var(--line);border-radius:4px;padding:1px 6px;color:var(--muted)}
 #emptyb{position:fixed;left:calc(var(--lw) + (100vw - var(--lw) - var(--rw)) / 2);top:50%;transform:translate(-50%,-50%);text-align:center;display:none;z-index:5;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px 24px;box-shadow:var(--shadow);max-width:min(440px,92vw)}
 #emptyb .row button{display:inline-flex;align-items:center;gap:8px}
-.grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}.grid4 label{margin:0 0 2px}.grid4 input{min-height:30px;padding:4px 6px}
+#pbody{container-type:inline-size}
+.grid4{display:grid;grid-template-columns:repeat(2,1fr);gap:6px}@container (min-width:300px){.grid4{grid-template-columns:repeat(4,1fr)}}.grid4 label{margin:0 0 2px}.grid4 input{min-height:30px;padding:4px 6px}
+.errbox{border:1px solid var(--bad);border-radius:var(--r);padding:10px;margin-top:12px;background:color-mix(in srgb,var(--bad) 10%,var(--panel))}
+.errbox .c-text{margin:4px 0 8px}
+.note{border:1px solid var(--warn);border-radius:var(--r);padding:8px 10px;margin-top:8px;font-size:12px}
+.chip.dead{color:var(--bad);border-color:var(--bad)}
 .srow{display:flex;justify-content:space-between;gap:16px;padding:6px 0;border-bottom:1px solid var(--line)}
 </style>
 </head>
@@ -146,7 +162,7 @@ kbd{font:11px ui-monospace,Menlo,monospace;background:var(--panel2);border:1px s
 <div id="toast" role="status" aria-live="polite"></div>
 <div id="modal" role="dialog" aria-modal="true"><div class="box" id="mbox"></div></div>
 <div id="present"><div class="pv" id="pv"></div><div class="bar" id="pbar"></div></div>
-<div id="compare"><div class="bar row" id="cbar" style="padding:8px"></div><div class="cv" id="cv"></div></div>
+<div id="compare"><div class="bar" id="cbar"></div><div class="cv" id="cv"></div></div>
 <div id="gate"><div class="box"><h2 style="margin-top:0">Open board</h2><p class="muted">Your name is shown next to your comments.</p><label for="gName">Your name</label><input id="gName" maxlength="60" autocomplete="name"><div id="gPassWrap" style="display:none"><label for="gPass">Passcode</label><input id="gPass" type="password" maxlength="32"></div><p id="gErr" class="bad small"></p><div class="row end"><button class="primary" id="gGo">Open board</button></div></div></div>
 
 <script>
@@ -504,17 +520,66 @@ function applyView() {
   $('zPct').textContent = `${Math.round(k * 100)}%`;
   renderCursors();
 }
+/**
+ * The one breakpoint helper (the CSS uses the same 720 px). phone: the panel is a bottom sheet and the frames list a tab
+ * of it; mid: the frames list (232 px) and the panel (360 px) are never open together; wide: both may be.
+ */
+const BP_PHONE = 720, BP_MID = 1000;
+const layout = () => (innerWidth <= BP_PHONE ? 'phone' : innerWidth <= BP_MID ? 'mid' : 'wide');
+const isPhone = () => layout() === 'phone';
 /** How much of the screen the sidebars cover: the frames list (left), the panel (right), and a phone's bottom sheet. */
 function chrome() {
-  const wide = innerWidth > 720, open = !$('panel').classList.contains('closed');
-  return { lw: wide && !$('layers').classList.contains('closed') ? 232 : 0, rw: wide && open ? 360 : 0, bh: !wide && open ? innerHeight * 0.58 : 0 };
+  const phone = isPhone(), open = !$('panel').classList.contains('closed');
+  return { lw: !phone && !$('layers').classList.contains('closed') ? 232 : 0, rw: !phone && open ? 360 : 0, bh: phone && open ? ($('panel').offsetHeight || innerHeight * 0.58) + kbInset() : 0 };
 }
 function syncChrome() {
+  if (layout() === 'mid' && !$('panel').classList.contains('closed')) $('layers').classList.add('closed'); // not both at once
   const c = chrome(), root = document.documentElement.style;
-  root.setProperty('--lw', `${c.lw}px`); root.setProperty('--rw', `${c.rw}px`);
+  root.setProperty('--lw', `${c.lw}px`); root.setProperty('--rw', `${c.rw}px`); root.setProperty('--bh', `${c.bh}px`);
   document.body.classList.toggle('sheet', c.bh > 0);
 }
-addEventListener('resize', syncChrome);
+/** The on-screen keyboard's height when it covers the page instead of resizing it (from visualViewport); 0 otherwise. */
+function kbInset() {
+  const v = window.visualViewport;
+  if (!v || v.scale > 1.01) return 0; // a pinch-zoomed page also shrinks the visual viewport: that is not a keyboard
+  return Math.max(0, Math.round(innerHeight - v.height - v.offsetTop));
+}
+function syncViewport() {
+  const v = window.visualViewport, root = document.documentElement.style;
+  root.setProperty('--kb', `${kbInset()}px`);
+  if (v) root.setProperty('--vvh', `${Math.round(v.height)}px`);
+}
+let resizeTimer, lastW = innerWidth, lastPhone = isPhone();
+/** Window size changes: the chrome follows at once; the rest (fit, panel tabs, present, compare) once it settles. */
+function onResize() {
+  syncViewport(); syncChrome();
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    const widthChanged = innerWidth !== lastW, phoneChanged = isPhone() !== lastPhone;
+    lastW = innerWidth; lastPhone = isPhone();
+    syncChrome();
+    if (!S.board) return;
+    if (phoneChanged) {
+      if (!isPhone() && S.tab === 'frames') S.tab = 'comments';
+      renderPanel();
+    }
+    // A height-only change is usually the keyboard opening: refitting then would make the board jump under the user's finger.
+    if (widthChanged) fit(); else renderLinks();
+    updateEmpty(); renderPresence();
+    relayoutOverlays();
+    keepFocusVisible();
+  }, 150);
+}
+addEventListener('resize', onResize);
+addEventListener('orientationchange', onResize);
+window.visualViewport?.addEventListener('resize', onResize);
+window.visualViewport?.addEventListener('scroll', syncViewport);
+/** A focused field in the sheet or a dialog stays in view above the keyboard. */
+function keepFocusVisible() {
+  const a = document.activeElement;
+  if (a && a.matches?.('input,textarea,select') && a.scrollIntoView) a.scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
+document.addEventListener('focusin', (e) => { if (e.target.matches?.('input,textarea,select')) setTimeout(keepFocusVisible, 350); });
 /** Zooms to [k] around a point of the stage (its centre by default). */
 function zoomTo(k, cx, cy) {
   const r = stage.getBoundingClientRect();
@@ -654,9 +719,15 @@ function renderLinks() {
     svg.append(g);
   }
 }
+/** Who else is here: names while they fit (fewer on smaller screens), then a count; on a phone only the count. */
 function renderPresence() {
-  const p = $('presence'); p.replaceChildren();
-  for (const v of S.visitors.slice(0, 6)) p.append(el('span', { class: 'chip', style: { borderColor: v.color, color: v.color }, text: v.name, title: `${v.name} is viewing` }));
+  const p = $('presence'), list = S.visitors || [];
+  const room = isPhone() ? 0 : layout() === 'mid' ? 2 : 5;
+  const shown = list.length > room ? list.slice(0, Math.max(0, room - 1)) : list;
+  const rest = list.length - shown.length;
+  const chips = shown.map((v) => el('span', { class: 'chip ell', style: { borderColor: v.color, color: v.color, maxWidth: '120px' }, text: v.name, title: `${v.name} is viewing` }));
+  if (rest) chips.push(el('span', { class: 'chip', text: shown.length ? `+${rest}` : `${rest} here`, title: `${list.slice(shown.length).map((v) => v.name).join(', ')} ${rest === 1 ? 'is' : 'are'} viewing` }));
+  p.replaceChildren(...chips);
 }
 function renderCursors() {
   world.querySelectorAll('.cursor').forEach((c) => c.remove());
@@ -715,7 +786,7 @@ function wireFrame(rec, id) {
     if (S.edit?.frameId === id && !e.target.closest('.head')) return; // the editor handles it
     e.stopPropagation();
     if (S.tool === 'link') return;
-    if (S.sel !== id) { S.sel = id; if (S.tab === 'frame' || innerWidth > 720) S.tab = S.tab === 'comments' ? 'comments' : 'frame'; render(); }
+    if (S.sel !== id) { S.sel = id; if (S.tab === 'frame' || !isPhone()) S.tab = S.tab === 'comments' ? 'comments' : 'frame'; render(); }
   });
   rec.over.addEventListener('click', (e) => {
     const fr = f(); if (!fr) return;
@@ -945,12 +1016,16 @@ function thread(c) {
 
 // ===================== Panel =====================
 function openPanel() { $('panel').classList.remove('closed'); syncChrome(); }
-function openLayers() { $('layers').classList.remove('closed'); syncChrome(); }
-$('bPanel').onclick = () => { $('panel').classList.toggle('closed'); syncChrome(); };
-// The frames list is a sidebar on a wide screen and a tab of the panel on a phone.
+function openLayers() { $('layers').classList.remove('closed'); if (layout() === 'mid') $('panel').classList.add('closed'); syncChrome(); }
+$('bPanel').onclick = () => { if ($('panel').classList.contains('closed')) openPanel(); else { $('panel').classList.add('closed'); syncChrome(); } };
+// The frames list is a sidebar on a wider screen (on a mid-size one it takes the panel's turn) and a tab of the panel on a phone.
 $('bLayers').onclick = () => {
-  if (innerWidth > 720) { $('layers').classList.toggle('closed'); syncChrome(); } else { S.tab = 'frames'; openPanel(); renderPanel(); }
+  if (isPhone()) { S.tab = 'frames'; openPanel(); renderPanel(); }
+  else if ($('layers').classList.contains('closed')) openLayers();
+  else { $('layers').classList.add('closed'); syncChrome(); }
 };
+/** Sidebars on start: both on a wide screen, the panel only on a mid-size one, none on a phone. */
+function openStartChrome() { if (isPhone()) return; openPanel(); if (layout() === 'wide') openLayers(); }
 $('bShare').onclick = () => { S.tab = 'share'; openPanel(); renderPanel(); };
 $('bHelp').onclick = () => shortcuts();
 $('title').onclick = () => { if (S.owner && S.board) renameBoard(); };
@@ -1013,7 +1088,7 @@ function renderPanel() {
   const tabs = [['comments', `Comments (${S.comments.filter((c) => !c.resolved).length})`], ['frame', 'Frame']];
   if (S.owner) tabs.push(['share', 'Share'], ['more', 'More']);
   else if (canEdit()) tabs.push(['add', 'Add']);
-  if (innerWidth <= 720) tabs.splice(1, 0, ['frames', `Frames (${S.board.frames.length})`]);
+  if (isPhone()) tabs.splice(1, 0, ['frames', `Frames (${S.board.frames.length})`]);
   $('tabs').replaceChildren(...tabs.map(([k, label]) => el('button', { class: S.tab === k ? 'on' : '', text: label, onclick: () => { S.tab = k; renderPanel(); } })));
   const body = $('pbody');
   const content = S.tab === 'frames' ? framesPanel() : S.tab === 'frame' ? framePanel() : S.tab === 'share' ? sharePanel() : S.tab === 'more' ? morePanel() : S.tab === 'add' ? addPanel() : commentsPanel();
@@ -1093,33 +1168,80 @@ async function pickDesign() {
 
 // ----- owner: share, suggestions, history, AI, build, export -----
 async function loadShares() { const r = await act(() => call('boardShares', {})); S.shares = r?.shares || []; if (S.tab === 'share') renderPanel(); }
+/** The share form keeps its values across re-renders, and one link is made at a time (a second tap is ignored). */
+const shareForm = { role: 'commenter', days: 7, pass: '' };
+const shareState = { busy: false, error: null, last: null };
+async function createLink(opts) {
+  if (shareState.busy) return;
+  shareState.busy = true; shareState.error = null; shareState.last = opts;
+  if (S.tab === 'share') renderPanel();
+  try {
+    const r = await call('boardShare', opts);
+    S.shares = null;
+    showLink(r.url, r.ready === false);
+  } catch (e) {
+    shareState.error = e.message || 'Something went wrong';
+    if (S.tab !== 'share') toast(`Couldn’t create the link: ${shareState.error}`);
+  } finally {
+    shareState.busy = false;
+    if (S.tab === 'share') renderPanel();
+  }
+}
+/** What to try next for a failed link, in plain words. */
+function shareHint(msg) {
+  if (/cloudflared is not installed/i.test(msg)) return 'Install it on the computer with “rc install”, then try again.';
+  if (/time|no tunnel address|exited/i.test(msg)) return 'Cloudflare did not answer in time. Check that the computer is online, then try again — it often works on the second try.';
+  return 'Check that the computer is on and online, then try again.';
+}
 function sharePanel() {
   if (S.shares === null) { loadShares(); return [el('p', { class: 'muted', text: 'Loading links…' })]; }
   if (S.suggestions === null) { act(() => call('suggestions')).then((r) => { S.suggestions = r?.suggestions || []; if (S.tab === 'share') renderPanel(); }); }
-  const role = el('select', { 'aria-label': 'What they can do' }, el('option', { value: 'commenter', text: 'Comment and approve' }), el('option', { value: 'viewer', text: 'View only' }), el('option', { value: 'editor', text: 'Edit (as suggestions)' }));
-  const days = el('select', { 'aria-label': 'Expires after' }, ...[1, 3, 7, 14, 30].map((d) => el('option', { value: d, text: `${d} day${d > 1 ? 's' : ''}`, selected: d === 7 })));
-  const pass = el('input', { maxlength: 32, placeholder: 'Optional, 4–32 characters', 'aria-label': 'Passcode' });
+  const busy = shareState.busy;
+  const role = el('select', { 'aria-label': 'What they can do', disabled: busy }, ...[['commenter', 'Comment and approve'], ['viewer', 'View only'], ['editor', 'Edit (as suggestions)']].map(([v, t]) => el('option', { value: v, text: t, selected: shareForm.role === v })));
+  const days = el('select', { 'aria-label': 'Expires after', disabled: busy }, ...[1, 3, 7, 14, 30].map((d) => el('option', { value: d, text: `${d} day${d > 1 ? 's' : ''}`, selected: d === shareForm.days })));
+  const pass = el('input', { maxlength: 32, placeholder: 'Optional, 4–32 characters', 'aria-label': 'Passcode', autocomplete: 'off', disabled: busy });
+  pass.value = shareForm.pass;
   const warn = el('p', { class: 'small', style: { color: 'var(--warn)' } });
-  role.onchange = () => { warn.textContent = role.value === 'editor' ? 'Anyone with this link can change the board (each change waits for your OK).' : ''; };
+  const passErr = el('p', { class: 'bad small' });
+  const roleNote = () => { warn.textContent = role.value === 'editor' ? 'Anyone with this link can change the board (each change waits for your OK).' : ''; };
+  role.onchange = () => { shareForm.role = role.value; roleNote(); };
+  days.onchange = () => { shareForm.days = Number(days.value); };
+  pass.oninput = () => { shareForm.pass = pass.value; passErr.textContent = ''; };
+  roleNote();
+  const go = () => {
+    const p = pass.value;
+    if (p && (p.length < 4 || p.length > 32)) { passErr.textContent = 'Use 4 to 32 characters, or leave it empty.'; pass.focus(); return; }
+    createLink({ role: role.value, hours: Number(days.value) * 24, passcode: p || undefined });
+  };
   const out = [
     el('p', { class: 'small muted', text: 'Clients open the link in any browser. The board is reachable only while this computer is on and awake.' }),
-    el('label', { text: 'What they can do' }), role, warn, el('label', { text: 'Expires after' }), days, el('label', { text: 'Passcode' }), pass,
-    el('button', { class: 'primary', style: { marginTop: '12px', width: '100%' }, text: 'Create link', onclick: async () => {
-      const r = await act(() => call('boardShare', { role: role.value, hours: Number(days.value) * 24, passcode: pass.value || undefined }));
-      if (r) { S.shares = null; showLink(r.url); renderPanel(); }
-    } }),
+    el('label', { text: 'What they can do' }), role, warn, el('label', { text: 'Expires after' }), days, el('label', { text: 'Passcode' }), pass, passErr,
+    el('button', { class: 'primary', style: { marginTop: '12px', width: '100%' }, disabled: busy, 'aria-busy': busy ? 'true' : null, text: busy ? 'Creating link… this can take up to a minute' : 'Create link', onclick: go }),
   ];
+  if (shareState.error && !busy) out.push(el('div', { class: 'errbox', role: 'alert' },
+    el('strong', { text: 'Couldn’t create the link' }),
+    el('div', { class: 'c-text small', text: shareState.error }),
+    el('div', { class: 'small muted', text: shareHint(shareState.error) }),
+    el('div', { class: 'row end', style: { marginTop: '8px' } },
+      el('button', { text: 'Dismiss', onclick: () => { shareState.error = null; renderPanel(); } }),
+      el('button', { class: 'primary', text: 'Try again', onclick: () => createLink(shareState.last) }))));
   if (S.suggestions?.length) out.push(el('label', { text: `Suggestions (${S.suggestions.length})` }), el('div', { class: 'list' }, ...S.suggestions.map((sg) => el('div', {},
     el('div', { class: 'small muted', text: `${sg.by} · ${ago(sg.at)}` }),
     el('ul', { class: 'small' }, ...sg.ops.map((o) => el('li', { text: describeOp(o) }))),
     el('div', { class: 'row end' }, el('button', { text: 'Reject', onclick: async () => { await act(() => call('suggestionDecide', { suggestionId: sg.id, accept: false })); S.suggestions = null; renderPanel(); } }),
       el('button', { class: 'primary', text: 'Accept', onclick: async () => { await act(() => call('suggestionDecide', { suggestionId: sg.id, accept: true }), 'Applied'); S.suggestions = null; load(); } }))))));
-  out.push(el('label', { text: 'Active links' }));
-  if (!S.shares.length) out.push(el('p', { class: 'muted small', text: 'No active links.' }));
-  else out.push(el('div', { class: 'list' }, ...S.shares.map((sh) => el('div', {},
-    el('div', { text: `${sh.role === 'commenter' ? 'Comment and approve' : sh.role === 'viewer' ? 'View only' : 'Edit (suggestions)'}${sh.passcode ? ' · passcode' : ''}` }),
-    el('div', { class: 'small muted', text: `Expires ${new Date(sh.expiresAt).toLocaleString()} · ${sh.visitors.length} viewing now${sh.recent.length ? ` · recent: ${[...new Set(sh.recent.map((r) => r.name))].slice(-5).join(', ')}` : ''}` }),
-    el('div', { class: 'row end' }, el('button', { class: 'danger', text: 'Revoke', onclick: () => confirmName('Close this link? Anyone viewing it is disconnected.', 'Revoke', async () => { await act(() => call('boardUnshare', { shareId: sh.shareId }), 'Link closed'); S.shares = null; renderPanel(); }) }))))));
+  out.push(el('div', { class: 'row', style: { justifyContent: 'space-between', marginTop: '12px' } }, el('strong', { class: 'small', text: 'Links' }), el('button', { text: 'Refresh', onclick: () => { S.shares = null; renderPanel(); } })));
+  if (!S.shares.length) out.push(el('p', { class: 'muted small', text: 'No links yet.' }));
+  else out.push(el('div', { class: 'list' }, ...S.shares.map((sh) => {
+    const dead = sh.status === 'dead';
+    return el('div', {},
+      el('div', { class: 'row' }, el('span', { class: 'grow', text: `${sh.role === 'commenter' ? 'Comment and approve' : sh.role === 'viewer' ? 'View only' : 'Edit (suggestions)'}${sh.passcode ? ' · passcode' : ''}` }), dead ? el('span', { class: 'chip dead', text: 'Not working' }) : null),
+      dead ? el('div', { class: 'small bad', text: `${sh.error || 'The link stopped working.'} Remove it and create a new one.` }) : null,
+      el('div', { class: 'small muted', text: `Expires ${new Date(sh.expiresAt).toLocaleString()} · ${sh.visitors.length} viewing now${sh.recent.length ? ` · recent: ${[...new Set(sh.recent.map((r) => r.name))].slice(-5).join(', ')}` : ''}` }),
+      el('div', { class: 'row end' }, dead
+        ? el('button', { text: 'Remove', onclick: async () => { await act(() => call('boardUnshare', { shareId: sh.shareId }), 'Link removed'); S.shares = null; renderPanel(); } })
+        : el('button', { class: 'danger', text: 'Revoke', onclick: () => confirmName('Close this link? Anyone viewing it is disconnected.', 'Revoke', async () => { await act(() => call('boardUnshare', { shareId: sh.shareId }), 'Link closed'); S.shares = null; renderPanel(); }) })));
+  })));
   return out;
 }
 /** Plain words for one suggested change, so the owner sees what they accept. */
@@ -1144,12 +1266,22 @@ function describeOp(o) {
     default: return o.op;
   }
 }
-function showLink(url) {
+/** The new link, once. [notReady]: its address had not reached DNS yet, so it may fail to open for a minute. */
+function showLink(url, notReady) {
   modal((box, close) => {
-    const i = el('input', { value: url, readonly: true, 'aria-label': 'Link' });
+    const i = el('input', { value: url, readonly: true, 'aria-label': 'Link', onfocus: () => i.select() });
     box.append(el('h3', { text: 'Link ready', style: { marginTop: 0 } }), el('p', { class: 'small muted', text: 'This is the only time the full link is shown. Anyone with it can open the board until it expires.' }), i,
-      el('div', { class: 'row end', style: { marginTop: '12px' } }, el('button', { text: 'Close', onclick: close }), el('button', { class: 'primary', text: 'Copy link', onclick: () => copy(url) })));
+      notReady ? el('div', { class: 'note', role: 'status', text: 'The link may take a minute to start working. If it doesn’t open right away, wait a moment and reload it.' }) : null,
+      el('div', { class: 'row end', style: { marginTop: '12px' } }, el('button', { text: 'Close', onclick: close }),
+        el('button', { text: 'Share…', title: canShare() ? 'Send it with another app' : 'Copies the link (this browser has no share sheet)', onclick: () => shareLink(url) }),
+        el('button', { class: 'primary', text: 'Copy link', onclick: () => copy(url) })));
   });
+}
+const canShare = () => typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+/** The system share sheet where the browser has one; copying otherwise (or if sharing fails). */
+function shareLink(url) {
+  if (!canShare()) return copy(url);
+  navigator.share({ title: S.board?.title || 'Board', url }).catch((e) => { if (e?.name !== 'AbortError') copy(url); });
 }
 function copy(text) {
   if (rc?.copy) { rc.copy(text); toast('Copied'); return; }
@@ -1225,30 +1357,69 @@ $('tComment').onclick = () => (canComment() ? setTool('comment') : toast('This l
 $('tLink').onclick = () => (canEdit() ? setTool('link') : toast('This link cannot change the board'));
 $('tFit').onclick = fit;
 $('tPresent').onclick = () => present(S.board.frames.find((f) => f.id === S.sel) || Pure.startFrame(S.board));
+/** Present and compare re-measure the screen on resize and rotation through these (null while closed). */
+let presentFit = null, compareFit = null;
+function relayoutOverlays() { presentFit?.(); compareFit?.(); }
 function present(f) {
   if (!f) return toast('Add a frame first');
   const p = $('present'); p.style.display = 'flex';
   const pv = $('pv'), bar = $('pbar');
-  const scale = Math.min((innerWidth - 16) / f.w, (innerHeight - 80) / f.h, 1);
-  const holder = el('div', { class: 'frame', style: { position: 'relative', width: `${f.w}px`, height: `${f.h}px`, transform: `scale(${scale})`, transformOrigin: 'center', flex: 'none' } });
+  const holder = el('div', { class: 'frame', style: { position: 'relative', width: `${f.w}px`, height: `${f.h}px`, transformOrigin: 'center', flex: 'none' } });
   holder.classList.add('live'); holder.append(frameBody(f));
   pv.replaceChildren(holder);
   const out = S.board.links.filter((l) => l.from === f.id);
-  bar.replaceChildren(el('strong', { text: f.title }), ...out.map((l) => el('button', { class: 'primary', text: `${l.label || frameName(l.to)} →`, onclick: () => present(S.board.frames.find((x) => x.id === l.to)) })),
-    el('span', { style: { flex: 1 } }), el('button', { text: 'Close', onclick: () => { p.style.display = 'none'; pv.replaceChildren(); } }));
-}
-function compare(f) {
-  const c = $('compare'); c.style.display = 'flex';
-  const url = el('input', { placeholder: 'Live app address (from the Preview tab)', 'aria-label': 'Live app address', style: { maxWidth: '360px' } });
-  const mode = el('select', { 'aria-label': 'Compare mode' }, el('option', { value: 'side', text: 'Side by side' }), el('option', { value: 'over', text: 'Overlay' }));
-  const op = el('input', { type: 'range', min: 0, max: 100, value: 50, 'aria-label': 'Overlay opacity', style: { width: '140px' } });
-  const show = () => {
-    const d = el('div', { style: { width: `${f.w}px`, height: `${f.h}px`, position: 'relative', flex: 'none' } }); const body = frameBody(f); body.style.position = 'absolute'; d.append(body);
-    const live = el('iframe', { src: url.value, sandbox: 'allow-scripts allow-same-origin allow-forms', style: { width: `${f.w}px`, height: `${f.h}px` }, title: 'Live app' });
-    if (mode.value === 'over') { live.style.position = 'absolute'; live.style.left = '0'; live.style.top = '0'; live.style.opacity = String(op.value / 100); op.oninput = () => { live.style.opacity = String(op.value / 100); }; d.append(live); $('cv').replaceChildren(d); }
-    else $('cv').replaceChildren(d, live);
+  bar.replaceChildren(el('strong', { class: 'ell', style: { minWidth: 0 }, text: f.title }), ...out.map((l) => el('button', { class: 'primary', text: `${l.label || frameName(l.to)} →`, onclick: () => present(S.board.frames.find((x) => x.id === l.to)) })),
+    el('span', { style: { flex: 1 } }), el('button', { text: 'Close', onclick: () => { p.style.display = 'none'; pv.replaceChildren(); presentFit = null; } }));
+  // the bar wraps on a narrow screen, so measure the space it leaves rather than assume its height
+  presentFit = () => {
+    const r = pv.getBoundingClientRect(), w = r.width || innerWidth, h = r.height || innerHeight - 80;
+    holder.style.transform = `scale(${Math.max(0.05, Math.min((w - 16) / f.w, (h - 16) / f.h, 1))})`;
   };
-  $('cbar').replaceChildren(el('strong', { text: `Compare ${f.title}` }), url, mode, op, el('button', { class: 'primary', text: 'Show', onclick: () => (/^https?:\/\//.test(url.value) ? show() : toast('Enter an http or https address')) }), el('span', { style: { flex: 1 } }), el('button', { text: 'Close', onclick: () => { c.style.display = 'none'; $('cv').replaceChildren(); } }));
+  presentFit();
+}
+/**
+ * The design next to (or over) the live app, both at the frame's size and scaled down to fit the screen: side by side
+ * when there is room for two, one above the other on a narrow screen.
+ */
+function compare(f) {
+  const c = $('compare'), cv = $('cv'); c.style.display = 'flex';
+  const url = el('input', { type: 'url', placeholder: 'Live app address (from the Preview tab)', 'aria-label': 'Live app address' });
+  const mode = el('select', { 'aria-label': 'Compare mode' }, el('option', { value: 'side', text: 'Side by side' }), el('option', { value: 'over', text: 'Overlay' }));
+  const op = el('input', { type: 'range', min: 0, max: 100, value: 50, 'aria-label': 'Overlay opacity' });
+  /** A box of the frame's size, scaled by [k], holding [kids] at full size. */
+  const pane = (k, ...kids) => {
+    const inner = el('div', { class: 'inner', style: { width: `${f.w}px`, height: `${f.h}px`, transform: `scale(${k})` } }, ...kids);
+    return el('div', { class: 'pane', style: { width: `${Math.round(f.w * k)}px`, height: `${Math.round(f.h * k)}px` } }, inner);
+  };
+  let design = null, live = null, panes = [];
+  // Built once per Show; a resize only rescales the panes (moving the iframes would reload them).
+  const layoutPanes = () => {
+    if (!design) return;
+    const r = cv.getBoundingClientRect(), W = (r.width || innerWidth) - 16, H = (r.height || innerHeight - 60) - 16;
+    const two = mode.value === 'side', stack = two && W < Math.min(2 * f.w + 8, 720);
+    cv.classList.toggle('stack', stack);
+    // stacked: fit the width (scroll down to the second); side by side: half the width each, and the height
+    const k = Math.max(0.05, Math.min(1, two && !stack ? (W - 8) / 2 / f.w : W / f.w, stack ? Infinity : H / f.h));
+    if (!panes.length) {
+      if (two) {
+        panes = [pane(k, design), pane(k, live)];
+        cv.replaceChildren(el('div', {}, el('p', { class: 'cap', text: 'Design' }), panes[0]), el('div', {}, el('p', { class: 'cap', text: 'Live app' }), panes[1]));
+      } else { panes = [pane(k, design, live)]; cv.replaceChildren(panes[0]); }
+      return;
+    }
+    for (const p of panes) { p.style.width = `${Math.round(f.w * k)}px`; p.style.height = `${Math.round(f.h * k)}px`; p.firstChild.style.transform = `scale(${k})`; }
+  };
+  const show = () => {
+    panes = [];
+    design = el('div', { class: 'frame live', style: { left: '0', top: '0', width: `${f.w}px`, height: `${f.h}px`, boxShadow: 'none' } }, frameBody(f)); // .frame gives the body and its iframe their full size
+    live = el('iframe', { src: url.value, sandbox: 'allow-scripts allow-same-origin allow-forms', style: { width: `${f.w}px`, height: `${f.h}px` }, title: 'Live app' });
+    if (mode.value === 'over') Object.assign(live.style, { position: 'absolute', left: '0', top: '0', opacity: String(op.value / 100) });
+    op.oninput = () => { if (mode.value === 'over') live.style.opacity = String(op.value / 100); };
+    layoutPanes();
+  };
+  mode.onchange = () => { if (design) show(); };
+  compareFit = layoutPanes;
+  $('cbar').replaceChildren(el('strong', { class: 'ell', style: { minWidth: 0, maxWidth: '100%' }, text: `Compare ${f.title}` }), url, mode, op, el('button', { class: 'primary', text: 'Show', onclick: () => (/^https?:\/\//.test(url.value) ? show() : toast('Enter an http or https address')) }), el('button', { text: 'Close', onclick: () => { c.style.display = 'none'; cv.replaceChildren(); compareFit = null; } }));
 }
 
 // ===================== Keyboard =====================
@@ -1307,7 +1478,7 @@ async function startClient() {
       S.role = h.role; S.suggest = h.suggest; S.assetKey = h.assetKey; S.visitors = h.visitors || [];
       $('gate').style.display = 'none';
       setData(h);
-      if (innerWidth > 720) { openPanel(); openLayers(); }
+      openStartChrome();
       fit();
     } catch (e) {
       $('gGo').disabled = false;
@@ -1321,7 +1492,8 @@ async function startClient() {
 }
 async function startOwner() {
   rc = bridge(); S.owner = true; S.role = 'owner';
-  try { await load(); if (innerWidth > 720) { openPanel(); openLayers(); } fit(); }
+  document.body.classList.add('embedded');
+  try { await load(); openStartChrome(); fit(); }
   catch (e) { $('loading').textContent = `Couldn't open the board: ${e.message}`; }
 }
 /** An exported board (boardExportSite): read-only, data embedded in the page. */
@@ -1332,7 +1504,7 @@ function startStatic() {
   for (const id of ['tComment', 'tLink', 'bPanel', 'bLayers', 'bHelp']) $(id).style.display = 'none';
   load().then(() => { fit(); present(Pure.startFrame(S.board)); });
 }
-mountIcons(); syncChrome(); applyView();
+mountIcons(); syncViewport(); syncChrome(); applyView();
 if (window.RC_STATIC) startStatic();
 else if (window.RcBridge) startOwner(); else if (/\/b\/[0-9a-f]{64}\//.test(location.pathname)) startClient(); else $('loading').textContent = 'Open this board from the Remote Control app or a board link.';
 </script>

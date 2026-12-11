@@ -20,13 +20,21 @@ import {
 export type ShareRole = 'viewer' | 'commenter' | 'editor';
 export type ShareInfo = {
   shareId: string; boardId: string; role: ShareRole; expiresAt: string; passcode: boolean; suggest: boolean;
+  /** dead: the link's tunnel stopped after it was handed out, so the URL no longer works (see [error]). */
+  status: 'active' | 'dead'; error?: string;
   visitors: { name: string; since: string }[]; recent: { name: string; at: string }[];
 };
+/**
+ * A public address for a local port. [ready] false: the address was not yet on public DNS when we stopped waiting (it
+ * usually works within a minute). [onExit] reports a tunnel that stopped by itself later.
+ */
+export type ShareTunnel = { url: string; stop: () => void; ready?: boolean; onExit?: (cb: (code: number | null) => void) => void };
+export type ShareCreated = { shareId: string; url: string; expiresAt: string; token: string; ready: boolean };
 type Visitor = { ws: WebSocket; name: string; since: string; color: string; sent: number[]; lastCursor: number };
 type Share = {
   shareId: string; cwd: string; boardId: string; role: ShareRole; suggest: boolean; expiresAt: number;
   tokenHash: Buffer; assetKey: string; pass?: { salt: Buffer; hash: Buffer }; server: Server; wss: WebSocketServer; stopTunnel: () => void;
-  visitors: Set<Visitor>; recent: { name: string; at: string }[]; timer: NodeJS.Timeout;
+  visitors: Set<Visitor>; recent: { name: string; at: string }[]; timer: NodeJS.Timeout; dead?: string;
 };
 
 /** Which visitor requests each role may make. */
@@ -47,18 +55,30 @@ const sha = (s: string) => createHash('sha256').update(s).digest();
 export class BoardShares extends EventEmitter {
   private readonly shares = new Map<string, Share>();
   private readonly guard = new AuthGuard();
-  private readonly tunnel: (port: number) => Promise<{ url: string; stop: () => void }>;
+  /** Links being made, by what was asked: the same request twice at once (a double tap) shares one tunnel. */
+  private readonly creating = new Map<string, Promise<ShareCreated>>();
+  private readonly tunnel: (port: number) => Promise<ShareTunnel>;
   private readonly page: () => string;
   private readonly tailwind: () => Promise<string | null>;
 
-  constructor(o: { tunnel: (port: number) => Promise<{ url: string; stop: () => void }>; page: () => string; tailwind?: () => Promise<string | null> }) {
+  constructor(o: { tunnel: (port: number) => Promise<ShareTunnel>; page: () => string; tailwind?: () => Promise<string | null> }) {
     super();
     this.tunnel = o.tunnel;
     this.page = o.page;
     this.tailwind = o.tailwind ?? (async () => null);
   }
 
-  async create(o: { cwd: string; boardId: string; role: unknown; hours?: unknown; passcode?: unknown; suggest?: unknown }): Promise<{ shareId: string; url: string; expiresAt: string; token: string }> {
+  create(o: { cwd: string; boardId: string; role: unknown; hours?: unknown; passcode?: unknown; suggest?: unknown }): Promise<ShareCreated> {
+    const pass = o.passcode === undefined || o.passcode === null || o.passcode === '' ? '' : sha(String(o.passcode)).toString('hex');
+    const key = JSON.stringify([o.cwd, o.boardId, String(o.role), Number(o.hours) || SHARE_DEFAULT_HOURS, pass, o.suggest !== false]);
+    const busy = this.creating.get(key);
+    if (busy) return busy;
+    const p = this.open(o).finally(() => this.creating.delete(key));
+    this.creating.set(key, p);
+    return p;
+  }
+
+  private async open(o: { cwd: string; boardId: string; role: unknown; hours?: unknown; passcode?: unknown; suggest?: unknown }): Promise<ShareCreated> {
     const role = (['viewer', 'commenter', 'editor'].includes(o.role as string) ? o.role : null) as ShareRole | null;
     if (!role) throw new BadRequest('role must be viewer, commenter or editor');
     new Boards(o.cwd).get(o.boardId); // exists
@@ -94,7 +114,8 @@ export class BoardShares extends EventEmitter {
       const t = await this.tunnel(port);
       share.stopTunnel = t.stop;
       this.shares.set(shareId, share);
-      return { shareId, url: `${t.url}/b/${token}/`, expiresAt: new Date(share.expiresAt).toISOString(), token };
+      t.onExit?.((code) => this.died(share, `the tunnel stopped (cloudflared exited${code === null ? '' : ` with code ${code}`}) — make a new link`));
+      return { shareId, url: `${t.url}/b/${token}/`, expiresAt: new Date(share.expiresAt).toISOString(), token, ready: t.ready !== false };
     } catch (e) {
       clearTimeout(share.timer);
       server.close();
@@ -116,6 +137,14 @@ export class BoardShares extends EventEmitter {
     s.timer.unref();
   }
 
+  /** A handed-out link stopped working by itself: keep it listed as dead (so the owner sees it) until revoked or expired. */
+  private died(s: Share, why: string): void {
+    if (this.shares.get(s.shareId) !== s || s.dead) return;
+    s.dead = why;
+    for (const v of s.visitors) v.ws.close(4503, 'link stopped');
+    this.emit('dead', { shareId: s.shareId, cwd: s.cwd, boardId: s.boardId, error: why });
+  }
+
   revoke(shareId: string): void {
     const s = this.shares.get(shareId);
     if (!s) throw new RcError('not_found', 'link not found');
@@ -133,6 +162,7 @@ export class BoardShares extends EventEmitter {
   list(o: { cwd?: string; boardId?: string } = {}): ShareInfo[] {
     return [...this.shares.values()].filter((s) => (!o.cwd || s.cwd === o.cwd) && (!o.boardId || s.boardId === o.boardId)).map((s) => ({
       shareId: s.shareId, boardId: s.boardId, role: s.role, expiresAt: new Date(s.expiresAt).toISOString(), passcode: !!s.pass, suggest: s.suggest,
+      status: s.dead ? 'dead' as const : 'active' as const, ...(s.dead ? { error: s.dead } : {}),
       visitors: [...s.visitors].map((v) => ({ name: v.name, since: v.since })), recent: s.recent.slice(-20),
     }));
   }

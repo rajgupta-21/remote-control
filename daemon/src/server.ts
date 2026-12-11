@@ -33,7 +33,7 @@ import { needsTailwind, tailwindScript, vendorTailwind } from './vendor.ts';
 import { artifactsRoot, attachSession, deleteArtifact, designPrompt, designTokens, listArtifacts, newVersion, readVersion, serveVersion, type ArtifactKind } from './artifacts.ts';
 import { listScripts } from './scripts.ts';
 import { DevServerPoller, listListeners, cwdOf, parentOf } from './ports.ts';
-import { WEBHOOK_MAX_BODY, ACTIVE_STATES, FEATURES, LID_TIMEOUT_CHOICES, UPDATE_CHECK_EVERY_MS, UPDATE_RESTART_DELAY_MS, NOTICE_REF_MAX, NOTICE_TEXT_MAX, NOTICE_TITLE_MAX, NOTICE_TOPICS, PORTS_POLL_MS } from './constants/index.ts';
+import { WEBHOOK_MAX_BODY, ACTIVE_STATES, FEATURES, LID_TIMEOUT_CHOICES, UPDATE_CHECK_EVERY_MS, UPDATE_RESTART_DELAY_MS, NOTICE_REF_MAX, NOTICE_TEXT_MAX, NOTICE_TITLE_MAX, NOTICE_TOPICS, PORTS_POLL_MS, SHARE_TUNNEL_TIMEOUT_MS, SHARE_DNS_WAIT_MS, SHARE_CREATE_BUDGET_MS } from './constants/index.ts';
 import { daemonVersion, DAEMON_DIR } from './version.ts';
 import { clip } from './text.ts';
 import { recapItems } from './recap.ts';
@@ -261,10 +261,14 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
   const boardsOf = (m: any) => new Boards(projectCwd(m));
   const toPhones = (kind: string, body: object) => broadcast({ type: 'event', sessionId: null, seq: 0, event: { kind, ...body } });
   const boardShares = deps.boardShares ?? new BoardShares({
+    // Kept under SHARE_CREATE_BUDGET_MS in all, so the phone (60 s timeout) always hears back. A link whose name has not
+    // reached DNS yet is still returned (ready: false): it usually starts working within a minute.
     tunnel: async (port) => {
-      const t = await cloudflaredTunnel(findCloudflared(rcHome(), whichBin))(port);
-      await waitForDns(new URL(t.url).hostname, publicResolve());
-      return t;
+      const started = Date.now();
+      const t = await cloudflaredTunnel(findCloudflared(rcHome(), whichBin), SHARE_TUNNEL_TIMEOUT_MS)(port);
+      const left = SHARE_CREATE_BUDGET_MS - (Date.now() - started);
+      const ready = await waitForDns(new URL(t.url).hostname, publicResolve(), Math.max(0, Math.min(SHARE_DNS_WAIT_MS, left)));
+      return { url: t.url, stop: t.stop, onExit: t.onExit, ready };
     },
     page: boardPage,
     tailwind: () => tailwindScript({ cacheDir: rcHome(), fetch }),
@@ -367,7 +371,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     boardShare: async (m) => {
       const cwd = projectCwd(m);
       const r = await boardShares.create({ cwd, boardId: String(m.boardId), role: m.role, hours: m.hours, passcode: m.passcode, suggest: m.suggest });
-      return { shareId: r.shareId, url: r.url, expiresAt: r.expiresAt };
+      return { shareId: r.shareId, url: r.url, expiresAt: r.expiresAt, ready: r.ready };
     },
     boardUnshare: async (m) => boardShares.revoke(String(m.shareId)),
     boardShares: async (m) => ({ shares: boardShares.list({ cwd: m.cwd ? projectCwd(m) : undefined, boardId: m.boardId ? String(m.boardId) : undefined }) }),

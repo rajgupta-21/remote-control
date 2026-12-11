@@ -207,7 +207,8 @@ import { Resolver } from 'node:dns/promises';
 import { BadRequest, NotFound } from './errors.ts';
 import { parseQuickTunnelUrl } from './tunnel.ts';
 
-export type PreviewTunnel = { url: string; stop(): void };
+/** [onExit] (cloudflared tunnels) reports a tunnel that stopped by itself after it was handed out, not one stopped with [stop]. */
+export type PreviewTunnel = { url: string; stop(): void; onExit?(cb: (code: number | null) => void): void };
 export type PreviewInfo = { previewId: string; port: number; url: string; cookie: string };
 type Entry = { port: number; proxy: PreviewProxy; tunnel: PreviewTunnel };
 
@@ -216,14 +217,21 @@ export function cloudflaredTunnel(bin: string | null, timeoutMs = 30_000, spawn 
   return (port: number): Promise<PreviewTunnel> => new Promise((resolve, reject) => {
     if (!bin) return reject(new Error('cloudflared is not installed — run rc install'));
     const child = spawn(bin, ['tunnel', '--url', `http://127.0.0.1:${port}`, '--no-autoupdate'], { stdio: ['ignore', 'pipe', 'pipe'] });
-    const stop = () => { try { child.kill('SIGTERM'); } catch { /* gone */ } };
+    let stopped = false, exited = false, exitCode: number | null = null;
+    const exitCbs: ((code: number | null) => void)[] = [];
+    const stop = () => { stopped = true; try { child.kill('SIGTERM'); } catch { /* gone */ } };
+    const onExit = (cb: (code: number | null) => void) => { if (exited) { if (!stopped) cb(exitCode); } else exitCbs.push(cb); };
     const timer = setTimeout(() => { stop(); reject(new Error(`no tunnel address after ${timeoutMs / 1000} s`)); }, timeoutMs);
     for (const s of [child.stdout, child.stderr]) if (s) createInterface({ input: s }).on('line', (l) => {
       const url = parseQuickTunnelUrl(l);
-      if (url) { clearTimeout(timer); resolve({ url, stop }); }
+      if (url) { clearTimeout(timer); resolve({ url, stop, onExit }); }
     });
     child.on('error', (e) => { clearTimeout(timer); reject(e); });
-    child.on('exit', (c) => { clearTimeout(timer); reject(new Error(`cloudflared exited (${c})`)); });
+    child.on('exit', (c) => {
+      clearTimeout(timer); exited = true; exitCode = c;
+      reject(new Error(`cloudflared exited (${c})`)); // no-op once the address was handed out
+      if (!stopped) for (const cb of exitCbs.splice(0)) cb(c);
+    });
   });
 }
 
