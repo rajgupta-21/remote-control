@@ -176,11 +176,18 @@ export class SessionManager extends EventEmitter {
       const hit = saved.find((x) => x.id === savedId);
       if (!hit) continue;
       const agent = await AcpAgent.start(adapter.spawn({ cwd: hit.cwd }));
+      // ACP session/load replays the earlier conversation as updates *before* it answers, and nothing is attached
+      // yet: keep them, so the phone shows the history instead of an empty chat.
+      const replay: any[] = [];
+      const onReplay = (sid: string, update: any) => { if (sid === savedId) replay.push(update); };
+      agent.on('update', onReplay);
       try {
         await agent.loadSession(savedId, hit.cwd);
       } catch (e) {
         agent.kill();
         throw e instanceof Unsupported ? e : new Unsupported(String((e as Error).message));
+      } finally {
+        agent.off('update', onReplay);
       }
       const id = randomUUID();
       const now = new Date().toISOString();
@@ -193,6 +200,8 @@ export class SessionManager extends EventEmitter {
         prior: await git.snapshot(hit.cwd), rules: [], pending: new Map(), questions: new Map(), tools: new Map(), turn: false, queue: [], refreshing: Promise.resolve(), realCwd: realCwd(hit.cwd),
       };
       this.sessions.set(id, s);
+      this.setState(s, 'starting'); // first: the phone creates the session from its first state event, then takes the history
+      for (const ev of historyEvents(replay)) this.append(s, ev); // shown as history; no side effects (not this session's edits)
       this.attach(s, agent);
       this.setState(s, 'idle');
       return this.view(s);
@@ -555,4 +564,26 @@ export class SessionManager extends EventEmitter {
     this.append(s, { kind: 'permission', request: pr });
     this.setState(s, 'needs_you');
   }
+}
+
+/**
+ * A replayed conversation as log events. Your earlier messages arrive as `user_message_chunk` pieces; consecutive
+ * pieces become one `user` event (every app version shows those as your bubbles). Everything else stays an `acp`
+ * event, exactly as it would have looked live.
+ */
+export function historyEvents(updates: any[]): object[] {
+  const out: object[] = [];
+  let user: string | null = null;
+  const flush = () => { if (user !== null && user.trim()) out.push({ kind: 'user', text: user }); user = null; };
+  for (const u of updates) {
+    if (u?.sessionUpdate === 'user_message_chunk') {
+      const t = u.content?.type === 'text' ? String(u.content.text ?? '') : '';
+      user = (user ?? '') + t;
+      continue;
+    }
+    flush();
+    out.push({ kind: 'acp', update: u });
+  }
+  flush();
+  return out;
 }
