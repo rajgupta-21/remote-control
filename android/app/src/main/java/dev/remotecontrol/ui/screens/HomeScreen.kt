@@ -118,7 +118,7 @@ fun HomeScreen(
                     Text(project?.let { "New task in $it…" } ?: "Start a new task…", style = RcType.body13.copy(color = Rc.faint), modifier = Modifier.weight(1f), maxLines = 1)
                     RcIcon(R.drawable.ic_plus, tint = Rc.soft)
                 }
-                BottomNav(Tab.Home, onNavigate)
+                BottomNav(Tab.Home, onNavigate, knowledge = state.machine?.has(dev.remotecontrol.model.Feature.KNOWLEDGE) == true)
             }
         },
     ) {

@@ -40,7 +40,7 @@ private fun applyEvent(u: SessionUi, ev: Event, seq: Long, now: Long): SessionUi
         // A queued follow-up that just started: replace its placeholder so it shows once.
         val q = u.timeline.indexOfFirst { it is Item.Queued && it.text == ev.text }
         val base = if (q >= 0) u.timeline.filterIndexed { i, _ -> i != q } else u.timeline
-        u.copy(timeline = base + Item.UserMsg("u$seq", ev.text, ev.attachments), lastError = null)
+        u.copy(timeline = base + Item.UserMsg("u$seq", ev.text, ev.attachments), lastError = null, turnCostStart = u.costUsd)
     }
     is Event.Queued -> u.copy(timeline = u.timeline + Item.Queued("q$seq", ev.text, ev.queueId), queued = ev.position)
     is Event.QueueCleared -> u.copy(timeline = u.timeline.filterNot { it is Item.Queued }, queued = 0)
@@ -49,7 +49,7 @@ private fun applyEvent(u: SessionUi, ev: Event, seq: Long, now: Long): SessionUi
     is Event.PermissionResolved -> u.copy(pending = u.pending.filterNot { it.requestId == ev.requestId })
     is Event.Question -> if (u.questions.any { it.requestId == ev.question.requestId }) u else u.copy(questions = u.questions + ev.question)
     is Event.QuestionResolved -> u.copy(questions = u.questions.filterNot { it.requestId == ev.requestId })
-    is Event.TurnEnd -> u.copy(activeToolId = null)
+    is Event.TurnEnd -> u.copy(activeToolId = null, timeline = u.timeline + listOfNotNull(turnSummary(u, ev.stopReason, "ts$seq")))
     is Event.Changes -> u.copy(changes = ev.files)
     is Event.Error -> u.copy(timeline = u.timeline + Item.Notice("e$seq", ev.message, error = true), lastError = ev.message, activeToolId = null)
     is Event.MachineEv, is Event.Term, is Event.TermExit, is Event.PreviewNet, is Event.Notice, is Event.UpdateProgress, is Event.ScheduleRunEv, is Event.BoardEv, is Event.Unknown -> u

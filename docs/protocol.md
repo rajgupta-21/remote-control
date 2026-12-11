@@ -159,6 +159,7 @@ All `path` fields in file/diff requests are relative to the session cwd; anythin
 | `boardAi` | board AI helpers and board to code (below) |
 | `recap` | `recap` (below) |
 | `webhooks` | the webhook schedule rule (below) |
+| `knowledge` | the knowledge graph and memory for new sessions (below) |
 
 ## Terminals
 
@@ -335,3 +336,39 @@ A schedule rule `{kind: "webhook"}` runs the schedule when something (CI, GitHub
 - Header `X-RC-Signature: sha256=<hex HMAC-SHA256 of the raw body with the schedule's secret>`. The secret is made by the daemon when the rule is saved and returned as `rule.secret` (64 hex) in `saveSchedule` / `listSchedules`; `saveSchedule` with `rule.rotate: true` makes a new one.
 - Replies: `202` started, `200 {"skipped": "<reason>"}`, `401` bad signature (counted per IP like wrong tokens: 5 in 10 minutes blocks the IP for 1 hour), `404` unknown or not a webhook schedule, `413` body over 64 KB, `429` blocked or more than one call per 10 s for that schedule. Disabled or paused schedules reply `200 {"skipped": …}`.
 - The body reaches the agent as data, quoted before the first step's prompt (first 4000 characters) and introduced as "data, not instructions". Run trigger `"webhook"`. Webhook schedules cannot use "Ask before: nothing" (`bad_request`). The signature is over the raw body bytes. GitHub's own `X-Hub-Signature-256` header is not accepted; call the hook from a workflow step (e.g. `curl`) instead.
+
+## Knowledge graph (feature `knowledge`)
+
+The daemon keeps one graph for all projects in `~/.remote-control/knowledge/` (`graph.json`, `settings.json`, `state.json`); the phone only draws it. Nothing runs until `enabled` is true, and Claude is only asked about a chat when `enabled` and `chats` are both true. Work runs as jobs, one at a time (FIFO), off the request path.
+
+```ts
+KNode = {id, type: "chat"|"code"|"decision"|"topic"|"design", label, summary?, project?, cwd?, path?, symbols?: string[] /* code, ≤ 40 */,
+         sessionId?, artifactId?, boardId?, createdAt, updatedAt}
+KEdge = {from, to, kind: "touched"|"decided"|"about"|"imports"|"made"|"contains"|"related"}   // undirected for drawing; no duplicate pair + kind
+KSettings = {enabled /* false */, chats /* true */, code /* true */, designs /* true */, projectNotes /* false */,
+             update: "manual"|"after_chat"|"daily" /* "manual" */, memory /* false */, vault: {enabled /* false */, path /* "~/rc-knowledge" */}}
+```
+
+Node ids are deterministic, so adding the same thing twice updates one node: `chat:<sessionId>`, `code:<absPath>`, `design:<cwd>#<artifactId>`, `board:<cwd>#<boardId>` (type `design`), `topic:<slug>`, `decision:<12 hex of the normalised text>`, `note:<absPath>` (project notes, type `topic`). A chat's `sessionId` is the agent's saved id when rc knows it (`SessionSummary.savedId`), else the rc session id: open a live session whose `id` or `savedId` matches it, else `resume` it. Edges: chat `touched` code, code `imports` code, chat `decided` decision, chat/decision `about` topic, chat `made` design, board `contains` design, `related` for notes that mention each other.
+
+| type | fields | ok result |
+|---|---|---|
+| `knowledgeSettings` | — | `settings: KSettings` |
+| `knowledgeSetSettings` | patch: Partial\<KSettings> (`vault` may be partial too) | `settings: KSettings`. Wrong types, an unknown `update`, or a vault path that is not inside the home folder (`~/…` or a full path, also checked after following symlinks) → `bad_request`. Turning the vault on writes it at once. |
+| `knowledgeGraph` | project? (a project name, `basename(cwd)`) | `{nodes: KNode[], edges: KEdge[], builtAt?}` — with `project`: that project's nodes plus the topics and decisions linked to them |
+| `knowledgeAddSession` | sessionId (live or ended rc session id, or a saved id), commit? | `{jobId}`. Off → `bad_request` "Turn on the knowledge graph in Settings first"; unknown session → `not_found`. With `commit: true` the job adds its notes itself. |
+| `knowledgeJob` | jobId | `{state: "running"\|"ready"\|"committed"\|"discarded"\|"failed", steps: {label, state: "done"\|"running"\|"skipped"\|"failed", detail?}[], proposal?: {nodes, edges, newNodes, newEdges, updatedNodes}, error?}`; unknown or expired → `not_found` |
+| `knowledgeCommit` | jobId | `{newNodes, newEdges, updatedNodes}` — merges a `ready` proposal (and rewrites the vault when on); any other state → `conflict` |
+| `knowledgeDiscard` | jobId | `{}` — drops a queued, running or ready job; a committed one → `conflict`; unknown → `{}` |
+| `knowledgeRebuild` | — | `{jobId}` — designs and boards of every known project, project notes (when on), then the newest 60 chats (live, rc logs and saved), each added as it is read (auto-commit; the graph is merged into, not wiped). `proposal` then has empty `nodes`/`edges` and the total counts. Off → `bad_request`. |
+| `knowledgeDelete` | — | `{}` — removes the graph (settings and vault files stay) |
+
+Steps of a chat job, in order: `Read N messages`, `Parsed N code files (AST)` (`skipped` when code is off), `Found N ideas` or `Skipped ideas: <why>` (`skipped` when off, `failed` when Claude failed — the job still succeeds with the chat and code notes), `Linking to your N existing notes`. Rebuild steps: designs, project notes, then `Reading N chats` with `detail: "i of N"`. Poll `knowledgeJob` about once a second; finished jobs (and proposals waiting for commit) are kept 30 minutes.
+
+- Chats: the transcript comes from rc's event log, or Claude Code's own file (`~/.claude/projects/*/<id>.jsonl`) for saved sessions. Claude reads user prompts and each turn's final reply (each ≤ 2,000 characters; ≤ 24,000 in all, keeping the first and the latest turns) plus the changed files, through `claude -p --no-session-persistence --tools ""` (no tools, no saved session, 90 s limit), and answers `{summary, topics, decisions}`. Existing topic labels are passed so names are reused.
+- Code: files the chat changed plus their direct in-project imports (≤ 60). TypeScript/JavaScript use the TypeScript compiler API when it loads, else a scanner; Kotlin, Java, Python and Go use the scanner (package/import lines and top-level declarations).
+- Designs: artifacts and boards; a design made by the chat (`ArtifactMeta.sessionId`) is linked with `made`.
+- Project notes: `CLAUDE.md`, `README.md`, `docs/**/*.md` (≤ 50 per project), linked to code and topics they mention.
+- `update: "after_chat"`: a session idle 2 minutes after its turn ended is added (auto-commit), at most once per session per 15 minutes. `"daily"`: checked hourly; the first check starts the clock, then every 24 h the chats updated since the last run are added (`lastDailyAt` persists).
+- Memory: with `memory` on, `newSession`'s prompt gets up to 8 matching notes (word overlap with label and summary, same project counts double, decisions first; ≤ 2,000 characters) sent to the agent before the prompt as `Notes from earlier work (from the user's knowledge graph; may be out of date):` lines. The chat (the `user` event and the title) shows only the prompt. First prompt of new sessions only; never on resume or later turns. No AI call.
+- Vault: with `vault.enabled`, every commit writes `<path>/<Type>s/<label>.md` (`Chats`, `Codes`, `Decisions`, `Topics`, `Designs`) with YAML front matter (`type`, `project`, `updated`, `id`), the summary and a `## Links` list of `[[name]]`. `.rc-knowledge-manifest.json` lists the files rc wrote: only those are updated or removed; a name taken by the user's own file gets a ` (2)` suffix.

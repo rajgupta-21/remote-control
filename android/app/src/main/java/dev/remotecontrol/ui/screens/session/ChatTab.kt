@@ -50,6 +50,10 @@ import dev.remotecontrol.ui.theme.RcType
 /** The conversation: user bubbles, agent text, one quiet line per tool call, a card per sub-agent (tap to open it), the plan, and queued follow-ups. */
 @Composable
 fun ChatTab(s: SessionUi, modifier: Modifier = Modifier, sendNow: ((queueId: String) -> Unit)? = null, onOpenAgent: (agentId: String) -> Unit = {},
+    /** Tapping a file path in a reply (`src/a.ts:42`). Null: paths are not tappable. */
+    onOpenPath: ((dev.remotecontrol.md.ChatPath) -> Unit)? = null,
+    /** Tapping a turn's summary card (when files changed) opens the Changes tab. */
+    onReviewChanges: () -> Unit = {},
     /** Hoist this to keep the scroll position when the chat leaves the screen (for example while a sub-agent is open). */
     listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
 ) {
@@ -88,6 +92,8 @@ fun ChatTab(s: SessionUi, modifier: Modifier = Modifier, sendNow: ((queueId: Str
     LaunchedEffect(lastKey, total, follow, working) { if (follow && s.timeline.isNotEmpty()) list.scrollToItem(total - 1, Int.MAX_VALUE) }
 
     if (s.timeline.isEmpty()) { Box(modifier.fillMaxSize()) { EmptyState("Nothing here yet. Send a message below.") }; return }
+    val opener = remember(s.summary.cwd, onOpenPath) { onOpenPath?.let { dev.remotecontrol.md.PathOpener(s.summary.cwd, it) } }
+    androidx.compose.runtime.CompositionLocalProvider(dev.remotecontrol.md.LocalPathOpener provides opener) {
     Box(modifier.fillMaxSize()) {
     LazyColumn(Modifier.fillMaxSize().testTag("chat-list"), state = list, contentPadding = PaddingValues(horizontal = Rc.gutter, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(s.timeline, key = { it.id }) { item ->
@@ -116,6 +122,7 @@ fun ChatTab(s: SessionUi, modifier: Modifier = Modifier, sendNow: ((queueId: Str
                     else ToolLine(item, active = item.id == s.activeToolId)
                 is Item.PlanItem -> PlanBlock(item.entries)
                 is Item.Notice -> SelectionContainer { Text(item.text, style = RcType.small11_5.copy(color = if (item.error) Rc.coral else Rc.soft)) }
+                is Item.TurnSummary -> TurnSummaryCard(item, onReviewChanges)
             }
         }
         item(key = "working") {
@@ -146,6 +153,7 @@ fun ChatTab(s: SessionUi, modifier: Modifier = Modifier, sendNow: ((queueId: Str
         )
     }
     }
+    } // LocalPathOpener
 }
 
 @Composable

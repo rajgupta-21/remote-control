@@ -14,6 +14,8 @@ data class RcPalette(
     val text: Color, val soft: Color, val faint: Color,
     val accent: Color, val accentHi: Color, val accentWash: Color, val onAccent: Color,
     val amber: Color, val amberWash: Color, val mint: Color, val mintWash: Color, val coral: Color, val coralWash: Color, val sky: Color,
+    /** Topics in the knowledge graph. */
+    val violet: Color,
     val synKeyword: Color, val synString: Color, val synFunction: Color, val synNumber: Color, val synType: Color,
     val scrim: Color, val dark: Boolean,
 )
@@ -24,7 +26,7 @@ val Graphite = RcPalette(
     text = Color(0xFFECEDF0), soft = Color(0xFF9A9DA8), faint = Color(0xFF5E626D),
     accent = Color(0xFF5B8CFF), accentHi = Color(0xFF8FB0FF), accentWash = Color(0x245B8CFF), onAccent = Color.White,
     amber = Color(0xFFF2B45A), amberWash = Color(0x21F2B45A), mint = Color(0xFF4FD08F), mintWash = Color(0x1F4FD08F),
-    coral = Color(0xFFF07272), coralWash = Color(0x1FF07272), sky = Color(0xFF6FC3E8),
+    coral = Color(0xFFF07272), coralWash = Color(0x1FF07272), sky = Color(0xFF6FC3E8), violet = Color(0xFFB39CF0),
     synKeyword = Color(0xFFC792EA), synString = Color(0xFFA5D6A7), synFunction = Color(0xFF82AAFF), synNumber = Color(0xFFF78C6C), synType = Color(0xFFFFCB6B),
     scrim = Color(0x99050608), dark = true,
 )
@@ -35,7 +37,7 @@ val Paper = RcPalette(
     text = Color(0xFF1A1B1E), soft = Color(0xFF5F6168), faint = Color(0xFF9A9CA3),
     accent = Color(0xFF2F62F5), accentHi = Color(0xFF2F62F5), accentWash = Color(0x1A2F62F5), onAccent = Color.White,
     amber = Color(0xFFC27C12), amberWash = Color(0x1FC27C12), mint = Color(0xFF1E9E62), mintWash = Color(0x1A1E9E62),
-    coral = Color(0xFFD64545), coralWash = Color(0x1AD64545), sky = Color(0xFF2B8FC2),
+    coral = Color(0xFFD64545), coralWash = Color(0x1AD64545), sky = Color(0xFF2B8FC2), violet = Color(0xFF7C5CD6),
     synKeyword = Color(0xFF8A3FD1), synString = Color(0xFF2E7D32), synFunction = Color(0xFF1F5FD1), synNumber = Color(0xFFC2410C), synType = Color(0xFFA16207),
     scrim = Color(0x66101114), dark = false,
 )
@@ -79,6 +81,7 @@ object Rc {
     val coral get() = palette.coral // failed / removed
     val coralWash get() = palette.coralWash
     val sky get() = palette.sky // info
+    val violet get() = palette.violet // knowledge topics
 
     // syntax
     val keyword get() = palette.synKeyword

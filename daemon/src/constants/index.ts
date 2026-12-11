@@ -103,9 +103,10 @@ export const FEATURE = {
   recap: 'recap', // while-you-were-away summary
   webhooks: 'webhooks', // signed webhook trigger for schedules
   globalLists: 'globalLists', // designList / boardList with {all: true} list every known project
+  knowledge: 'knowledge', // knowledge graph (chats, code, designs, notes) and memory for new sessions
 } as const;
 /** Optional features this daemon offers; the phone shows their UI only when listed. Add a name only once it works. */
-export const FEATURES: string[] = [FEATURE.sendNow, FEATURE.lidTimeout, FEATURE.newSessionTitle, FEATURE.questions, FEATURE.update, FEATURE.schedules, FEATURE.boards, FEATURE.boardShare, FEATURE.boardAi, FEATURE.recap, FEATURE.webhooks, FEATURE.globalLists];
+export const FEATURES: string[] = [FEATURE.sendNow, FEATURE.lidTimeout, FEATURE.newSessionTitle, FEATURE.questions, FEATURE.update, FEATURE.schedules, FEATURE.boards, FEATURE.boardShare, FEATURE.boardAi, FEATURE.recap, FEATURE.webhooks, FEATURE.globalLists, FEATURE.knowledge];
 
 // Designs: Tailwind Play CDN, pinned and bundled into each version so designs render offline on the phone
 export const TAILWIND_URL = 'https://cdn.tailwindcss.com/3.4.17';
@@ -212,3 +213,44 @@ export const TERM_RING_BYTES = 256 * 1024;
 export const TERM_IDLE_MS = 24 * 3600_000;
 export const PORTS_POLL_MS = 10_000;
 export const TERM_KEEP_EXITED = 5;
+
+// Knowledge graph
+export const KNOWLEDGE_DIRNAME = 'knowledge';
+export const KNOWLEDGE_DEFAULT_VAULT = '~/rc-knowledge';
+/** Finished jobs (and proposals waiting for "Add to graph") are kept this long. */
+export const KNOWLEDGE_JOB_KEEP_MS = 30 * 60_000;
+/** Claude gets this long to read one transcript and answer. */
+export const KNOWLEDGE_AI_TIMEOUT_MS = 90_000;
+/** Transcript sent to Claude: user prompts, each turn's final reply and touched files, cut to this many characters. */
+export const KNOWLEDGE_TRANSCRIPT_MAX = 24_000;
+/** One user prompt or reply in the transcript is cut to this many characters. */
+export const KNOWLEDGE_TURN_TEXT_MAX = 2_000;
+/** Existing topic labels passed to Claude so it reuses them. */
+export const KNOWLEDGE_TOPICS_IN_PROMPT = 150;
+export const KNOWLEDGE_TOPICS_MAX = 8;
+export const KNOWLEDGE_DECISIONS_MAX = 10;
+export const KNOWLEDGE_LABEL_MAX = 120;
+export const KNOWLEDGE_SUMMARY_MAX = 600;
+/** Code files parsed per chat (touched files plus their direct in-project imports). */
+export const KNOWLEDGE_CODE_FILES_MAX = 60;
+export const KNOWLEDGE_CODE_FILE_BYTES = 512 * 1024;
+export const KNOWLEDGE_SYMBOLS_MAX = 40;
+/** Project notes (CLAUDE.md, README.md, docs/**\/*.md) per project. */
+export const KNOWLEDGE_NOTES_MAX = 50;
+export const KNOWLEDGE_NOTE_BYTES = 256 * 1024;
+/** Rebuild reads at most this many sessions, newest first. */
+export const KNOWLEDGE_REBUILD_SESSIONS = 60;
+/** Event logs looked at when matching saved ids and designs to chats. */
+export const KNOWLEDGE_LOG_SCAN_MAX = 400;
+export const KNOWLEDGE_NODES_MAX = 5_000;
+export const KNOWLEDGE_EDGES_MAX = 20_000;
+/** "After each chat": a session idle this long after its turn ended is added... */
+export const KNOWLEDGE_AFTER_CHAT_IDLE_MS = 2 * 60_000;
+/** ...at most once per this long. */
+export const KNOWLEDGE_AFTER_CHAT_GAP_MS = 15 * 60_000;
+export const KNOWLEDGE_DAILY_MS = 24 * 3_600_000;
+export const KNOWLEDGE_DAILY_CHECK_MS = 3_600_000;
+/** Memory for new sessions: at most this many notes in at most this many characters. */
+export const KNOWLEDGE_MEMORY_NOTES = 8;
+export const KNOWLEDGE_MEMORY_MAX = 2_000;
+export const KNOWLEDGE_VAULT_MANIFEST = '.rc-knowledge-manifest.json';

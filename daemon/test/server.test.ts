@@ -9,18 +9,21 @@ import { tempHome, fakeAdapter, until } from './helpers.ts';
 import { loadConfig } from '../src/config.ts';
 import { SessionManager } from '../src/sessions.ts';
 import { Awake } from '../src/awake.ts';
-import { startServer } from '../src/server.ts';
+import { startServer, type ServerDeps } from '../src/server.ts';
+import { writeStore } from '../src/store.ts';
 import { NOTICE_REF_MAX, NOTICE_TEXT_MAX, NOTICE_TITLE_MAX } from '../src/constants/index.ts';
 
 const cleanups: (() => unknown)[] = [];
 after(async () => { for (const c of cleanups) await c(); });
 
-async function boot() {
+async function boot(extra: Partial<ServerDeps> = {}) {
   const home = tempHome();
   const config = { ...loadConfig(), port: 0 };
   const sessions = new SessionManager({ adapters: [fakeAdapter], dir: join(home, 'sessions') });
   const awake = new Awake(null);
-  const srv = await startServer({ config, sessions, awake, adapters: [fakeAdapter], os: 'mac', tunnel: () => ({ url: 'https://a-b.trycloudflare.com', healthy: true }) });
+  // the knowledge graph never looks at the real home folder in tests
+  const kHome = realpathSync(mkdtempSync(join(tmpdir(), 'rc-srv-home-')));
+  const srv = await startServer({ config, sessions, awake, adapters: [fakeAdapter], os: 'mac', tunnel: () => ({ url: 'https://a-b.trycloudflare.com', healthy: true }), knowledge: { home: kHome, claudeRoot: join(kHome, '.claude', 'projects') }, ...extra });
   cleanups.push(() => sessions.endAll(), () => srv.close());
   return { config, sessions, srv };
 }
@@ -312,7 +315,7 @@ test('hello advertises the new features; setLidTimeout accepts only the offered 
   const { srv, config } = await boot();
   const c = await connect(srv.port);
   const r = await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
-  assert.deepEqual([...r.machine.features].sort(), ['boardAi', 'boardShare', 'boards', 'lidTimeout', 'newSessionTitle', 'questions', 'recap', 'schedules', 'sendNow', 'update', 'webhooks', 'globalLists'].sort());
+  assert.deepEqual([...r.machine.features].sort(), ['boardAi', 'boardShare', 'boards', 'lidTimeout', 'newSessionTitle', 'questions', 'recap', 'schedules', 'sendNow', 'update', 'webhooks', 'globalLists', 'knowledge'].sort());
   assert.equal(r.machine.version.package, '0.1.0');
   assert.match(r.machine.version.commit, /^[0-9a-f]{7,40}$/);
   assert.equal((await c.req('setLidTimeout', { minutes: 30 })).ok, true);
@@ -566,4 +569,73 @@ test('designs and boards can be listed across every known project at once', asyn
   // One project still works as before
   assert.deepEqual((await c.req('designList', { cwd: a })).artifacts.map((x: any) => x.id), ['home-page']);
   c.ws.terminate();
+});
+
+test('knowledge: settings round trip, add-session refused while off, graph and job requests', async () => {
+  const { srv, config, sessions } = await boot();
+  const c = await connect(srv.port);
+  const h = await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
+  assert.ok(h.machine.features.includes('knowledge'));
+  const st = await c.req('knowledgeSettings');
+  assert.equal(st.ok, true);
+  assert.equal(st.settings.enabled, false);
+  assert.equal(st.settings.update, 'manual');
+  const { session } = await c.req('newSession', { cwd: repo(), cli: 'fake', askBefore: 'risky', prompt: 'echo hi' });
+  await until(() => sessions.get(session.id)?.state === 'done');
+  const off = await c.req('knowledgeAddSession', { sessionId: session.id });
+  assert.equal(off.ok, false);
+  assert.equal(off.error.code, 'bad_request');
+  assert.equal(off.error.message, 'Turn on the knowledge graph in Settings first');
+  assert.equal((await c.req('knowledgeRebuild')).error.code, 'bad_request');
+  assert.equal((await c.req('knowledgeSetSettings', { patch: { vault: { path: '/etc/rc' } } })).error.code, 'bad_request');
+  assert.equal((await c.req('knowledgeSetSettings', { patch: { update: 'hourly' } })).error.code, 'bad_request');
+  const on = await c.req('knowledgeSetSettings', { patch: { enabled: true, chats: false } });
+  assert.equal(on.settings.enabled, true);
+  const add = await c.req('knowledgeAddSession', { sessionId: session.id });
+  assert.equal(add.ok, true, JSON.stringify(add));
+  let job: any;
+  for (let i = 0; i < 100 && (job = await c.req('knowledgeJob', { jobId: add.jobId })).state === 'running'; i++) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(job.state, 'ready', JSON.stringify(job));
+  assert.equal(job.steps.length, 4);
+  assert.equal(job.steps[2].label, 'Skipped ideas: chats are turned off in Settings');
+  const counts = await c.req('knowledgeCommit', { jobId: add.jobId });
+  assert.equal(counts.ok, true);
+  assert.ok(counts.newNodes >= 1);
+  const g = await c.req('knowledgeGraph', {});
+  assert.ok(g.nodes.some((n: any) => n.type === 'chat' && n.sessionId === session.savedId));
+  assert.ok(g.builtAt);
+  assert.equal((await c.req('knowledgeGraph', { project: 'no-such-project' })).nodes.length, 0);
+  assert.equal((await c.req('knowledgeJob', { jobId: 'nope' })).error.code, 'not_found');
+  assert.equal((await c.req('knowledgeAddSession', { sessionId: 'nope' })).error.code, 'not_found');
+  assert.equal((await c.req('knowledgeDiscard', { jobId: add.jobId })).error.code, 'conflict');
+  assert.equal((await c.req('knowledgeDelete')).ok, true);
+  assert.equal((await c.req('knowledgeGraph')).nodes.length, 0);
+  c.ws.terminate();
+  await srv.close();
+});
+
+test("knowledge memory: a new session's first prompt gets the notes, the chat shows only the prompt", async () => {
+  const home = tempHome();
+  const T = '2026-12-11T10:00:00.000Z';
+  writeStore(join(home, 'knowledge', 'settings.json'), 1, { enabled: true, chats: true, code: true, designs: true, projectNotes: false, update: 'manual', memory: true, vault: { enabled: false, path: '~/rc-knowledge' } });
+  writeStore(join(home, 'knowledge', 'graph.json'), 1, { nodes: [{ id: 'decision:abc', type: 'decision', label: 'Stop by sending count 0', summary: 'Stop by sending count 0 — LiveService always calls startForeground first.', createdAt: T, updatedAt: T }], edges: [] });
+  const config = { ...loadConfig(), port: 0 };
+  const sessions = new SessionManager({ adapters: [fakeAdapter], dir: join(home, 'sessions') });
+  const kHome = realpathSync(mkdtempSync(join(tmpdir(), 'rc-srv-home-')));
+  const srv = await startServer({ config, sessions, awake: new Awake(null), adapters: [fakeAdapter], os: 'mac', tunnel: () => ({ url: '', healthy: false }), knowledge: { home: kHome, claudeRoot: join(kHome, 'none') } });
+  cleanups.push(() => sessions.endAll(), () => srv.close());
+  const c = await connect(srv.port);
+  await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
+  const { session } = await c.req('newSession', { cwd: repo(), cli: 'fake', askBefore: 'risky', prompt: 'Why does LiveService crash on stop?' });
+  assert.equal(session.title, 'Why does LiveService crash on stop?', 'the title comes from the prompt alone');
+  await until(() => sessions.get(session.id)?.state === 'done');
+  const evs = sessions.log(session.id).all().map((e) => e.event);
+  assert.deepEqual(evs.filter((e: any) => e.kind === 'user').map((e: any) => e.text), ['Why does LiveService crash on stop?']);
+  const reply = evs.filter((e: any) => e.kind === 'acp' && e.update?.sessionUpdate === 'agent_message_chunk').map((e: any) => e.update.content.text).join('');
+  assert.match(reply, /^Notes from earlier work \(from the user's knowledge graph; may be out of date\):\n- Decision: Stop by sending count 0 — LiveService always calls startForeground first\.\n\nWhy does LiveService crash on stop\?$/);
+  // later prompts get nothing extra
+  await sessions.prompt(session.id, 'echo again');
+  assert.equal(sessions.get(session.id)?.state, 'done');
+  c.ws.terminate();
+  await srv.close();
 });

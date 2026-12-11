@@ -13,7 +13,7 @@ export type Config = {
   lidTimeoutMin?: number;
 };
 
-export type CreateSessionOpts = { cwd: string; cli: string; model?: string; agent?: string; askBefore: AskBefore; prompt?: string; /** the session's name; else taken from the prompt */ title?: string; attachments?: import('../attachments.ts').Attachment[]; worktree?: import('../worktrees.ts').WorktreeInfo; /** set when a schedule started this session */ schedule?: ScheduleTag };
+export type CreateSessionOpts = { cwd: string; cli: string; model?: string; agent?: string; askBefore: AskBefore; prompt?: string; /** the session's name; else taken from the prompt */ title?: string; attachments?: import('../attachments.ts').Attachment[]; worktree?: import('../worktrees.ts').WorktreeInfo; /** set when a schedule started this session */ schedule?: ScheduleTag; /** sent to the agent before the first prompt but not shown in the chat (knowledge memory) */ context?: string };
 export type ScheduleTag = { id: string; name: string; runId: string };
 
 export type LoggedEvent = { seq: number; ts: number; event: any };

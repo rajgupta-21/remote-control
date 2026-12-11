@@ -23,7 +23,7 @@ class BottomNavTest {
     @get:Rule val rule = createComposeRule()
 
     @Test fun tabsHaveEqualWidthsAndFullLabelsAtLargeFont() {
-        rule.smallPhone(fontScale = 1.3f) { BottomNav(Tab.Home) {} }
+        rule.smallPhone(fontScale = 1.3f) { BottomNav(Tab.Home, onSelect = {}, knowledge = true) }
         val widths = Tab.entries.map { t ->
             val b = rule.onNodeWithTag("tab-${t.name}").getBoundsInRoot()
             assertTrue("${t.label} tab is shorter than 48dp", b.bottom - b.top >= 48.dp)
@@ -38,5 +38,13 @@ class BottomNavTest {
             assertTrue("${t.label} label is cut off", l.size.width + 0.5f >= l.multiParagraph.maxIntrinsicWidth)
             assertFalse("${t.label} label is ellipsized", l.lineCount > 1 || l.isLineEllipsized(0))
         }
+    }
+
+    @Test fun knowledgeTabOnlyWhenTheComputerHasIt() {
+        assertFalse(Tab.Knowledge in navTabs(knowledge = false))
+        assertTrue(navTabs(knowledge = true).let { it.indexOf(Tab.Knowledge) == it.indexOf(Tab.Design) + 1 && it.last() == Tab.Settings })
+        rule.smallPhone { BottomNav(Tab.Home, onSelect = {}) }
+        rule.onNodeWithTag("tab-Settings").assertExists()
+        rule.onNodeWithTag("tab-Knowledge").assertDoesNotExist()
     }
 }

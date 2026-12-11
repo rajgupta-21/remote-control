@@ -353,3 +353,53 @@ test('a stale send-now flag never makes a later real failure look intentional', 
   assert.ok(events.slice(before).some((e) => e.event.kind === 'error'));
   m.end(s.id);
 });
+
+test('resume shows the earlier conversation the agent replays on load; old edits are history, not this session\'s changes', async () => {
+  process.env.FAKE_LOAD = '1';
+  process.env.FAKE_REPLAY = '1';
+  try {
+    const cwd = mkdtempSync(join(tmpdir(), 'rc-cwd-'));
+    const saving = { ...fakeAdapter, listSaved: async () => [{ id: 'old-1', cwd, title: 'Fix login', updatedAt: '' }] };
+    const m = new SessionManager({ adapters: [saving], dir: mkdtempSync(join(tmpdir(), 'rc-sess-')) });
+    managers.push(m);
+    const s = await m.resume('old-1');
+    const evs = m.log(s.id).since(0).map((e) => e.event);
+    // the phone only learns about a session from a state event: it must come before the history, or the app drops it
+    assert.equal(evs[0].kind, 'state');
+    // your earlier message comes back as one user message, before the agent's reply
+    assert.deepEqual(evs.filter((e) => e.kind === 'user').map((e) => e.text), ['Fix the login bug']);
+    const reply = evs.filter((e) => e.kind === 'acp' && e.update.sessionUpdate === 'agent_message_chunk').map((e) => e.update.content.text).join('');
+    assert.equal(reply, 'Fixed it.');
+    assert.ok(evs.findIndex((e) => e.kind === 'user') < evs.findIndex((e) => e.kind === 'acp' && e.update.sessionUpdate === 'agent_message_chunk'));
+    assert.ok(evs.some((e) => e.kind === 'acp' && e.update.toolCallId === 'old-edit'));
+    assert.equal(m.touched(s.id).size, 0); // history edits are not this session's changes
+    assert.equal(m.get(s.id)!.state, 'idle');
+    // a new message after resuming works and comes after the history
+    await m.prompt(s.id, 'echo again');
+    await until(() => m.log(s.id).since(0).some((e) => e.event.kind === 'turn_end'));
+    assert.deepEqual(m.log(s.id).since(0).filter((e) => e.event.kind === 'user').map((e) => e.event.text), ['Fix the login bug', 'echo again']);
+    m.end(s.id);
+  } finally {
+    delete process.env.FAKE_LOAD;
+    delete process.env.FAKE_REPLAY;
+  }
+});
+
+test('waking an idled-out session does not duplicate the history the agent replays', async () => {
+  process.env.FAKE_LOAD = '1';
+  process.env.FAKE_REPLAY = '1';
+  try {
+    const m = new SessionManager({ adapters: [fakeAdapter], dir: mkdtempSync(join(tmpdir(), 'rc-sess-')), idleMs: 50 });
+    managers.push(m);
+    const cwd = mkdtempSync(join(tmpdir(), 'rc-cwd-'));
+    const s = await m.create({ cwd, cli: 'fake', askBefore: 'risky', prompt: 'echo a' });
+    await until(() => m.get(s.id)!.state === 'idle' && !(m as any).sessions.get(s.id).agent);
+    await m.prompt(s.id, 'echo b');
+    await until(() => m.log(s.id).since(0).filter((e) => e.event.kind === 'turn_end').length === 2);
+    assert.deepEqual(m.log(s.id).since(0).filter((e) => e.event.kind === 'user').map((e) => e.event.text), ['echo a', 'echo b']);
+    m.end(s.id);
+  } finally {
+    delete process.env.FAKE_LOAD;
+    delete process.env.FAKE_REPLAY;
+  }
+});

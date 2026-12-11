@@ -7,6 +7,7 @@
 //   "blocks…"  -> replies with the prompt's content block types, e.g. "text,image"
 //   "two"      -> asks two permissions at once (like two sub-agents), replies with both choices
 //   "ask"      -> asks a form question (elicitation/create) and replies "<action>:<content json>"
+//   "Notes from earlier work…" -> replies with the whole prompt text (knowledge memory tests)
 import { agent, ndJsonStream, methods } from '@agentclientprotocol/sdk/unstable';
 import { Readable, Writable } from 'node:stream';
 import { writeFileSync } from 'node:fs';
@@ -26,8 +27,16 @@ const app = agent({ name: 'fake' })
     sessions.set(sessionId, { cwd: params.cwd });
     return { sessionId };
   })
-  .onRequest(methods.agent.session.load, ({ params }) => {
+  .onRequest(methods.agent.session.load, async ({ params, client }) => {
     sessions.set(params.sessionId, { cwd: params.cwd });
+    // Like real agents (ACP session/load), FAKE_REPLAY=1 replays the earlier conversation before answering.
+    if (process.env.FAKE_REPLAY === '1') {
+      const up = (update: any) => client.notify(methods.client.session.update, { sessionId: params.sessionId, update });
+      await up({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'Fix the ' } });
+      await up({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'login bug' } });
+      await up({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Fixed it.' } });
+      await up({ sessionUpdate: 'tool_call', toolCallId: 'old-edit', title: 'Edit old.ts', kind: 'edit', status: 'completed', locations: [{ path: join(params.cwd, 'old.ts') }] });
+    }
     return {};
   })
   .onNotification(methods.agent.session.cancel, ({ params }) => {
@@ -41,6 +50,10 @@ const app = agent({ name: 'fake' })
         sessionId: params.sessionId,
         update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: t } },
       });
+    if (text.startsWith('Notes from earlier work')) {
+      await say(text);
+      return { stopReason: 'end_turn' };
+    }
     if (text.startsWith('echo ')) {
       await say(text.slice(5));
       return { stopReason: 'end_turn' };
