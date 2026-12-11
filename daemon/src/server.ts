@@ -141,6 +141,13 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
   statsTimer.unref();
   /** A folder the phone may open terminals in: a session's folder, or inside a known project. */
   const shares = new Map<string, { stop: () => void; timer: NodeJS.Timeout }>();
+  /** Every project folder rc knows (recent projects and session folders), real paths, no repeats. */
+  const knownProjects = (): string[] => [...new Set([...config.recentProjects, ...sessions.list().map((x) => x.cwd)]
+    .flatMap((k) => { try { return [realpathSync(k)]; } catch { return []; } }))];
+  /** `{all: true}`: run [one] for every known project and tag each item with its folder, newest first. */
+  const acrossProjects = <T extends { updatedAt: string }>(one: (cwd: string) => T[]) =>
+    knownProjects().flatMap((cwd) => { try { return one(cwd).map((x) => ({ ...x, cwd, project: basename(cwd) })); } catch { return []; } })
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const projectCwd = (m: any): string => {
     if (m.sessionId) return sess(m).cwd;
     let cwd: string;
@@ -305,7 +312,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
   boardAi.on('changed', onAiChanged);
   const owner = { name: config.name, role: 'owner' as const };
   const boardHandlers: Record<string, Handler> = {
-    boardList: async (m) => ({ boards: boardsOf(m).list() }),
+    boardList: async (m) => ({ boards: m.all === true ? acrossProjects((cwd) => new Boards(cwd).list()) : boardsOf(m).list() }),
     boardCreate: async (m) => { const board = boardsOf(m).create(String(m.title ?? '')); changedIn(projectCwd(m))(board.id, board.version); return { board }; },
     boardDelete: async (m) => { boardsOf(m).delete(String(m.boardId)); changedIn(projectCwd(m))(String(m.boardId)); },
     boardGet: async (m) => boardsOf(m).get(String(m.boardId)),
@@ -381,7 +388,8 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
   };
 
   const handlers: Record<string, Handler> = {
-    listProjects: async () => ({ projects: config.recentProjects.map((p) => ({ path: p, name: basename(p) })) }),
+    // Recent projects plus folders that only a session has used, so every project with designs or boards is pickable
+    listProjects: async () => ({ projects: [...new Set([...config.recentProjects, ...sessions.list().map((x) => x.cwd)])].map((p) => ({ path: p, name: basename(p) })) }),
     listSessions: async () => ({ sessions: sessions.list() }),
     setLidProtection: async (m) => {
       if (typeof m.on !== 'boolean') throw new BadRequest('on must be true or false');
@@ -592,7 +600,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     updateCheck: async () => updater.check(),
     updateApply: async (m) => updater.apply({ force: m.force === true }),
     // ---- design studio ----
-    designList: async (m) => ({ artifacts: listArtifacts(projectCwd(m)) }),
+    designList: async (m) => ({ artifacts: m.all === true ? acrossProjects(listArtifacts) : listArtifacts(projectCwd(m)) }),
     designStart: async (m) => startDesign(projectCwd(m), m),
     /** One version's files; a Tailwind CDN tag is swapped for a bundled copy so the phone shows it offline. */
     designGet: async (m) => {

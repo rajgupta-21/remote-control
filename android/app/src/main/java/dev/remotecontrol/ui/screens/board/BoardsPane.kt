@@ -64,6 +64,8 @@ interface BoardsSource {
     /** Board events as the daemon sent them (`board_*` and `schedule_run`). */
     val events: Flow<JsonObject>
     suspend fun list(cwd: String): List<BoardSummary>
+    /** Boards of every project, each with its cwd (feature `globalLists`). */
+    suspend fun listAll(): List<BoardSummary> = emptyList()
     suspend fun create(cwd: String, title: String): BoardRef
     suspend fun delete(cwd: String, boardId: String)
     /** The board web page (daemon/web/board.html). */
@@ -80,6 +82,7 @@ class RequestBoards(
     private val request: suspend (type: String, body: JsonObject, timeoutMs: Long?) -> JsonObject,
 ) : BoardsSource {
     override suspend fun list(cwd: String) = RcJson.decodeFromJsonElement(BoardsReply.serializer(), request("boardList", BoardBodies.list(cwd), null)).boards
+    override suspend fun listAll() = RcJson.decodeFromJsonElement(BoardsReply.serializer(), request("boardList", BoardBodies.listAll(), null)).boards
     override suspend fun create(cwd: String, title: String) = RcJson.decodeFromJsonElement(BoardReply.serializer(), request("boardCreate", BoardBodies.create(cwd, title), null)).board
     override suspend fun delete(cwd: String, boardId: String) { request("boardDelete", BoardBodies.delete(cwd, boardId), null) }
     override suspend fun page() = RcJson.decodeFromJsonElement(BoardPageReply.serializer(), request("boardPage", JsonObject(emptyMap()), null)).html
@@ -94,7 +97,8 @@ val StoreBoards: BoardsSource by lazy { RequestBoards(Store.boardEvents) { t, b,
 internal fun Throwable.plain() = message?.takeIf { it.isNotBlank() } ?: "Something went wrong"
 
 /**
- * Design → Boards: the boards of project [cwd] with frames, open comments and last change; create and delete.
+ * Design → Boards: the boards of project [cwd] (or of every project when [all]) with frames, open comments and last
+ * change; create (in [cwd]) and delete.
  * Refreshes live on board events. Shown only when the computer has [dev.remotecontrol.model.Feature.BOARDS].
  * [creating] opens the "New board" sheet (the Design header's + button); [onCreateDone] closes it.
  */
@@ -107,27 +111,27 @@ fun BoardsPane(
     onCreate: () -> Unit,
     onCreateDone: () -> Unit,
     source: BoardsSource = StoreBoards,
+    all: Boolean = false,
 ) {
-    var boards by remember(cwd) { mutableStateOf<List<BoardSummary>?>(null) }
-    var error by remember(cwd) { mutableStateOf<String?>(null) }
+    var boards by remember(cwd, all) { mutableStateOf<List<BoardSummary>?>(null) }
+    var error by remember(cwd, all) { mutableStateOf<String?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
     var deleting by remember { mutableStateOf<BoardSummary?>(null) }
     val scope = rememberCoroutineScope()
 
     suspend fun load() {
-        val c = cwd ?: return
-        try { boards = source.list(c); error = null }
+        try { boards = if (all) source.listAll() else source.list(cwd ?: return); error = null }
         catch (e: CancellationException) { throw e }
         catch (e: Exception) { if (boards == null) error = e.plain() else Store.errors.value = e.plain() }
     }
-    LaunchedEffect(cwd, online, attempt) { if (online) load() }
-    LaunchedEffect(cwd, online, source) {
+    LaunchedEffect(cwd, all, online, attempt) { if (online) load() }
+    LaunchedEffect(cwd, all, online, source) {
         if (online) source.events.collect { e -> if (BoardBridge.refreshesList(e)) load() }
     }
 
     val list = boards
     when {
-        cwd == null -> ErrorState("No project yet", "Pick a project above. Boards belong to a project.", Modifier.testTag("boards-noproject"), icon = R.drawable.ic_folder)
+        cwd == null && !all -> ErrorState("No project yet", "Pick a project above. Boards belong to a project.", Modifier.testTag("boards-noproject"), icon = R.drawable.ic_folder)
         !online && list == null -> ErrorState("Not connected", "Boards live on your computer. Connect to it to see them.", Modifier.testTag("boards-offline"), icon = R.drawable.ic_cloud)
         error != null -> ErrorState("Couldn't load boards", error!!, Modifier.testTag("boards-error"), icon = R.drawable.ic_image,
             primary = ErrorAction("Try again") { error = null; boards = null; attempt++ })
@@ -148,7 +152,7 @@ fun BoardsPane(
                     list.forEachIndexed { i, b ->
                         GroupItem(
                             b.title.ifBlank { "Untitled board" }, Modifier.testTag("board-${b.id}"), divider = i > 0,
-                            subtitle = boardSubtitle(b.frames, b.openComments, b.updatedAt),
+                            subtitle = listOfNotNull(b.project?.takeIf { all }, boardSubtitle(b.frames, b.openComments, b.updatedAt)).joinToString(" · "),
                             leading = { RcIcon(R.drawable.ic_image, tint = if (b.openComments > 0) Rc.accent else Rc.faint) },
                             trailing = { IconBtn(R.drawable.ic_trash, "Delete ${b.title}", { deleting = b }, Modifier.testTag("board-delete-${b.id}"), tint = Rc.faint) },
                             onClick = { onOpen(b) },
@@ -180,7 +184,7 @@ fun BoardsPane(
         RcSheet(onDismiss = { deleting = null }, title = "Delete “${b.title.ifBlank { "Untitled board" }}”?", actions = {
             RcButton("Cancel", ButtonKind.Ghost, Modifier.weight(1f)) { deleting = null }
             RcButton("Delete “${b.title.ifBlank { "board" }.take(24)}”", ButtonKind.Danger, Modifier.weight(1f).testTag("board-delete-confirm"), enabled = !busy && online) {
-                val c = cwd ?: return@RcButton
+                val c = b.cwd ?: cwd ?: return@RcButton
                 busy = true
                 scope.launch {
                     try { source.delete(c, b.id); boards = boards?.filterNot { it.id == b.id }; deleting = null }

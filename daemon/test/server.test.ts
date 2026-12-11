@@ -1,7 +1,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import WebSocket from 'ws';
@@ -312,7 +312,7 @@ test('hello advertises the new features; setLidTimeout accepts only the offered 
   const { srv, config } = await boot();
   const c = await connect(srv.port);
   const r = await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
-  assert.deepEqual([...r.machine.features].sort(), ['boardAi', 'boardShare', 'boards', 'lidTimeout', 'newSessionTitle', 'questions', 'recap', 'schedules', 'sendNow', 'update', 'webhooks']);
+  assert.deepEqual([...r.machine.features].sort(), ['boardAi', 'boardShare', 'boards', 'lidTimeout', 'newSessionTitle', 'questions', 'recap', 'schedules', 'sendNow', 'update', 'webhooks', 'globalLists'].sort());
   assert.equal(r.machine.version.package, '0.1.0');
   assert.match(r.machine.version.commit, /^[0-9a-f]{7,40}$/);
   assert.equal((await c.req('setLidTimeout', { minutes: 30 })).ok, true);
@@ -533,5 +533,37 @@ test('a schedules file from a newer rc does not stop the daemon; schedule reques
   assert.equal(r.error.code, 'unsupported');
   assert.match(r.error.message, /newer version/);
   assert.equal(JSON.parse(readFileSync(join(home, 'schedules.json'), 'utf8')).schema, 99); // untouched
+  c.ws.terminate();
+});
+
+test('designs and boards can be listed across every known project at once', async () => {
+  const home = tempHome();
+  const config = { ...loadConfig(), port: 0 };
+  const a = mkdtempSync(join(tmpdir(), 'rc-all-a-'));
+  const b = mkdtempSync(join(tmpdir(), 'rc-all-b-'));
+  config.recentProjects = [a, b];
+  for (const [cwd, id] of [[a, 'home-page'], [b, 'pricing']]) {
+    const dir = join(cwd, '.rc', 'artifacts', id);
+    mkdirSync(join(dir, 'v1'), { recursive: true });
+    writeFileSync(join(dir, 'meta.json'), JSON.stringify({ id, title: id, kind: 'screen', createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z', versions: [1] }));
+    writeFileSync(join(dir, 'v1', 'index.html'), '<p>x</p>');
+  }
+  const sessions = new SessionManager({ adapters: [fakeAdapter], dir: join(home, 'sessions') });
+  const srv = await startServer({ config, sessions, awake: new Awake(null), adapters: [fakeAdapter], os: 'mac', tunnel: () => ({ url: null, healthy: false }) });
+  cleanups.push(() => sessions.endAll(), () => srv.close());
+  const c = await connect(srv.port);
+  const hello = await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
+  assert.ok(hello.machine.features.includes('globalLists'));
+  await c.req('boardCreate', { cwd: a, title: 'Checkout' });
+  await c.req('boardCreate', { cwd: b, title: 'Onboarding' });
+
+  const boards = (await c.req('boardList', { all: true })).boards;
+  assert.deepEqual(boards.map((x: any) => x.title).sort(), ['Checkout', 'Onboarding']);
+  assert.equal(boards.find((x: any) => x.title === 'Checkout').cwd, realpathSync(a));
+  const designs = (await c.req('designList', { all: true })).artifacts;
+  assert.deepEqual(designs.map((x: any) => x.id).sort(), ['home-page', 'pricing']);
+  assert.equal(designs.find((x: any) => x.id === 'pricing').cwd, realpathSync(b));
+  // One project still works as before
+  assert.deepEqual((await c.req('designList', { cwd: a })).artifacts.map((x: any) => x.id), ['home-page']);
   c.ws.terminate();
 });

@@ -87,6 +87,8 @@ object Feature {
     const val RECAP = "recap"
     /** Schedule rule `{kind: "webhook"}`: a signed POST to the control tunnel starts the schedule. */
     const val WEBHOOKS = "webhooks"
+    /** `designList` / `boardList` with `{all: true}` list every project on the computer (Design → "All projects"). */
+    const val GLOBAL_LISTS = "globalLists"
 }
 
 /** Topics of the machine-level `notice` event; each one becomes a phone notification. */
@@ -186,6 +188,8 @@ data class UsageDay(
 @Serializable data class ArtifactInfo(
     val id: String, val title: String = "", val kind: String = "screen", val createdAt: String = "", val updatedAt: String = "",
     val versions: List<Int> = emptyList(), val ready: List<Int> = emptyList(), val agent: String? = null, val sessionId: String? = null,
+    /** The project folder, set when listed with `{all: true}`. */
+    val cwd: String? = null,
 )
 @Serializable data class ArtifactsReply(val artifacts: List<ArtifactInfo> = emptyList())
 @Serializable data class DesignStartReply(val artifactId: String, val version: Int, val sessionId: String)

@@ -324,6 +324,8 @@ object Store {
     val lastTab = mutableMapOf<String, String>()
     // ---- design studio ----
     suspend fun designList(cwd: String) = call("designList", dev.remotecontrol.model.ArtifactsReply.serializer(), obj("cwd" to cwd)).artifacts
+    /** Designs of every project on the computer, each with its [dev.remotecontrol.model.ArtifactInfo.cwd] (feature `globalLists`). */
+    suspend fun designListAll() = call("designList", dev.remotecontrol.model.ArtifactsReply.serializer(), obj("all" to true)).artifacts
     suspend fun designStart(cwd: String, request: String, kind: String, cli: String, device: String, theme: String, variations: Int, artifactId: String? = null, notes: List<String> = emptyList()) =
         call("designStart", dev.remotecontrol.model.DesignStartReply.serializer(), obj("cwd" to cwd, "request" to request, "kind" to kind, "cli" to cli, "device" to device, "theme" to theme, "variations" to variations, "artifactId" to artifactId, "notes" to notes.ifEmpty { null }))
     suspend fun designGet(cwd: String, id: String, version: Int) = call("designGet", dev.remotecontrol.model.VersionFilesReply.serializer(), obj("cwd" to cwd, "artifactId" to id, "version" to version), timeoutMs = 60_000)

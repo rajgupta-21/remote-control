@@ -23,6 +23,7 @@ import java.util.Locale
 /** The documented request bodies (docs/protocol.md "## Boards"). */
 object BoardBodies {
     fun list(cwd: String) = buildJsonObject { put("cwd", cwd) }
+    fun listAll() = buildJsonObject { put("all", true) }
     fun create(cwd: String, title: String) = buildJsonObject { put("cwd", cwd); put("title", title.trim()) }
     fun delete(cwd: String, boardId: String) = buildJsonObject { put("cwd", cwd); put("boardId", boardId) }
 

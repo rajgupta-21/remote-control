@@ -44,6 +44,8 @@ private class FakeBoards(var boards: List<BoardSummary> = emptyList()) : BoardsS
     var listError: Exception? = null
     var lists = 0
     override suspend fun list(cwd: String): List<BoardSummary> { lists++; listGate?.await(); listError?.let { throw it }; return boards }
+    var allBoards: List<BoardSummary> = emptyList()
+    override suspend fun listAll(): List<BoardSummary> { calls += "listAll"; return allBoards }
     override suspend fun create(cwd: String, title: String): BoardRef { calls += "create:$cwd:$title"; return BoardRef("new1", title) }
     override suspend fun delete(cwd: String, boardId: String) { calls += "delete:$cwd:$boardId"; boards = boards.filterNot { it.id == boardId } }
     override suspend fun page() = "<html></html>"
@@ -188,5 +190,25 @@ class BoardsPaneTest {
         assertEquals("addFrame", sent[4].second["ops"].toString().let { if ("\"addFrame\"" in it) "addFrame" else it })
         assertEquals(60_000L, sent[4].third)
         assertEquals(null, sent[0].third)
+    }
+
+    // ---- every project at once (feature globalLists) ----
+
+    @Test fun allModeListsBoardsFromEveryProjectWithTheirProjectName() {
+        val src = FakeBoards().apply { allBoards = listOf(checkout.copy(cwd = "/p/shop", project = "shop"), BoardSummary("b2", "Onboarding", "2026-12-09T10:00:00Z", cwd = "/p/app", project = "app")) }
+        rule.smallPhone { BoardsPane(null, true, onOpen = {}, creating = false, onCreate = {}, onCreateDone = {}, source = src, all = true) }
+        waitForText("Onboarding")
+        rule.onNodeWithText("Checkout flow").assertIsDisplayed()
+        rule.onAllNodesWithText("app ·", substring = true).assertCountEquals(1)
+        assertEquals(listOf("listAll"), src.calls)
+    }
+
+    @Test fun deletingInAllModeUsesTheBoardsOwnProject() {
+        val src = FakeBoards().apply { allBoards = listOf(BoardSummary("b2", "Onboarding", "2026-12-09T10:00:00Z", cwd = "/p/app", project = "app")) }
+        rule.smallPhone { BoardsPane("/p/shop", true, onOpen = {}, creating = false, onCreate = {}, onCreateDone = {}, source = src, all = true) }
+        waitFor("board-delete-b2")
+        rule.onNodeWithTag("board-delete-b2").performClick()
+        rule.onNodeWithTag("board-delete-confirm").performClick()
+        rule.waitUntil(3_000) { src.calls.contains("delete:/p/app:b2") }
     }
 }

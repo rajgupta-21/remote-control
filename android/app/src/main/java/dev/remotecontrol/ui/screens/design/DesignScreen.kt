@@ -107,24 +107,37 @@ fun DesignScreen(
     var open by remember { mutableStateOf<Pair<String, String>?>(null) } // cwd to artifact id
     var error by remember { mutableStateOf<String?>(null) }
     val hasBoards = state.machine?.has(Feature.BOARDS) == true
+    // "All projects" (the default when the computer can list across projects): designs and boards from every folder.
+    val canListAll = state.machine?.has(Feature.GLOBAL_LISTS) == true
+    var allPicked by rememberSaveable { mutableStateOf(true) }
+    val all = canListAll && allPicked
     var section by rememberSaveable { mutableIntStateOf(0) } // 0 designs, 1 boards
     val showBoards = hasBoards && section == 1
     var creatingBoard by remember { mutableStateOf(false) }
     var openBoard by remember { mutableStateOf<Pair<String, dev.remotecontrol.model.BoardSummary>?>(null) }
 
     suspend fun refresh() {
-        val c = cwd ?: return
         if (!online) return
-        runCatching { Store.designList(c) }.onSuccess { store.mergeRemote(c, it); local = store.all(); error = null }.onFailure { error = it.message; return }
+        val fetched: Set<String> = if (all) {
+            runCatching { Store.designListAll() }.onSuccess { l ->
+                l.filter { it.cwd != null }.groupBy { it.cwd!! }.forEach { (c, list) -> store.mergeRemote(c, list) }
+                local = store.all(); error = null
+            }.onFailure { error = it.message; return }.getOrNull().orEmpty().mapNotNull { it.cwd }.toSet()
+        } else {
+            val c = cwd ?: return
+            runCatching { Store.designList(c) }.onSuccess { store.mergeRemote(c, it); local = store.all(); error = null }.onFailure { error = it.message; return }
+            setOf(c)
+        }
         // Keep every design viewable offline: fetch its latest finished version if the phone lacks it (or has a CDN-only copy).
-        store.all().filter { it.cwd == c }.forEach { a ->
+        store.all().filter { it.cwd in fetched }.forEach { a ->
+            val c = a.cwd
             val n = a.info.ready.maxOrNull() ?: return@forEach
             if (store.has(c, a.info.id, n) && !(store.needsRefetch(c, a.info.id, n) && store.claimRefetch(c, a.info.id, n))) return@forEach
             runCatching { Store.designGet(c, a.info.id, n) }.onSuccess { store.save(c, a.info, n, it.files); local = store.all() }
         }
     }
     LaunchedEffect(online) { if (online) runCatching { Store.listProjects() }.onSuccess { l -> projects = (listOfNotNull(lastProject) + l.map { it.path } + store.projects()).distinct(); if (cwd == null) cwd = projects.firstOrNull() } }
-    LaunchedEffect(cwd, online) { refresh() }
+    LaunchedEffect(cwd, all, online) { refresh() }
 
     open?.let { (c, id) ->
         ArtifactViewer(state, store, c, id, onBack = { open = null; local = store.all() }, onOpenSession = onOpenSession)
@@ -145,9 +158,11 @@ fun DesignScreen(
                     else IconBtn(R.drawable.ic_plus, "New design", { if (cwd != null && online) creating = true else if (!online) Store.errors.value = "Connect a computer to design" })
                 }
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    projects.forEach { p -> Chip(File(p).name, icon = R.drawable.ic_folder, selected = p == cwd) { cwd = p } }
+                    if (canListAll) Chip("All projects", selected = all, modifier = Modifier.testTag("design-all")) { allPicked = true }
+                    projects.forEach { p -> Chip(File(p).name, icon = R.drawable.ic_folder, selected = !all && p == cwd) { cwd = p; allPicked = false } }
                     if (projects.isEmpty()) Text("Start a session in a project first — designs belong to a project.", style = RcType.small11_5)
                 }
+                if (all) cwd?.let { Text("Showing every project. New ones go to ${File(it).name}; tap a project to pick another.", style = RcType.small11_5, maxLines = 2) }
                 if (hasBoards) Box(Modifier.testTag("design-switch")) { Segmented(listOf("Designs", "Boards"), section) { section = it } }
             }
         },
@@ -155,13 +170,13 @@ fun DesignScreen(
     ) {
         if (showBoards) {
             dev.remotecontrol.ui.screens.board.BoardsPane(
-                cwd, online, onOpen = { b -> cwd?.let { openBoard = it to b } },
+                cwd, online, onOpen = { b -> (b.cwd ?: cwd)?.let { openBoard = it to b } }, all = all,
                 creating = creatingBoard, onCreate = { if (online) creatingBoard = true }, onCreateDone = { creatingBoard = false },
                 source = boardsSource ?: dev.remotecontrol.ui.screens.board.StoreBoards,
             )
             return@RcScreen
         }
-        val mine = local.filter { it.cwd == cwd }
+        val mine = if (all) local else local.filter { it.cwd == cwd }
         LazyColumn(Modifier.fillMaxSize()) {
             if (mine.isEmpty()) item {
                 ErrorState(
@@ -179,6 +194,7 @@ fun DesignScreen(
                             GroupItem(
                                 a.info.title, divider = i > 0,
                                 subtitle = listOfNotNull(
+                                    if (all) File(a.cwd).name else null,
                                     KINDS.firstOrNull { it.first == a.info.kind }?.second,
                                     "${a.info.ready.size.coerceAtLeast(a.saved.size)} version${if (a.info.ready.size == 1) "" else "s"}",
                                     if (building) "designing…" else null,
