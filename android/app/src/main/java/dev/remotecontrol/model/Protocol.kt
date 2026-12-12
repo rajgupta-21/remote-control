@@ -91,6 +91,8 @@ object Feature {
     const val GLOBAL_LISTS = "globalLists"
     /** Knowledge graph: the Knowledge tab, "Add to graph" in a session, Settings → Knowledge graph (`knowledge*` requests). */
     const val KNOWLEDGE = "knowledge"
+    /** Written notes in the knowledge graph (`notes*` / `note*` requests, `notes` flag on `knowledgeGraph`). */
+    const val NOTES = "notes"
 }
 
 /** Topics of the machine-level `notice` event; each one becomes a phone notification. */

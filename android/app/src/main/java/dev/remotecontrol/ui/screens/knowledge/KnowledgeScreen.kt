@@ -45,6 +45,7 @@ import dev.remotecontrol.knowledge.KnowledgeCache
 import dev.remotecontrol.knowledge.KnowledgeSource
 import dev.remotecontrol.knowledge.StoreKnowledge
 import dev.remotecontrol.knowledge.around
+import dev.remotecontrol.model.Feature
 import dev.remotecontrol.knowledge.filterTypes
 import dev.remotecontrol.knowledge.graphHint
 import dev.remotecontrol.knowledge.linksOf
@@ -116,7 +117,7 @@ fun KnowledgeScreen(
         try {
             val s = source.settings()
             settings = s; KnowledgeCache.put(mid, s)
-            if (s.enabled) { val g = source.graph(); graph = g; KnowledgeCache.putGraph(mid, g) }
+            if (s.enabled) { val g = source.graph(notes = state.machine?.has(Feature.NOTES) == true); graph = g; KnowledgeCache.putGraph(mid, g) }
             load = KLoad.Ready
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
             if (graph == null) load = KLoad.Failed(e.message ?: "Something went wrong")

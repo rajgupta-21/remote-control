@@ -11,8 +11,10 @@ object KType {
     const val DECISION = "decision"
     const val TOPIC = "topic"
     const val DESIGN = "design"
+    /** A note the user wrote (feature `notes`). */
+    const val NOTE = "note"
     /** In the order the filter chips show them. */
-    val ALL = listOf(CHAT, CODE, DECISION, TOPIC, DESIGN)
+    val ALL = listOf(CHAT, CODE, DECISION, TOPIC, DESIGN, NOTE)
 }
 
 /** One note. [id] is deterministic (`chat:<sessionId>`, `code:<absPath>`, …); [summary] may contain `[[Other label]]` links. */
@@ -31,6 +33,10 @@ object KType {
     val boardId: String? = null,
     val createdAt: String = "",
     val updatedAt: String = "",
+    /** Written notes: in a personal project (the AI may read, never change). */
+    val personal: Boolean = false,
+    /** Written notes: a `[[link]]` target that has no note yet. */
+    val ghost: Boolean = false,
 )
 
 /** Undirected for drawing; [kind] (touched · decided · about · imports · made · contains · related) is for grouping. */
@@ -93,3 +99,25 @@ object KJobState {
 
 /** `knowledgeCommit` reply. */
 @Serializable data class KCommitReply(val newNodes: Int = 0, val newEdges: Int = 0, val updatedNodes: Int = 0)
+
+// Written notes (feature `notes`). Mirrors docs/superpowers/specs/2026-12-12-knowledge-graph-written-notes-design.md.
+
+@Serializable data class NotesProject(val name: String, val personal: Boolean = false, val notes: Int = 0)
+@Serializable data class NotesProjectsReply(val projects: List<NotesProject> = emptyList())
+
+/** `noteRead` reply. [hash] and [mtime] go back as `baseHash` / `baseMtime` on save so the daemon can spot a conflict. */
+@Serializable data class NoteDoc(
+    val id: String,
+    val title: String,
+    val project: String,
+    val body: String = "",
+    val mtime: Long = 0,
+    val hash: String = "",
+    val personal: Boolean = false,
+)
+
+@Serializable data class NoteSaveReply(val id: String, val mtime: Long = 0, val hash: String = "", val conflict: Boolean = false)
+@Serializable data class NoteRenameReply(val id: String, val relinked: Int = 0)
+@Serializable data class NoteIdReply(val id: String)
+@Serializable data class NoteDraftReply(val body: String = "")
+@Serializable data class NameReply(val name: String)

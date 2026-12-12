@@ -21,7 +21,17 @@ import java.util.Locale
 /** The documented request bodies (design spec, "Protocol"). */
 object KnowledgeBodies {
     val EMPTY = JsonObject(emptyMap())
-    fun graph(project: String?) = buildJsonObject { project?.let { put("project", it) } }
+    fun graph(project: String?, notes: Boolean = false) = buildJsonObject { project?.let { put("project", it) }; if (notes) put("notes", true) }
+    fun createProject(name: String) = buildJsonObject { put("name", name) }
+    fun noteId(id: String) = buildJsonObject { put("id", id) }
+    fun rename(id: String, title: String) = buildJsonObject { put("id", id); put("title", title) }
+    fun saveNote(project: String, title: String, body: String, id: String?, baseMtime: Long?, baseHash: String?) = buildJsonObject {
+        put("project", project); put("title", title); put("body", body)
+        id?.let { put("id", it) }; baseMtime?.let { put("baseMtime", it) }; baseHash?.let { put("baseHash", it) }
+    }
+    fun keepNote(nodeId: String, project: String?) = buildJsonObject { put("nodeId", nodeId); project?.let { put("project", it) } }
+    fun draft(project: String, title: String, body: String, prompt: String) =
+        buildJsonObject { put("project", project); put("title", title); put("body", body); put("prompt", prompt) }
     fun setSettings(patch: JsonObject) = buildJsonObject { put("patch", patch) }
     fun addSession(sessionId: String, commit: Boolean = false) = buildJsonObject { put("sessionId", sessionId); if (commit) put("commit", true) }
     fun job(jobId: String) = buildJsonObject { put("jobId", jobId) }
@@ -35,12 +45,12 @@ fun settingsPatch(old: KSettings, new: KSettings): JsonObject {
 }
 
 fun typeLabel(type: String): String = when (type) {
-    KType.CHAT -> "Chat"; KType.CODE -> "Code"; KType.DECISION -> "Decision"; KType.TOPIC -> "Topic"; KType.DESIGN -> "Design"
+    KType.CHAT -> "Chat"; KType.CODE -> "Code"; KType.DECISION -> "Decision"; KType.TOPIC -> "Topic"; KType.DESIGN -> "Design"; KType.NOTE -> "Note"
     else -> type.replaceFirstChar { it.uppercase() }
 }
 
 /** Chip text: "Chats", "Code", "Decisions" … */
-fun typePlural(type: String): String = if (type == KType.CODE) "Code" else typeLabel(type) + "s"
+fun typePlural(type: String): String = if (type == KType.CODE) "Code" else if (type == KType.NOTE) "My notes" else typeLabel(type) + "s"
 
 /**
  * The project scope: that project's notes plus the topics and decisions linked to them (what the daemon's

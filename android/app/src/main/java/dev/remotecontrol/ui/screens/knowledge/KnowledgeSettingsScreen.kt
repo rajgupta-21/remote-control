@@ -35,6 +35,7 @@ import dev.remotecontrol.knowledge.KnowledgeCache
 import dev.remotecontrol.knowledge.KnowledgeSource
 import dev.remotecontrol.knowledge.StoreKnowledge
 import dev.remotecontrol.knowledge.settingsPatch
+import dev.remotecontrol.model.Feature
 import dev.remotecontrol.model.AppState
 import dev.remotecontrol.model.Conn
 import dev.remotecontrol.model.KGraph
@@ -83,7 +84,7 @@ fun KnowledgeSettingsScreen(state: AppState, onBack: () -> Unit, source: Knowled
     val scope = rememberCoroutineScope()
 
     suspend fun refreshGraph() {
-        val g = runCatching { source.graph() }.getOrNull() ?: return
+        val g = runCatching { source.graph(notes = state.machine?.has(Feature.NOTES) == true) }.getOrNull() ?: return
         graph = g; mid?.let { KnowledgeCache.putGraph(it, g) }
     }
     LaunchedEffect(mid, online, reloads) {
