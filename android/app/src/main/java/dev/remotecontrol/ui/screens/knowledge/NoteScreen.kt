@@ -134,7 +134,8 @@ fun NoteScreen(
     val bar = if (primary == null) noteActs.firstOrNull { it == NoteAction.Edit || it == NoteAction.CreateThis || it == NoteAction.KeepAsMine } else null
     val project = note.project ?: note.id.removePrefix("ghost:").substringBefore('/')
     var sheet by remember(note.id) { mutableStateOf<NoteAction?>(null) }
-    var status by remember { mutableStateOf<String?>(null) }
+    // (note id the message is about, text): shown only while that note is open
+    var status by remember { mutableStateOf<Pair<String, String>?>(null) }
     var failure by remember(note.id) { mutableStateOf<String?>(null) }
     var busy by remember(note.id) { mutableStateOf(false) }
     // a written note's text, read from the computer (the graph only holds a summary)
@@ -226,7 +227,7 @@ fun NoteScreen(
                 else -> note.summary?.takeIf { it.isNotBlank() }?.let { s -> Summary(s, g, onOpenNote) }
             }
             if (docFailed) Text("Couldn't open the full note. Showing its summary.", style = RcType.body12_5.copy(color = Rc.faint), modifier = Modifier.padding(top = 6.dp))
-            status?.let { Text(it, style = RcType.body12_5.copy(color = Rc.mint), modifier = Modifier.padding(top = 8.dp).testTag("note-status")) }
+            status?.takeIf { it.first == note.id }?.let { Text(it.second, style = RcType.body12_5.copy(color = Rc.mint), modifier = Modifier.padding(top = 8.dp).testTag("note-status")) }
             failure?.let { Text(it, style = RcType.body12_5.copy(color = Rc.coral), modifier = Modifier.padding(top = 8.dp).testTag("note-failure")) }
             note.path?.let { p -> Text(p, style = RcType.mono10.copy(color = Rc.soft), modifier = Modifier.padding(top = 8.dp)) }
             if (note.symbols.isNotEmpty()) {
@@ -246,7 +247,8 @@ fun NoteScreen(
             sheet = null
             run {
                 val r = source.renameNote(note.id, title)
-                status = when (r.relinked) { 0 -> "Renamed."; 1 -> "Renamed. 1 link in another note now points here."; else -> "Renamed. ${r.relinked} links in other notes now point here." }
+                val text = when (r.relinked) { 0 -> "Renamed."; 1 -> "Renamed. 1 link in another note now points here."; else -> "Renamed. ${r.relinked} links in other notes now point here." }
+                status = r.id to text
                 onChanged(r.id)
             }
         }

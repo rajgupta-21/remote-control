@@ -160,8 +160,11 @@ fun KnowledgeScreen(
                 notesOn = notesOn, source = source, projects = noteProjects, scopeProject = project, onEdit = onEditNote,
                 onChanged = { open ->
                     // the note changed on the computer: fetch the graph again so the next screen is current
-                    runCatching { source.graph(notes = notesOn) }.onSuccess { fresh -> graph = fresh; mid?.let { KnowledgeCache.putGraph(it, fresh) } }.onFailure { reloads++ }
-                    noteProjects = runCatching { source.projects() }.getOrDefault(noteProjects)
+                    try {
+                        val fresh = source.graph(notes = notesOn)
+                        graph = fresh; mid?.let { KnowledgeCache.putGraph(it, fresh) }
+                    } catch (e: CancellationException) { throw e } catch (e: Exception) { reloads++ }
+                    noteProjects = try { source.projects() } catch (e: CancellationException) { throw e } catch (e: Exception) { noteProjects }
                     notes = if (open != null && graph?.nodes?.any { it.id == open } == true) notes.dropLast(1) + open else if (open == null) notes.dropLast(1) else notes
                 },
             )

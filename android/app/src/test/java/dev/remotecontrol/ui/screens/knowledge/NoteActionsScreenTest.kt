@@ -101,7 +101,7 @@ class NoteActionsScreenTest {
     }
 
     @Test fun renameShowsHowManyLinksWereUpdated() {
-        src.renameReply = NoteRenameReply("written:rc/Alpha2.md", relinked = 3)
+        src.renameReply = NoteRenameReply(a.id, relinked = 3) // the parent swaps in the renamed note; here the id stays
         show(a)
         openMenu("Rename")
         rule.onNodeWithTag("note-rename-field").performTextClearance()
@@ -109,9 +109,20 @@ class NoteActionsScreenTest {
         rule.onNodeWithTag("note-rename-confirm").performClick()
         rule.waitUntil(3_000) { changed.isNotEmpty() }
         assertTrue("renameNote:${a.id}:Alpha2" in src.calls)
-        assertEquals(listOf<String?>("written:rc/Alpha2.md"), changed)
+        assertEquals(listOf<String?>(a.id), changed)
         rule.onNodeWithTag("note-status").assertIsDisplayed()
         rule.onNodeWithText("Renamed. 3 links in other notes now point here.").assertExists()
+    }
+
+    @Test fun renameMessageOnlyShowsOnTheRenamedNote() {
+        src.renameReply = NoteRenameReply("written:rc/Alpha2.md", relinked = 1)
+        show(a)
+        openMenu("Rename")
+        rule.onNodeWithTag("note-rename-field").performTextClearance()
+        rule.onNodeWithTag("note-rename-field").performTextInput("Alpha2")
+        rule.onNodeWithTag("note-rename-confirm").performClick()
+        rule.waitUntil(3_000) { changed.isNotEmpty() }
+        rule.onNodeWithTag("note-status").assertDoesNotExist() // still showing Alpha, not the renamed note
     }
 
     @Test fun keepingATopicInTheScopedProjectNeedsNoPicker() {

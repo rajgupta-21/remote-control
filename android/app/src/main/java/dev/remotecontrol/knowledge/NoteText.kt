@@ -67,7 +67,20 @@ private val LINK_WITH_ALIAS = Regex("\\[\\[([^\\]|\\n]+)(?:\\|([^\\]\\n]*))?]]")
 const val NOTE_LINK_SCHEME = "rcnote:"
 
 /** Turns `[[T]]` and `[[T|shown]]` into Markdown links (`[shown](rcnote:T)`) so the chat's Markdown view can draw them tappable. */
-fun wikiToMarkdown(body: String): String = LINK_WITH_ALIAS.replace(body) { m ->
+fun wikiToMarkdown(body: String): String {
+    val sb = StringBuilder()
+    var at = 0
+    CODE.findAll(body).forEach { m ->
+        sb.append(convertLinks(body.substring(at, m.range.first))).append(m.value)
+        at = m.range.last + 1
+    }
+    return sb.append(convertLinks(body.substring(at))).toString()
+}
+
+/** Fenced blocks (to the closing fence or the end) and inline code: `[[x]]` inside stays as written. */
+private val CODE = Regex("```[\\s\\S]*?(?:```|$)|`[^`\\n]*`")
+
+private fun convertLinks(text: String): String = LINK_WITH_ALIAS.replace(text) { m ->
     val target = m.groupValues[1].trim()
     val shown = m.groupValues[2].trim().ifEmpty { target }
     "[$shown](${NOTE_LINK_SCHEME}${java.net.URLEncoder.encode(target, "UTF-8")})"

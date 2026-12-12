@@ -4,6 +4,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -60,7 +61,9 @@ class NoteEditorScreenTest {
         show("written:rc/Setup.md")
         waitForCall("readNote")
         rule.waitForIdle()
-        rule.onNodeWithTag("note-title").performClick()
+        runCatching { rule.onNodeWithTag("note-title").performTextInput("XYZ") } // a read-only field may refuse input outright
+        rule.waitForIdle()
         rule.onNodeWithText("Setup").assertIsDisplayed()
+        assertEquals(0, rule.onAllNodesWithText("XYZ", substring = true).fetchSemanticsNodes().size)
     }
 }

@@ -4,6 +4,7 @@ import dev.remotecontrol.model.KGraph
 import dev.remotecontrol.model.KNode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NoteTextTest {
@@ -48,5 +49,38 @@ class NoteTextTest {
         assertEquals(listOf("Dispatchers", "Disposal", "A disp", "Zeta disp"), linkSuggestions(g, "disp", "p1"))
         assertEquals(listOf("Dispatchers", "Disposal", "A disp", "Zeta disp"), linkSuggestions(g, "disp", "p1", 8))
         assertEquals(2, linkSuggestions(g, "disp", "p1", 2).size)
+    }
+
+    private fun note(id: String, label: String, project: String, ghost: Boolean = false) = dev.remotecontrol.model.KNode(id, dev.remotecontrol.model.KType.NOTE, label, null, project, ghost = ghost)
+
+    @Test fun resolveNoteLinkPrefersOwnProjectAndIgnoresCase() {
+        val a = note("written:a/Setup.md", "Setup", "a"); val b = note("written:b/Setup.md", "Setup", "b")
+        val g = dev.remotecontrol.model.KGraph(listOf(b, a))
+        assertEquals("written:a/Setup.md", resolveNoteLink(g, "setup", "a")!!.id)
+        assertEquals("written:b/Setup.md", resolveNoteLink(g, " SETUP ", "b")!!.id)
+        assertEquals("written:b/Setup.md", resolveNoteLink(g, "Setup", "c")!!.id) // other project: first match
+        assertEquals(null, resolveNoteLink(g, "Nope", "a"))
+    }
+
+    @Test fun resolveNoteLinkFindsGhosts() {
+        val ghost = note("ghost:a/todo", "Todo", "a", ghost = true)
+        assertEquals(ghost, resolveNoteLink(dev.remotecontrol.model.KGraph(listOf(ghost)), "todo", "a"))
+    }
+
+    @Test fun wikiToMarkdownKeepsAliasAndRoundTripsTitles() {
+        assertEquals("see [shown](rcnote:Plain)", wikiToMarkdown("see [[Plain|shown]]"))
+        for (t in listOf("My note", "C++ tips", "100% done", "a (b) c")) {
+            val md = wikiToMarkdown("[[$t]]")
+            val url = md.substringAfter("](").removeSuffix(")")
+            assertEquals(t, noteLinkTarget(url))
+            assertTrue(md, md.startsWith("[$t]("))
+        }
+        assertEquals(null, noteLinkTarget("https://x.dev"))
+    }
+
+    @Test fun wikiToMarkdownLeavesCodeAlone() {
+        assertEquals("use `[[x]]` and [y](rcnote:y)", wikiToMarkdown("use `[[x]]` and [[y]]"))
+        assertEquals("```\n[[x]]\n```\n[y](rcnote:y)", wikiToMarkdown("```\n[[x]]\n```\n[[y]]"))
+        assertEquals("```\n[[x]]", wikiToMarkdown("```\n[[x]]")) // unclosed fence runs to the end
     }
 }
