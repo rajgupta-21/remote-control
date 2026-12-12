@@ -29,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -59,6 +60,10 @@ import dev.remotecontrol.model.KGraph
 import dev.remotecontrol.model.KNode
 import dev.remotecontrol.model.KSettings
 import dev.remotecontrol.model.KType
+import dev.remotecontrol.model.NotesProject
+import dev.remotecontrol.ui.components.RcButton
+import dev.remotecontrol.ui.components.RcIcon
+import kotlinx.coroutines.launch
 import dev.remotecontrol.ui.components.BottomNav
 import dev.remotecontrol.ui.components.ErrorAction
 import dev.remotecontrol.ui.components.ErrorState
@@ -105,6 +110,8 @@ fun KnowledgeScreen(
     /** Open this note on arrival (from elsewhere in the app); [onOpenNoteDone] clears the request. */
     openNote: String? = null,
     onOpenNoteDone: () -> Unit = {},
+    /** Open the note editor for [project]; [id] null = a new note, [title] pre-fills it. */
+    onEditNote: (project: String, id: String?, title: String?) -> Unit = { _, _, _ -> },
 ) {
     val online = state.conn is Conn.Online
     val mid = state.machine?.id
@@ -112,12 +119,18 @@ fun KnowledgeScreen(
     var graph by remember(mid) { mutableStateOf(KnowledgeCache.graph(mid)) }
     var load by remember(mid) { mutableStateOf<KLoad>(if (graph != null) KLoad.Ready else KLoad.Loading) }
     var reloads by remember { mutableIntStateOf(0) }
+    // Written notes need the `notes` feature: an older daemon gets no notes UI at all.
+    val notesOn = state.machine?.has(Feature.NOTES) == true
+    var noteProjects by remember(mid) { mutableStateOf<List<NotesProject>>(emptyList()) }
+    var newProject by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     LaunchedEffect(mid, online, reloads) {
         if (!online || mid == null) return@LaunchedEffect
         try {
             val s = source.settings()
             settings = s; KnowledgeCache.put(mid, s)
             if (s.enabled) { val g = source.graph(notes = state.machine?.has(Feature.NOTES) == true); graph = g; KnowledgeCache.putGraph(mid, g) }
+            if (s.enabled && notesOn) noteProjects = runCatching { source.projects() }.getOrDefault(noteProjects)
             load = KLoad.Ready
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
             if (graph == null) load = KLoad.Failed(e.message ?: "Something went wrong")
@@ -172,7 +185,29 @@ fun KnowledgeScreen(
                             ScopePill(project ?: "All projects", { menu = true }, Modifier.testTag("kscope"))
                             DropdownMenu(menu, { menu = false }, containerColor = Rc.raised2) {
                                 DropdownMenuItem({ Text("All projects", style = RcType.body13) }, { menu = false; project = null })
-                                projectsIn(g).forEach { p -> DropdownMenuItem({ Text(p, style = RcType.body13) }, { menu = false; project = p }) }
+                                scopeProjects(g, noteProjects).forEach { p ->
+                                    DropdownMenuItem(
+                                        { Text(p.name, style = RcType.body13) }, { menu = false; project = p.name },
+                                        trailingIcon = if (p.personal) ({ RcIcon(R.drawable.ic_person, tint = Rc.soft, size = 14.dp) }) else null,
+                                    )
+                                }
+                                if (notesOn) DropdownMenuItem({ Text("New personal project…", style = RcType.body13.copy(color = Rc.accentHi)) }, { menu = false; newProject = true }, modifier = Modifier.testTag("knew-project"))
+                            }
+                        }
+                        if (notesOn) {
+                            var pick by remember { mutableStateOf(false) }
+                            Box {
+                                IconBtn(R.drawable.ic_plus, "New note", { project?.let { onEditNote(it, null, null) } ?: run { pick = true } }, Modifier.testTag("knew-note"))
+                                DropdownMenu(pick, { pick = false }, containerColor = Rc.raised2) {
+                                    Text("Which project?", style = RcType.small11_5, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+                                    scopeProjects(g, noteProjects).forEach { p ->
+                                        DropdownMenuItem(
+                                            { Text(p.name, style = RcType.body13) }, { pick = false; onEditNote(p.name, null, null) },
+                                            trailingIcon = if (p.personal) ({ RcIcon(R.drawable.ic_person, tint = Rc.soft, size = 14.dp) }) else null,
+                                        )
+                                    }
+                                    DropdownMenuItem({ Text("New personal project…", style = RcType.body13.copy(color = Rc.accentHi)) }, { pick = false; newProject = true })
+                                }
                             }
                         }
                         IconBtn(R.drawable.ic_search, "Search notes", { searching = true })
@@ -182,7 +217,7 @@ fun KnowledgeScreen(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Rc.gutter).padding(bottom = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    KType.ALL.forEach { t ->
+                    KType.ALL.filter { it != KType.NOTE || notesOn }.forEach { t ->
                         TypeChip(t, t in types) { types = if (t in types) types - t else types + t }
                     }
                 }
@@ -221,6 +256,16 @@ fun KnowledgeScreen(
         }
     }
 
+    if (newProject) NewProjectDialog(
+        onDismiss = { newProject = false },
+        onCreate = { name ->
+            val made = source.createProject(name)
+            noteProjects = runCatching { source.projects() }.getOrDefault(noteProjects)
+            project = made
+            newProject = false
+        },
+    )
+
     if (searching && g != null) SearchSheet(g, onDismiss = { searching = false }) { n ->
         searching = false
         // a note hidden by the filters: show everything so it can be seen
@@ -228,6 +273,42 @@ fun KnowledgeScreen(
         if (aroundMode && shown?.nodes?.none { it.id == n.id } != false) aroundMode = false
         selected = n.id
         focusAsk = n.id
+    }
+}
+
+/** The scope picker's projects: those with notes in the graph plus the computer's note projects (personal ones marked), by name. */
+private fun scopeProjects(g: KGraph, listed: List<NotesProject>): List<NotesProject> {
+    val byName = listed.associateBy { it.name }
+    val names = (projectsIn(g) + listed.map { it.name }).distinct().sortedBy { it.lowercase() }
+    return names.map { byName[it] ?: NotesProject(it) }
+}
+
+/** Asks for a name and makes a personal project; shows the computer's refusal (name taken, bad name) in the dialog. */
+@Composable
+private fun NewProjectDialog(onDismiss: () -> Unit, onCreate: suspend (String) -> Unit) {
+    var name by rememberSaveable { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    fun create() {
+        val n = name.trim()
+        if (n.isEmpty() || busy) return
+        busy = true; error = null
+        scope.launch {
+            try { onCreate(n) } catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.message ?: "Couldn't create the project" }
+            busy = false
+        }
+    }
+    RcSheet(onDismiss, title = "New personal project") {
+        Column(Modifier.padding(horizontal = Rc.gutter).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("A folder for notes that are yours. The AI can read them but never change them.", style = RcType.body12_5.copy(color = Rc.soft))
+            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(Rc.controlRadius)).background(Rc.sunken).padding(horizontal = 12.dp, vertical = 11.dp)) {
+                if (name.isEmpty()) Text("Project name", style = RcType.body13.copy(color = Rc.faint))
+                BasicTextField(name, { name = it }, singleLine = true, textStyle = RcType.body13, cursorBrush = SolidColor(Rc.accent), modifier = Modifier.fillMaxWidth().testTag("kproject-name"))
+            }
+            error?.let { Text(it, style = RcType.body12_5.copy(color = Rc.coral)) }
+            RcButton(if (busy) "Creating…" else "Create project", enabled = name.isNotBlank() && !busy, modifier = Modifier.fillMaxWidth().testTag("kproject-create")) { create() }
+        }
     }
 }
 

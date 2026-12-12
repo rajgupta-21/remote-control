@@ -64,6 +64,9 @@ object Routes {
     const val FOLDERS = "folders"
     const val KNOWLEDGE = "knowledge"
     const val KNOWLEDGE_SETTINGS = "knowledge/settings"
+    const val NOTE_EDIT = "knowledge/edit?project={project}&id={id}&title={title}"
+    fun noteEdit(project: String, id: String?, title: String?) =
+        "knowledge/edit?project=${android.net.Uri.encode(project)}" + (id?.let { "&id=${android.net.Uri.encode(it)}" } ?: "") + (title?.let { "&title=${android.net.Uri.encode(it)}" } ?: "")
     fun session(id: String) = "session/$id"
 }
 
@@ -86,6 +89,7 @@ fun AppNav(startSession: String? = null) {
     var askProject by remember { mutableStateOf<String?>(null) }
     var askTask by remember { mutableStateOf("") }
     /** A design or board a knowledge note asked the Design tab to open. */
+    var knowledgeOpen by remember { mutableStateOf<String?>(null) }
     var designOpen by remember { mutableStateOf<dev.remotecontrol.ui.screens.design.DesignOpen?>(null) }
     val scope = rememberCoroutineScope()
     val back by nav.currentBackStackEntryAsState()
@@ -193,7 +197,20 @@ fun AppNav(startSession: String? = null) {
                 composable(Routes.DESIGN) { dev.remotecontrol.ui.screens.design.DesignScreen(state, pickedProject ?: lastProject, onNavigate = go, onOpenSession = open,
                     openRequest = designOpen, onOpenRequestDone = { designOpen = null }) }
                 composable(Routes.KNOWLEDGE) {
-                    dev.remotecontrol.ui.screens.knowledge.KnowledgeScreen(state, onNavigate = go, onOpenSettings = { nav.navigate(Routes.KNOWLEDGE_SETTINGS) }, actions = noteActions)
+                    dev.remotecontrol.ui.screens.knowledge.KnowledgeScreen(state, onNavigate = go, onOpenSettings = { nav.navigate(Routes.KNOWLEDGE_SETTINGS) }, actions = noteActions,
+                        openNote = knowledgeOpen, onOpenNoteDone = { knowledgeOpen = null },
+                        onEditNote = { project, id, title -> nav.navigate(Routes.noteEdit(project, id, title)) })
+                }
+                composable(
+                    Routes.NOTE_EDIT,
+                    arguments = listOf("project", "id", "title").map { k ->
+                        androidx.navigation.navArgument(k) { type = androidx.navigation.NavType.StringType; nullable = true; defaultValue = null }
+                    },
+                ) { e ->
+                    dev.remotecontrol.ui.screens.knowledge.NoteEditorScreen(
+                        state, e.arguments?.getString("project") ?: "", e.arguments?.getString("id"), e.arguments?.getString("title"),
+                        onDone = { saved -> if (saved != null) knowledgeOpen = saved; nav.popBackStack() },
+                    )
                 }
                 composable(Routes.KNOWLEDGE_SETTINGS) { dev.remotecontrol.ui.screens.knowledge.KnowledgeSettingsScreen(state, onBack = { if (!nav.popBackStack()) go(Tab.Settings) }) }
                 composable(Routes.SESSIONS) { SessionsScreen(state, onOpen = open, onNew = { if (state.conn is Conn.Unpaired) connect() else sheet = true }, onNavigate = go,

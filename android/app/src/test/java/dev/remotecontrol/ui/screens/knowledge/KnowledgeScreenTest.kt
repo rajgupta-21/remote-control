@@ -68,7 +68,7 @@ class KnowledgeScreenTest {
         show(src)
         waitForTag("khint")
         rule.onNodeWithText("6 notes · 5 links · tap a dot").assertIsDisplayed()
-        KType.ALL.forEach { rule.onNodeWithTag("kchip-$it").assertExists() }
+        KType.ALL.filter { it != KType.NOTE }.forEach { rule.onNodeWithTag("kchip-$it").assertExists() }
         rule.onNodeWithText("All projects").assertIsDisplayed()
         rule.onNodeWithText("Everything").assertIsDisplayed()
         rule.onNodeWithText("Around a note").assertIsDisplayed()
@@ -76,6 +76,55 @@ class KnowledgeScreenTest {
         rule.onNodeWithContentDescription("Zoom out").performClick()
         rule.onNodeWithContentDescription("Recenter").performClick()
         rule.onNodeWithContentDescription("Knowledge graph").assertExists()
+    }
+
+    // New app + old computer: no `notes` feature means no notes UI at all.
+    @Test fun withoutTheNotesFeatureThereIsNoNotesUi() {
+        show(FakeKnowledge())
+        waitForTag("khint")
+        rule.onNodeWithTag("kchip-${KType.NOTE}").assertDoesNotExist()
+        rule.onNodeWithTag("knew-note").assertDoesNotExist()
+        rule.onNodeWithTag("kscope").performClick()
+        rule.onNodeWithTag("knew-project").assertDoesNotExist()
+    }
+
+    @Test fun withTheNotesFeatureThereIsAMyNotesChipAndNewNote() {
+        val st = AppState(conn = Conn.Online(10), machine = Machine("m", "mac", features = listOf(Feature.KNOWLEDGE, Feature.NOTES)))
+        val edits = mutableListOf<Triple<String, String?, String?>>()
+        val src = FakeKnowledge().apply { projectList = listOf(dev.remotecontrol.model.NotesProject("Learning", personal = true)) }
+        rule.smallPhone { KnowledgeScreen(st, onNavigate = {}, onOpenSettings = {}, source = src, onEditNote = { p, i, t -> edits += Triple(p, i, t) }) }
+        waitForTag("khint")
+        rule.onNodeWithTag("kchip-${KType.NOTE}").assertExists()
+        rule.onNodeWithText("My notes").assertIsDisplayed()
+        // scoped to a project: + opens the editor for it straight away
+        rule.onNodeWithTag("kscope").performClick()
+        rule.onNodeWithText("shop").performClick()
+        rule.onNodeWithTag("knew-note").performClick()
+        assertEquals(listOf(Triple("shop", null, null)), edits)
+    }
+
+    @Test fun newNoteFromAllProjectsAsksWhichProject() {
+        val st = AppState(conn = Conn.Online(10), machine = Machine("m", "mac", features = listOf(Feature.KNOWLEDGE, Feature.NOTES)))
+        val edits = mutableListOf<String>()
+        val src = FakeKnowledge().apply { projectList = listOf(dev.remotecontrol.model.NotesProject("Learning", personal = true)) }
+        rule.smallPhone { KnowledgeScreen(st, onNavigate = {}, onOpenSettings = {}, source = src, onEditNote = { p, _, _ -> edits += p }) }
+        waitForTag("khint")
+        rule.onNodeWithTag("knew-note").performClick()
+        rule.onNodeWithText("Which project?").assertIsDisplayed()
+        rule.onNodeWithText("Learning").performClick()
+        assertEquals(listOf("Learning"), edits)
+    }
+
+    @Test fun newPersonalProjectAsksForANameAndCreatesIt() {
+        val st = AppState(conn = Conn.Online(10), machine = Machine("m", "mac", features = listOf(Feature.KNOWLEDGE, Feature.NOTES)))
+        val src = FakeKnowledge()
+        rule.smallPhone { KnowledgeScreen(st, onNavigate = {}, onOpenSettings = {}, source = src) }
+        waitForTag("khint")
+        rule.onNodeWithTag("kscope").performClick()
+        rule.onNodeWithTag("knew-project").performClick()
+        rule.onNodeWithTag("kproject-name").performTextInput("Learning")
+        rule.onNodeWithTag("kproject-create").performClick()
+        rule.waitUntil(3_000) { src.calls.contains("createProject:Learning") }
     }
 
     @Test fun typeChipFiltersNotes() {
