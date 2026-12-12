@@ -40,7 +40,10 @@ import dev.remotecontrol.knowledge.NoteEditorState
 import dev.remotecontrol.knowledge.SaveResult
 import dev.remotecontrol.knowledge.StoreKnowledge
 import dev.remotecontrol.model.AppState
+import dev.remotecontrol.ui.components.ButtonKind
+import dev.remotecontrol.ui.components.RcButton
 import dev.remotecontrol.ui.components.RcScreen
+import dev.remotecontrol.ui.components.RcSheet
 import dev.remotecontrol.ui.components.TopBar
 import dev.remotecontrol.ui.theme.Rc
 import dev.remotecontrol.ui.theme.RcType
@@ -69,7 +72,9 @@ fun NoteEditorScreen(
     val snack = remember { SnackbarHostState() }
     LaunchedEffect(editor) { editor.load() }
     LaunchedEffect(editor.message) { editor.message?.let { snack.showSnackbar(it); editor.message = null } }
-    BackHandler { onDone(null) }
+    var confirmDiscard by remember { mutableStateOf(false) }
+    fun back() { if (editor.dirty) confirmDiscard = true else onDone(null) }
+    BackHandler { back() }
 
     var drafting by remember { mutableStateOf(false) }
     var prompt by remember { mutableStateOf("") }
@@ -95,7 +100,7 @@ fun NoteEditorScreen(
 
     RcScreen(header = {
         TopBar(
-            if (id == null) "New note" else "Edit note", onBack = { onDone(null) },
+            if (id == null) "New note" else "Edit note", onBack = { back() },
             actions = {
                 BarText("Draft", !editor.busy, Modifier.testTag("note-draft")) { drafting = !drafting }
                 BarText(if (editor.busy) "Working…" else "Save", !editor.busy, Modifier.testTag("note-save"), accent = true) { save() }
@@ -107,7 +112,8 @@ fun NoteEditorScreen(
                 Text("Project: $project", style = RcType.body12_5.copy(color = Rc.soft), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("note-project"))
                 Field(Modifier.testTag("note-title")) {
                     if (editor.title.isEmpty()) Text("Title", style = RcType.body13.copy(color = Rc.faint))
-                    BasicTextField(editor.title, { editor.title = it }, singleLine = true, textStyle = RcType.head14, cursorBrush = SolidColor(Rc.accent), modifier = Modifier.fillMaxWidth())
+                    // an existing note's title changes through Rename on the Note screen, not here
+                    BasicTextField(editor.title, { editor.title = it }, readOnly = !editor.titleEditable, singleLine = true, textStyle = RcType.head14, cursorBrush = SolidColor(Rc.accent), modifier = Modifier.fillMaxWidth())
                 }
                 if (drafting) Field(Modifier.testTag("note-prompt")) {
                     if (prompt.isEmpty()) Text("What should this note say?", style = RcType.body13.copy(color = Rc.faint))
@@ -141,6 +147,16 @@ fun NoteEditorScreen(
             }
             SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(12.dp))
         }
+    }
+    // a sheet, not an AlertDialog (which hangs Robolectric tests)
+    if (confirmDiscard) RcSheet(
+        { confirmDiscard = false }, title = "Discard changes?",
+        actions = {
+            RcButton("Keep editing", ButtonKind.Ghost, Modifier.weight(1f).testTag("note-keep-editing")) { confirmDiscard = false }
+            RcButton("Discard", ButtonKind.Danger, Modifier.weight(1f).testTag("note-discard")) { confirmDiscard = false; onDone(null) }
+        },
+    ) {
+        Text("What you changed in this note hasn't been saved.", style = RcType.body12_5.copy(color = Rc.soft))
     }
 }
 

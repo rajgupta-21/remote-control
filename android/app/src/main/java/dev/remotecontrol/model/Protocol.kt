@@ -261,7 +261,8 @@ sealed interface Event {
     @Serializable data class QueueCleared(val count: Int = 0) : Event
     @Serializable data class Acp(val update: JsonObject) : Event
     @Serializable data class Permission(val request: PermissionRequest) : Event
-    @Serializable data class PermissionResolved(val requestId: String, val optionId: String? = null, val by: String) : Event
+    /** [reason]: why rc answered for the user (e.g. a blocked write); the chat shows it as a small line. */
+    @Serializable data class PermissionResolved(val requestId: String, val optionId: String? = null, val by: String, val reason: String? = null) : Event
     @Serializable data class TurnEnd(val stopReason: String = "end_turn") : Event
     @Serializable data class Changes(val files: List<ChangeFile> = emptyList()) : Event
     @Serializable data class Error(val message: String) : Event

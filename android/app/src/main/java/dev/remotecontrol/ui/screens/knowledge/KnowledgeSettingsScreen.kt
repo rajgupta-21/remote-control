@@ -60,6 +60,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+/** What the AI can and can't do in a personal notes project (shown under the vault settings). */
+const val PERSONAL_PROJECTS_COPY =
+    "The AI can read these notes. rc blocks its note tools from changing them, and blocks file edits it asks permission for. In 'Accept edits' or 'Bypass permissions' mode, file edits are not blocked."
+
 /** "When to update" choices, in the mockup's order. */
 internal val UPDATE_CHOICES = listOf(KUpdate.AFTER_CHAT to "After each chat", KUpdate.DAILY to "Daily", KUpdate.MANUAL to "When I ask")
 
@@ -82,9 +86,10 @@ fun KnowledgeSettingsScreen(state: AppState, onBack: () -> Unit, source: Knowled
     var confirmDelete by remember { mutableStateOf(false) }
     var editVault by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val notesOn = state.machine?.has(Feature.NOTES) == true
 
     suspend fun refreshGraph() {
-        val g = runCatching { source.graph(notes = state.machine?.has(Feature.NOTES) == true) }.getOrNull() ?: return
+        val g = runCatching { source.graph(notes = notesOn) }.getOrNull() ?: return
         graph = g; mid?.let { KnowledgeCache.putGraph(it, g) }
     }
     LaunchedEffect(mid, online, reloads) {
@@ -141,15 +146,28 @@ fun KnowledgeSettingsScreen(state: AppState, onBack: () -> Unit, source: Knowled
             Label("Use it")
             Group {
                 Toggle("Give new sessions memory", "Claude starts with the notes related to your request", s.memory, "kset-memory") { change(s.copy(memory = it)) }
-                Toggle("Keep an Obsidian vault", "Markdown notes with [[links]] in ${s.vault.path}", s.vault.enabled, "kset-vault", divider = true) {
-                    change(s.copy(vault = s.vault.copy(enabled = it)))
+                if (notesOn) {
+                    // Written notes always live in this folder; the switch only controls exporting rc's extracted notes next to them.
+                    GroupItem(
+                        "Notes folder", subtitle = s.vault.path, subtitleMono = true, divider = true, titleColor = Rc.text,
+                        trailing = { Text("Change", style = RcType.label13.copy(color = Rc.accentHi)) }, onClick = { editVault = true },
+                        modifier = Modifier.testTag("kset-vault-path"),
+                    )
+                    Toggle("Also export rc's notes to the vault", "Extracted notes as Markdown with [[links]] in ${s.vault.path}/_rc", s.vault.enabled, "kset-vault", divider = true) {
+                        change(s.copy(vault = s.vault.copy(enabled = it)))
+                    }
+                } else {
+                    Toggle("Keep an Obsidian vault", "Markdown notes with [[links]] in ${s.vault.path}", s.vault.enabled, "kset-vault", divider = true) {
+                        change(s.copy(vault = s.vault.copy(enabled = it)))
+                    }
+                    if (s.vault.enabled) GroupItem(
+                        "Vault folder", subtitle = s.vault.path, subtitleMono = true, divider = true, titleColor = Rc.text,
+                        trailing = { Text("Change", style = RcType.label13.copy(color = Rc.accentHi)) }, onClick = { editVault = true },
+                        modifier = Modifier.testTag("kset-vault-path"),
+                    )
                 }
-                if (s.vault.enabled) GroupItem(
-                    "Vault folder", subtitle = s.vault.path, subtitleMono = true, divider = true, titleColor = Rc.text,
-                    trailing = { Text("Change", style = RcType.label13.copy(color = Rc.accentHi)) }, onClick = { editVault = true },
-                    modifier = Modifier.testTag("kset-vault-path"),
-                )
             }
+            if (notesOn) Text(PERSONAL_PROJECTS_COPY, style = RcType.body12_5.copy(color = Rc.soft), modifier = Modifier.padding(horizontal = Rc.gutter + 2.dp).padding(top = 8.dp).testTag("kset-personal-copy"))
             error?.let { Text(it, style = RcType.body12_5.copy(color = Rc.coral), modifier = Modifier.padding(horizontal = Rc.gutter).padding(top = 8.dp).testTag("kset-error")) }
             val g = graph ?: KGraph()
             Row(Modifier.fillMaxWidth().padding(horizontal = Rc.gutter).padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -212,7 +230,7 @@ fun KnowledgeSettingsScreen(state: AppState, onBack: () -> Unit, source: Knowled
         )
     }
     if (editVault) settings?.let { s ->
-        VaultPathSheet(s.vault.path, onDismiss = { editVault = false }) { path -> editVault = false; change(s.copy(vault = s.vault.copy(path = path))) }
+        VaultPathSheet(s.vault.path, notesOn, onDismiss = { editVault = false }) { path -> editVault = false; change(s.copy(vault = s.vault.copy(path = path))) }
     }
 }
 
@@ -232,16 +250,18 @@ private fun Stat(value: Int, label: String, modifier: Modifier) {
 }
 
 @Composable
-private fun VaultPathSheet(current: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+private fun VaultPathSheet(current: String, notes: Boolean, onDismiss: () -> Unit, onSave: (String) -> Unit) {
     var path by rememberSaveable { mutableStateOf(current) }
     val problem = if (path.isBlank()) "Give a folder." else null
-    RcSheet(onDismiss, title = "Vault folder", actions = {
+    RcSheet(onDismiss, title = if (notes) "Notes folder" else "Vault folder", actions = {
         RcButton("Save folder", modifier = Modifier.weight(1f).testTag("kvault-save"), enabled = problem == null) { onSave(path.trim()) }
     }) {
         Text("Folder", style = RcType.small11_5, modifier = Modifier.padding(bottom = 6.dp))
         Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(Rc.controlRadius)).background(Rc.sunken).padding(horizontal = 12.dp, vertical = 11.dp)) {
             BasicTextField(path, { path = it }, singleLine = true, textStyle = RcType.mono11, cursorBrush = SolidColor(Rc.accent), modifier = Modifier.fillMaxWidth().testTag("kvault-field"))
         }
-        Text("Must be inside your home folder on the computer, e.g. ~/rc-knowledge. rc only changes the files it wrote there.", style = RcType.small11_5.copy(color = Rc.faint), modifier = Modifier.padding(top = 8.dp))
+        Text(
+            if (notes) "Must be inside your home folder on the computer, e.g. ~/rc-knowledge. Your notes are Markdown files here, one folder per project."
+            else "Must be inside your home folder on the computer, e.g. ~/rc-knowledge. rc only changes the files it wrote there.", style = RcType.small11_5.copy(color = Rc.faint), modifier = Modifier.padding(top = 8.dp))
     }
 }

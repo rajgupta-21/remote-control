@@ -46,6 +46,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.remotecontrol.R
+import dev.remotecontrol.knowledge.noteLinkTarget
 import dev.remotecontrol.ui.components.IconBtn
 import dev.remotecontrol.ui.components.rememberCopy
 import dev.remotecontrol.ui.theme.JetBrainsMono
@@ -74,7 +75,7 @@ private fun AnnotatedString.Builder.appendPlain(text: String) {
  * Spans as styled text. With [onPath], code spans that name a file in the project ([chatPath] against [cwd]) become
  * tappable links; everything else is unchanged.
  */
-fun spansToAnnotated(spans: List<Span>, cwd: String = "", onPath: ((ChatPath) -> Unit)? = null): AnnotatedString = buildAnnotatedString {
+fun spansToAnnotated(spans: List<Span>, cwd: String = "", onNote: ((String) -> Unit)? = null, onPath: ((ChatPath) -> Unit)? = null): AnnotatedString = buildAnnotatedString {
     spans.forEach { s ->
         when (s) {
             is Span.Plain -> appendPlain(s.text)
@@ -90,7 +91,10 @@ fun spansToAnnotated(spans: List<Span>, cwd: String = "", onPath: ((ChatPath) ->
                 else withStyle(style) { append(s.text) }
             }
             is Span.Link ->
-                if (isWebUrl(s.url)) withLink(LinkAnnotation.Url(s.url, TextLinkStyles(SpanStyle(color = Rc.accentHi, textDecoration = TextDecoration.Underline)))) { append(s.text) }
+                if (onNote != null && noteLinkTarget(s.url) != null) {
+                    val target = noteLinkTarget(s.url)!!
+                    withLink(LinkAnnotation.Clickable("note", TextLinkStyles(SpanStyle(color = Rc.accentHi, textDecoration = TextDecoration.Underline))) { onNote(target) }) { append(s.text) }
+                } else if (isWebUrl(s.url)) withLink(LinkAnnotation.Url(s.url, TextLinkStyles(SpanStyle(color = Rc.accentHi, textDecoration = TextDecoration.Underline)))) { append(s.text) }
                 else withStyle(SpanStyle(color = Rc.accentHi)) { append(s.text) }
         }
     }
@@ -100,7 +104,7 @@ fun spansToAnnotated(spans: List<Span>, cwd: String = "", onPath: ((ChatPath) ->
 @Composable
 private fun ann(spans: List<Span>): AnnotatedString {
     val o = LocalPathOpener.current
-    return spansToAnnotated(spans, o?.cwd ?: "", o?.open)
+    return spansToAnnotated(spans, o?.cwd ?: "", LocalNoteOpener.current, o?.open)
 }
 
 @Composable

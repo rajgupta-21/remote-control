@@ -41,6 +41,13 @@ class ProtocolTest {
         assertEquals("cancel", cancelled.by)
     }
 
+    @Test fun permissionResolvedDecodesAnOptionalReason() {
+        fun ev(extra: String) = (parseFrame("""{"type":"event","sessionId":"s1","seq":3,"event":{"kind":"permission_resolved","requestId":"r","optionId":null,"by":"rc"$extra}}""") as Inbound.EventIn).frame.event as Event.PermissionResolved
+        assertEquals("Blocked: personal notes are read-only for the AI", ev(""","reason":"Blocked: personal notes are read-only for the AI"""").reason)
+        assertNull(ev("").reason)
+        assertNull(ev(""","reason":null""").reason)
+    }
+
     @Test fun errorReplyCarriesCodeAndPaths() {
         val r = parseFrame("""{"replyTo":7,"ok":false,"error":{"code":"conflict","message":"x","paths":["a.txt"]}}""") as Inbound.Reply
         assertEquals("conflict", r.error!!.code)

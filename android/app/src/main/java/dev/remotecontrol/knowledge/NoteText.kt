@@ -60,3 +60,25 @@ private val LINK = Regex("\\[\\[([^\\]|\\n]+)(?:\\|[^\\]\\n]*)?]]")
 
 /** Targets of `[[T]]` and `[[T|alias]]` in order of appearance. */
 fun noteLinks(body: String): List<String> = LINK.findAll(body).map { it.groupValues[1].trim() }.toList()
+
+private val LINK_WITH_ALIAS = Regex("\\[\\[([^\\]|\\n]+)(?:\\|([^\\]\\n]*))?]]")
+
+/** Links of a Markdown note body that point at another note start with this. */
+const val NOTE_LINK_SCHEME = "rcnote:"
+
+/** Turns `[[T]]` and `[[T|shown]]` into Markdown links (`[shown](rcnote:T)`) so the chat's Markdown view can draw them tappable. */
+fun wikiToMarkdown(body: String): String = LINK_WITH_ALIAS.replace(body) { m ->
+    val target = m.groupValues[1].trim()
+    val shown = m.groupValues[2].trim().ifEmpty { target }
+    "[$shown](${NOTE_LINK_SCHEME}${java.net.URLEncoder.encode(target, "UTF-8")})"
+}
+
+/** The note title inside a [wikiToMarkdown] link address, or null for any other address. */
+fun noteLinkTarget(url: String): String? =
+    if (url.startsWith(NOTE_LINK_SCHEME)) runCatching { java.net.URLDecoder.decode(url.removePrefix(NOTE_LINK_SCHEME), "UTF-8") }.getOrNull() else null
+
+/** The note a `[[target]]` in a note of [project] means: that project's note first (ghosts included), then any note with that title. */
+fun resolveNoteLink(g: KGraph, target: String, project: String?): KNode? {
+    val hits = g.nodes.filter { it.type == dev.remotecontrol.model.KType.NOTE && it.label.equals(target.trim(), ignoreCase = true) }
+    return hits.firstOrNull { it.project == project } ?: hits.firstOrNull()
+}

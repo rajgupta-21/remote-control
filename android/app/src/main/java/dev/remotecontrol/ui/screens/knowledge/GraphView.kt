@@ -258,6 +258,7 @@ fun GraphView(
             drawLine(c, Offset(x1, y1), Offset(x2, y2), strokeWidth = (if (on) 1.4f else 1f) * d, alpha = alpha)
         }
         val grow = k.coerceIn(0.7f, 1.6f)
+        val ghostDash = PathEffect.dashPathEffect(floatArrayOf(4f * d, 3f * d))
         for (n in 0 until sim.n) {
             val sx = cam.screenX(sim.x[n]) * d; val sy = cam.screenY(sim.y[n]) * d
             val r = sim.radius(n) * grow * d
@@ -269,8 +270,8 @@ fun GraphView(
             if (n == sel) drawCircle(halo, r + 5 * d, Offset(sx, sy))
             val colour = colours[node.type] ?: other
             if (node.ghost) {
-                drawCircle(colour, r, Offset(sx, sy), alpha = alpha * 0.5f)
-                drawCircle(colour, r, Offset(sx, sy), alpha = alpha, style = Stroke(1.5f * d, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f * d, 3f * d))))
+                drawCircle(colour, r, Offset(sx, sy), alpha = alpha)
+                drawCircle(colour, r, Offset(sx, sy), alpha = alpha, style = Stroke(1.5f * d, pathEffect = ghostDash))
             } else drawCircle(colour, r, Offset(sx, sy), alpha = alpha)
             if (labels && showLabel(k, sim.degree[n], selOn && near[n], anyHot && hotIdx[n])) {
                 val key = if (n == sel) -(n + 1) else n

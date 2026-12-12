@@ -106,12 +106,28 @@ fun linksOf(g: KGraph, id: String): List<Pair<KNode, KEdge>> {
 
 data class NoteGroup(val title: String, val nodes: List<KNode>)
 
+/** What the Note screen can do with a note of the user's own, or turn an extracted one into one. */
+enum class NoteAction { Edit, Rename, Delete, KeepAsMine, CreateThis }
+
+/** The Note screen's note actions: written notes are edited, renamed and deleted; a ghost is created; decisions and topics can be kept. */
+fun noteActions(n: KNode, notes: Boolean): List<NoteAction> = when {
+    !notes -> emptyList()
+    n.type == KType.NOTE && n.ghost -> listOf(NoteAction.CreateThis)
+    n.type == KType.NOTE -> listOf(NoteAction.Edit, NoteAction.Rename, NoteAction.Delete)
+    n.type == KType.DECISION || n.type == KType.TOPIC -> listOf(NoteAction.KeepAsMine)
+    else -> emptyList()
+}
+
+const val EDGE_LINKS = "links"
+
 /**
- * The Note screen's connections: linked notes grouped by type (wording depends on what the note is), then
- * "Linked from" — notes that mention this one as `[[label]]` in their summary without being linked to it.
+ * The Note screen's connections: linked notes grouped by type (wording depends on what the note is); written notes
+ * this one links to under "Notes" and the ones linking here under "Backlinks"; then "Linked from" — notes that mention
+ * this one as `[[label]]` in their summary without being linked to it.
  */
 fun noteGroups(g: KGraph, note: KNode): List<NoteGroup> {
     val linked = linksOf(g, note.id).map { it.first }
+    val byId = g.nodes.associateBy { it.id }
     val chat = note.type == KType.CHAT
     val titles = listOf(
         KType.DECISION to if (chat) "Decisions made here" else "Decisions",
@@ -121,10 +137,17 @@ fun noteGroups(g: KGraph, note: KNode): List<NoteGroup> {
         KType.DESIGN to if (chat) "Designs made here" else "Designs",
     )
     val groups = titles.mapNotNull { (t, title) -> linked.filter { it.type == t }.takeIf { it.isNotEmpty() }?.let { NoteGroup(title, it) } }
+    val backlinks = g.edges.filter { it.kind == EDGE_LINKS && it.to == note.id && it.from != note.id }.mapNotNull { byId[it.from] }.distinctBy { it.id }
+    val outgoing = g.edges.filter { it.kind == EDGE_LINKS && it.from == note.id }.map { it.to }.toHashSet()
+    val backOnly = backlinks.map { it.id }.filter { it !in outgoing }.toHashSet()
+    // a note is "Notes" unless it only links here (then it is a backlink)
+    val notes = linked.filter { it.type == KType.NOTE && it.id !in backOnly }
     val other = linked.filter { it.type !in KType.ALL }
     val ids = linked.map { it.id }.toHashSet() + note.id
     val from = g.nodes.filter { it.id !in ids && wikiTargets(it.summary).any { l -> l.equals(note.label, ignoreCase = true) } }
     return groups + listOfNotNull(
+        notes.takeIf { it.isNotEmpty() }?.let { NoteGroup("Notes", it) },
+        backlinks.takeIf { it.isNotEmpty() }?.let { NoteGroup("Backlinks", it) },
         other.takeIf { it.isNotEmpty() }?.let { NoteGroup("Other", it) },
         from.takeIf { it.isNotEmpty() }?.let { NoteGroup("Linked from", it) },
     )

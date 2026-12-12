@@ -42,6 +42,35 @@ class NoteEditorStateTest {
         assertEquals(listOf<Any?>("rc", "Setup", "Hello there", doc.id, 111L, "h1"), src.saves.single())
     }
 
+    @Test fun savingAnExistingNoteNeverRenamesIt() = runBlocking {
+        val src = FakeKnowledge().apply { noteDoc = doc }
+        val s = NoteEditorState(src, "rc", doc.id)
+        s.load()
+        assertFalse(s.titleEditable)
+        s.title = "Something else"
+        s.body = "Hello there"
+        assertEquals(SaveResult.Saved(doc.id, false), s.save())
+        assertEquals(listOf<Any?>("rc", "Setup", "Hello there", doc.id, 111L, "h1"), src.saves.single())
+        assertEquals("Setup", s.title)
+        assertFalse(s.dirty)
+    }
+
+    @Test fun dirtyTracksTitleAndBodyEdits() = runBlocking {
+        val src = FakeKnowledge().apply { noteDoc = doc }
+        val s = NoteEditorState(src, "rc", doc.id)
+        s.load()
+        assertFalse(s.dirty)
+        s.body = "Hello!"
+        assertTrue(s.dirty)
+        s.body = "Hello"
+        assertFalse(s.dirty)
+        val fresh = NoteEditorState(src, "rc", null, "Idea")
+        assertTrue(fresh.titleEditable)
+        assertFalse(fresh.dirty)
+        fresh.title = "Idea 2"
+        assertTrue(fresh.dirty)
+    }
+
     @Test fun saveNewHasNoBase() = runBlocking {
         val src = FakeKnowledge()
         val s = NoteEditorState(src, "rc", null)

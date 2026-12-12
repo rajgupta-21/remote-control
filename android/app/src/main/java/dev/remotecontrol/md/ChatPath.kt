@@ -45,3 +45,6 @@ fun chatPath(text: String, cwd: String): ChatPath? {
 
 /** Search results whose file name is exactly [name] (the search itself is fuzzy). */
 fun sameName(name: String, found: List<String>): List<String> = found.filter { it.substringAfterLast('/') == name }
+
+/** Set around a written note's body: taps on its `[[links]]` (see `wikiToMarkdown`) call this with the note title. */
+val LocalNoteOpener = staticCompositionLocalOf<((String) -> Unit)?> { null }

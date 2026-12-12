@@ -98,6 +98,26 @@ class KnowledgeSettingsScreenTest {
         rule.onNodeWithTag("kset-vault-path").assertDoesNotExist() // switched back off
     }
 
+    @Test fun withNotesTheVaultRowsBecomeNotesFolderAndExport() {
+        val src = FakeKnowledge(KSettings(enabled = true))
+        rule.smallPhone { KnowledgeSettingsScreen(state.copy(machine = Machine("m", "mac", features = listOf(Feature.KNOWLEDGE, Feature.NOTES))), onBack = {}, source = src, pollMs = 20) }
+        waitForTag("kset-vault-path")
+        rule.onNodeWithText("Keep an Obsidian vault").assertDoesNotExist()
+        rule.onNodeWithText("Notes folder").assertExists() // always shown, whatever the switch says
+        rule.onNodeWithText("Also export rc's notes to the vault").assertExists()
+        rule.onNodeWithTag("kset-personal-copy").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("The AI can read these notes. rc blocks its note tools from changing them, and blocks file edits it asks permission for. In 'Accept edits' or 'Bypass permissions' mode, file edits are not blocked.").assertExists()
+        rule.onNodeWithTag("kset-vault").performScrollTo().performClick()
+        rule.waitUntil(3_000) { src.calls.any { it.startsWith("set:") } }
+        assertEquals("""set:{"vault":{"enabled":true}}""", src.calls.first { it.startsWith("set:") })
+    }
+
+    @Test fun withoutNotesThereIsNoPersonalProjectsCopy() {
+        show(FakeKnowledge(KSettings(enabled = true)))
+        waitForTag("kset-vault")
+        rule.onNodeWithTag("kset-personal-copy").assertDoesNotExist()
+    }
+
     @Test fun vaultFolderCanBeChanged() {
         val src = FakeKnowledge(KSettings(enabled = true, vault = KVault(true, "~/rc-knowledge")))
         show(src)

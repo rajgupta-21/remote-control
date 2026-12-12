@@ -123,13 +123,12 @@ fun KnowledgeScreen(
     val notesOn = state.machine?.has(Feature.NOTES) == true
     var noteProjects by remember(mid) { mutableStateOf<List<NotesProject>>(emptyList()) }
     var newProject by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
     LaunchedEffect(mid, online, reloads) {
         if (!online || mid == null) return@LaunchedEffect
         try {
             val s = source.settings()
             settings = s; KnowledgeCache.put(mid, s)
-            if (s.enabled) { val g = source.graph(notes = state.machine?.has(Feature.NOTES) == true); graph = g; KnowledgeCache.putGraph(mid, g) }
+            if (s.enabled) { val g = source.graph(notes = notesOn); graph = g; KnowledgeCache.putGraph(mid, g) }
             if (s.enabled && notesOn) noteProjects = runCatching { source.projects() }.getOrDefault(noteProjects)
             load = KLoad.Ready
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
@@ -158,6 +157,13 @@ fun KnowledgeScreen(
                 onBack = { notes = notes.dropLast(1) },
                 onOpenNote = { id -> if (id != openId) notes = notes + id },
                 onEverything = { id -> notes = emptyList(); selected = id; aroundMode = false; types = KType.ALL.toSet(); project = null; focusAsk = id },
+                notesOn = notesOn, source = source, projects = noteProjects, scopeProject = project, onEdit = onEditNote,
+                onChanged = { open ->
+                    // the note changed on the computer: fetch the graph again so the next screen is current
+                    runCatching { source.graph(notes = notesOn) }.onSuccess { fresh -> graph = fresh; mid?.let { KnowledgeCache.putGraph(it, fresh) } }.onFailure { reloads++ }
+                    noteProjects = runCatching { source.projects() }.getOrDefault(noteProjects)
+                    notes = if (open != null && graph?.nodes?.any { it.id == open } == true) notes.dropLast(1) + open else if (open == null) notes.dropLast(1) else notes
+                },
             )
             return
         }

@@ -125,6 +125,45 @@ class KnowledgeTest {
         assertEquals("chat:1", tg.last().nodes.single().id)
     }
 
+    private fun note(id: String, project: String = "rc", ghost: Boolean = false) =
+        KNode(id, KType.NOTE, id.substringAfterLast('/').removeSuffix(".md"), null, project, ghost = ghost)
+
+    @Test fun noteActionsByKind() {
+        val written = note("written:rc/A.md")
+        val ghost = note("ghost:rc/b", ghost = true)
+        assertEquals(listOf(NoteAction.Edit, NoteAction.Rename, NoteAction.Delete), noteActions(written, true))
+        assertEquals(listOf(NoteAction.CreateThis), noteActions(ghost, true))
+        assertEquals(listOf(NoteAction.KeepAsMine), noteActions(n("decision:x", KType.DECISION), true))
+        assertEquals(listOf(NoteAction.KeepAsMine), noteActions(n("topic:x", KType.TOPIC), true))
+        assertTrue(noteActions(n("chat:x", KType.CHAT), true).isEmpty())
+        assertTrue(noteActions(n("code:x", KType.CODE), true).isEmpty())
+        listOf(written, ghost, n("decision:x", KType.DECISION), n("topic:x", KType.TOPIC)).forEach { assertTrue(noteActions(it, false).isEmpty()) }
+    }
+
+    @Test fun linksFromANoteAreNotesAndBacklinksOnTheOtherSide() {
+        val a = note("written:rc/A.md"); val b = note("written:rc/B.md"); val ghost = note("ghost:rc/c", ghost = true)
+        val graph = KGraph(listOf(a, b, ghost), listOf(KEdge(a.id, b.id, "links"), KEdge(a.id, ghost.id, "links")))
+        val onA = noteGroups(graph, a)
+        assertEquals(listOf("Notes"), onA.map { it.title })
+        assertEquals(listOf(b.id, ghost.id), onA.single().nodes.map { it.id })
+        val onB = noteGroups(graph, b)
+        assertEquals(listOf("Backlinks"), onB.map { it.title })
+        assertEquals(listOf(a.id), onB.single().nodes.map { it.id })
+    }
+
+    @Test fun mutualLinksShowInBothGroups() {
+        val a = note("written:rc/A.md"); val b = note("written:rc/B.md")
+        val graph = KGraph(listOf(a, b), listOf(KEdge(a.id, b.id, "links"), KEdge(b.id, a.id, "links")))
+        assertEquals(listOf("Notes", "Backlinks"), noteGroups(graph, a).map { it.title })
+    }
+
+    @Test fun aNoteLinkedByAnotherEdgeKindIsListedUnderNotes() {
+        val a = note("written:rc/A.md"); val d = n("decision:x", KType.DECISION)
+        val graph = KGraph(listOf(a, d), listOf(KEdge(d.id, a.id, "about")))
+        assertEquals(listOf("Notes"), noteGroups(graph, d).map { it.title })
+        assertEquals(listOf("Decisions"), noteGroups(graph, a).map { it.title })
+    }
+
     @Test fun wikiLinksSplitAndResolve() {
         val s = wikiSegments("Fixed by [[Stop by sending count 0]] and [[Foreground services|services]].")
         assertEquals(listOf("Fixed by ", "Stop by sending count 0", " and ", "Foreground services", "."), s.map { it.text })

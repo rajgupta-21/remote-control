@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -19,6 +20,9 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.LinkAnnotation
@@ -38,12 +43,28 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import dev.remotecontrol.R
+import dev.remotecontrol.knowledge.NoteAction
+import dev.remotecontrol.knowledge.KnowledgeSource
+import dev.remotecontrol.knowledge.StoreKnowledge
+import dev.remotecontrol.knowledge.noteActions
+import dev.remotecontrol.knowledge.resolveNoteLink
+import dev.remotecontrol.knowledge.safeTitle
+import dev.remotecontrol.knowledge.wikiToMarkdown
+import dev.remotecontrol.md.LocalNoteOpener
+import dev.remotecontrol.md.MarkdownView
+import dev.remotecontrol.model.NoteDoc
+import dev.remotecontrol.model.NotesProject
+import dev.remotecontrol.ui.components.RcSheet
+import dev.remotecontrol.ui.components.GroupItem
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import dev.remotecontrol.knowledge.around
 import dev.remotecontrol.knowledge.askPrompt
 import dev.remotecontrol.knowledge.findByLabel
 import dev.remotecontrol.knowledge.linksOf
 import dev.remotecontrol.knowledge.noteDate
 import dev.remotecontrol.knowledge.noteGroups
+import dev.remotecontrol.knowledge.projectsIn
 import dev.remotecontrol.knowledge.typeLabel
 import dev.remotecontrol.knowledge.wikiSegments
 import dev.remotecontrol.model.AppState
@@ -90,6 +111,16 @@ fun NoteScreen(
     onBack: () -> Unit,
     onOpenNote: (String) -> Unit,
     onEverything: (String) -> Unit,
+    /** Written-note features (the `notes` feature): body, Edit / Rename / Delete / Keep as mine / Create this note. */
+    notesOn: Boolean = false,
+    source: KnowledgeSource = StoreKnowledge,
+    /** The computer's note projects, and the project the tab is scoped to (null = all), for "Keep as my note". */
+    projects: List<NotesProject> = emptyList(),
+    scopeProject: String? = null,
+    /** Open the editor: [id] null = a new note, [title] pre-fills it. */
+    onEdit: (project: String, id: String?, title: String?) -> Unit = { _, _, _ -> },
+    /** After a rename / delete / keep: refresh the graph, then show [open] (the note's new id), or go back when null. */
+    onChanged: suspend (open: String?) -> Unit = {},
 ) {
     val local = remember(g, note.id) { around(g, note.id, 2) }
     val view = rememberGraphViewState(local)
@@ -97,13 +128,54 @@ fun NoteScreen(
     val groups = remember(g, note) { noteGroups(g, note) }
     var menu by remember { mutableStateOf(false) }
     val primary = primaryAction(state, note)
+    val scope = rememberCoroutineScope()
+    val noteActs = noteActions(note, notesOn)
+    // the first note action takes the button when the note has no "Open …" button; the others go in the menu
+    val bar = if (primary == null) noteActs.firstOrNull { it == NoteAction.Edit || it == NoteAction.CreateThis || it == NoteAction.KeepAsMine } else null
+    val project = note.project ?: note.id.removePrefix("ghost:").substringBefore('/')
+    var sheet by remember(note.id) { mutableStateOf<NoteAction?>(null) }
+    var status by remember { mutableStateOf<String?>(null) }
+    var failure by remember(note.id) { mutableStateOf<String?>(null) }
+    var busy by remember(note.id) { mutableStateOf(false) }
+    // a written note's text, read from the computer (the graph only holds a summary)
+    var doc by remember(note.id) { mutableStateOf<NoteDoc?>(null) }
+    var docFailed by remember(note.id) { mutableStateOf(false) }
+    val writtenNote = notesOn && note.type == KType.NOTE && !note.ghost
+    LaunchedEffect(note.id, note.updatedAt, writtenNote) {
+        if (!writtenNote) return@LaunchedEffect
+        try { doc = source.readNote(note.id); docFailed = false } catch (e: CancellationException) { throw e } catch (e: Exception) { docFailed = true }
+    }
+    fun run(action: suspend () -> Unit) {
+        if (busy) return
+        busy = true; failure = null
+        scope.launch {
+            try { action() } catch (e: CancellationException) { throw e } catch (e: Exception) { failure = e.message ?: "Something went wrong" }
+            busy = false
+        }
+    }
+    fun perform(a: NoteAction) {
+        when (a) {
+            NoteAction.Edit -> onEdit(project, note.id, null)
+            NoteAction.CreateThis -> onEdit(project, null, note.label)
+            NoteAction.Rename, NoteAction.Delete -> sheet = a
+            NoteAction.KeepAsMine ->
+                if (note.type == KType.TOPIC && scopeProject == null) sheet = a
+                else run { onChanged(source.keepNote(note.id, if (note.type == KType.TOPIC) scopeProject else null)) }
+        }
+    }
     RcScreen(
         header = {
             TopBar("Note", onBack = onBack) {
                 Box {
-                    IconBtn(R.drawable.ic_more, "More", { menu = true })
+                    IconBtn(R.drawable.ic_more, "More", { menu = true }, Modifier.testTag("note-more"))
                     DropdownMenu(menu, { menu = false }, containerColor = Rc.raised2) {
                         DropdownMenuItem({ Text("Show in the whole graph", style = RcType.body13) }, { menu = false; onEverything(note.id) })
+                        noteActs.filter { it != bar }.forEach { a ->
+                            DropdownMenuItem(
+                                { Text(actionLabel(a), style = RcType.body13.copy(color = if (a == NoteAction.Delete) Rc.coral else Rc.text)) },
+                                { menu = false; perform(a) }, modifier = Modifier.testTag("note-menu-${a.name}"),
+                            )
+                        }
                     }
                 }
             }
@@ -113,6 +185,7 @@ fun NoteScreen(
                 RcButton("Ask about this", ButtonKind.Ghost, Modifier.weight(1f).testTag("note-ask")) {
                     actions.ask(note, askPrompt(note, linksOf(g, note.id).map { it.first }))
                 }
+                if (bar != null) RcButton(actionLabel(bar), modifier = Modifier.weight(1f).testTag("note-action-${bar.name}"), enabled = !busy) { perform(bar) }
                 if (primary != null) RcButton(primary, modifier = Modifier.weight(1f).testTag("note-primary")) {
                     when (primary) {
                         "Open chat" -> actions.openChat(note)
@@ -140,7 +213,21 @@ fun NoteScreen(
                 SmallCaps(listOfNotNull(typeLabel(note.type), noteDate(note.updatedAt.ifBlank { note.createdAt }), note.project).joinToString(" · "))
             }
             Text(note.label, style = RcType.title22.copy(fontSize = RcType.title22.fontSize * 0.91f), modifier = Modifier.padding(top = 6.dp, bottom = 8.dp).testTag("note-title"))
-            note.summary?.takeIf { it.isNotBlank() }?.let { s -> Summary(s, g, onOpenNote) }
+            val written = doc
+            when {
+                note.ghost -> Text(
+                    "No note called “${note.label}” exists yet. Something links to it, so rc shows it as a placeholder.",
+                    style = RcType.body13.copy(color = Rc.soft), modifier = Modifier.testTag("note-ghost"),
+                )
+                written != null -> CompositionLocalProvider(LocalNoteOpener provides { t -> resolveNoteLink(g, t, note.project)?.let { onOpenNote(it.id) } }) {
+                    if (written.body.isNotBlank()) Box(Modifier.testTag("note-body")) { MarkdownView(wikiToMarkdown(written.body), color = Rc.soft) }
+                    else Text("This note is empty.", style = RcType.body13.copy(color = Rc.faint))
+                }
+                else -> note.summary?.takeIf { it.isNotBlank() }?.let { s -> Summary(s, g, onOpenNote) }
+            }
+            if (docFailed) Text("Couldn't open the full note. Showing its summary.", style = RcType.body12_5.copy(color = Rc.faint), modifier = Modifier.padding(top = 6.dp))
+            status?.let { Text(it, style = RcType.body12_5.copy(color = Rc.mint), modifier = Modifier.padding(top = 8.dp).testTag("note-status")) }
+            failure?.let { Text(it, style = RcType.body12_5.copy(color = Rc.coral), modifier = Modifier.padding(top = 8.dp).testTag("note-failure")) }
             note.path?.let { p -> Text(p, style = RcType.mono10.copy(color = Rc.soft), modifier = Modifier.padding(top = 8.dp)) }
             if (note.symbols.isNotEmpty()) {
                 SmallCaps("Declares", Modifier.padding(top = 16.dp, bottom = 6.dp))
@@ -153,6 +240,58 @@ fun NoteScreen(
             if (groups.isEmpty()) Text("Not linked to anything yet.", style = RcType.body13.copy(color = Rc.faint), modifier = Modifier.padding(top = 16.dp))
             Spacer(Modifier.height(8.dp))
         }
+    }
+    when (sheet) {
+        NoteAction.Rename -> RenameSheet(note.label, onDismiss = { sheet = null }) { title ->
+            sheet = null
+            run {
+                val r = source.renameNote(note.id, title)
+                status = when (r.relinked) { 0 -> "Renamed."; 1 -> "Renamed. 1 link in another note now points here."; else -> "Renamed. ${r.relinked} links in other notes now point here." }
+                onChanged(r.id)
+            }
+        }
+        NoteAction.Delete -> RcSheet(
+            { sheet = null }, title = "Delete note?",
+            actions = {
+                RcButton("Cancel", ButtonKind.Ghost, Modifier.weight(1f).testTag("note-delete-cancel")) { sheet = null }
+                RcButton("Delete", ButtonKind.Danger, Modifier.weight(1f).testTag("note-delete-confirm")) { sheet = null; run { source.deleteNote(note.id); onChanged(null) } }
+            },
+        ) { Text("Delete “${note.label}”? It moves to the trash folder.", style = RcType.body13.copy(color = Rc.soft), modifier = Modifier.testTag("note-delete-text")) }
+        NoteAction.KeepAsMine -> RcSheet({ sheet = null }, title = "Keep in which project?") {
+            val names = (projects.map { it.name } + projectsIn(g)).distinct().sortedBy { it.lowercase() }
+            if (names.isEmpty()) Text("No projects yet. Make a personal project from the scope menu first.", style = RcType.body13.copy(color = Rc.faint))
+            names.forEachIndexed { i, name ->
+                GroupItem(name, divider = i > 0, onClick = { sheet = null; run { onChanged(source.keepNote(note.id, name)) } }, modifier = Modifier.testTag("note-keep-$name"))
+            }
+        }
+        else -> {}
+    }
+}
+
+private fun actionLabel(a: NoteAction) = when (a) {
+    NoteAction.Edit -> "Edit"
+    NoteAction.Rename -> "Rename"
+    NoteAction.Delete -> "Delete"
+    NoteAction.KeepAsMine -> "Keep as my note"
+    NoteAction.CreateThis -> "Create this note"
+}
+
+/** Asks for the new title; warns when it can't be used as a file name as typed. */
+@Composable
+private fun RenameSheet(current: String, onDismiss: () -> Unit, onRename: (String) -> Unit) {
+    var title by remember { mutableStateOf(current) }
+    val t = title.trim()
+    val safe = safeTitle(t)
+    RcSheet(onDismiss, title = "Rename note", actions = {
+        RcButton("Rename", modifier = Modifier.weight(1f).testTag("note-rename-confirm"), enabled = t.isNotEmpty() && t != current) { onRename(t) }
+    }) {
+        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(Rc.controlRadius)).background(Rc.sunken).padding(horizontal = 12.dp, vertical = 11.dp)) {
+            BasicTextField(title, { title = it }, singleLine = true, textStyle = RcType.body13, cursorBrush = SolidColor(Rc.accent), modifier = Modifier.fillMaxWidth().testTag("note-rename-field"))
+        }
+        Text(
+            if (t.isNotEmpty() && safe != t) "It will be named “$safe”: some characters can't be in a file name." else "Links to this note in your other notes are updated.",
+            style = RcType.small11_5.copy(color = Rc.faint), modifier = Modifier.padding(top = 8.dp),
+        )
     }
 }
 

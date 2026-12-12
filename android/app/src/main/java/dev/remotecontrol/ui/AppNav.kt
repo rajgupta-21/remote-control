@@ -88,8 +88,9 @@ fun AppNav(startSession: String? = null) {
     /** "Ask about this" from a knowledge note: the new-session sheet opens in the note's folder with this prompt. */
     var askProject by remember { mutableStateOf<String?>(null) }
     var askTask by remember { mutableStateOf("") }
-    /** A design or board a knowledge note asked the Design tab to open. */
+    /** A note the knowledge tab should open on arrival (e.g. after saving it in the editor). */
     var knowledgeOpen by remember { mutableStateOf<String?>(null) }
+    /** A design or board a knowledge note asked the Design tab to open. */
     var designOpen by remember { mutableStateOf<dev.remotecontrol.ui.screens.design.DesignOpen?>(null) }
     val scope = rememberCoroutineScope()
     val back by nav.currentBackStackEntryAsState()

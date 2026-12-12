@@ -37,6 +37,10 @@ class FakeKnowledge(
     /** Every `noteSave`: project, title, body, id, baseMtime, baseHash. */
     val saves = mutableListOf<List<Any?>>()
     var projectList: List<NotesProject> = emptyList()
+    /** What `noteRename` answers (null = the same id, nothing relinked). */
+    var renameReply: NoteRenameReply? = null
+    /** Every `keepNote`: node id and project. */
+    val kept = mutableListOf<Pair<String, String?>>()
 
     override suspend fun settings(): KSettings { calls += "settings"; settingsError?.let { throw it }; return settings }
     override suspend fun setSettings(patch: JsonObject): KSettings {
@@ -60,9 +64,9 @@ class FakeKnowledge(
         calls += "saveNote:$project/$title"; saves += listOf(project, title, body, id, baseMtime, baseHash)
         return saveReply ?: NoteSaveReply(id ?: "written:$project/$title.md")
     }
-    override suspend fun renameNote(id: String, title: String): NoteRenameReply { calls += "renameNote:$id"; return NoteRenameReply(id) }
+    override suspend fun renameNote(id: String, title: String): NoteRenameReply { calls += "renameNote:$id:$title"; return renameReply ?: NoteRenameReply(id) }
     override suspend fun deleteNote(id: String) { calls += "deleteNote:$id" }
-    override suspend fun keepNote(nodeId: String, project: String?): String { calls += "keepNote:$nodeId"; return "written:${project ?: "rc"}/Kept.md" }
+    override suspend fun keepNote(nodeId: String, project: String?): String { calls += "keepNote:$nodeId"; kept += nodeId to project; return "written:${project ?: "rc"}/Kept.md" }
     override suspend fun draftNote(project: String, title: String, body: String, prompt: String): String { calls += "draftNote:$project/$title"; return draftReply ?: body }
 
     companion object {

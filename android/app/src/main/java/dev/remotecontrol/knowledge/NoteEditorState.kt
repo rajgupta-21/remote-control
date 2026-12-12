@@ -34,6 +34,12 @@ class NoteEditorState(
 
     var id: String? = id
         private set
+    /** An existing note keeps its title here: renaming is its own action (it updates links in other notes). */
+    val titleEditable: Boolean get() = id == null
+    private var savedTitle = initialTitle
+    private var savedBody = ""
+    /** True when the title or text differ from what was last loaded or saved. */
+    val dirty: Boolean get() = (titleEditable && title != savedTitle) || body != savedBody
     private var baseMtime: Long? = null
     private var baseHash: String? = null
     /** The title the user already agreed to have changed into a file-safe one. */
@@ -60,6 +66,7 @@ class NoteEditorState(
         try {
             val doc = source.readNote(noteId)
             title = doc.title; body = doc.body; cursor = doc.body.length
+            savedTitle = doc.title; savedBody = doc.body
             baseMtime = doc.mtime; baseHash = doc.hash
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
             message = e.message ?: "Couldn't open the note"
@@ -67,10 +74,11 @@ class NoteEditorState(
     }
 
     suspend fun save(): SaveResult {
+        if (!titleEditable) title = savedTitle // never rename on save
         val t = title.trim()
         if (t.isEmpty()) return SaveResult.Error("Give the note a title")
         val safe = safeTitle(t)
-        if (safe != t && confirmedTitle != title) {
+        if (titleEditable && safe != t && confirmedTitle != title) {
             confirmedTitle = title
             return SaveResult.Error("Saved as \"$safe\" — some characters can't be in a file name. Save again to confirm.")
         }
@@ -78,6 +86,7 @@ class NoteEditorState(
         return try {
             val r = source.saveNote(project, t, body, id, baseMtime, baseHash)
             id = r.id; baseMtime = r.mtime; baseHash = r.hash
+            savedTitle = title; savedBody = body
             SaveResult.Saved(r.id, r.conflict)
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
             SaveResult.Error(e.message ?: "Couldn't save the note")
