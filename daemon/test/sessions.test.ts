@@ -1,9 +1,8 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { realpathSync, symlinkSync } from 'node:fs';
+import { mkdirSync, realpathSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { SessionManager, ConflictError, relInside } from '../src/sessions.ts';
-import { mkdirSync } from 'node:fs';
 import { fakeAdapter, until, tempDir } from './helpers.ts';
 
 const managers: SessionManager[] = [];

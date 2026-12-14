@@ -1,6 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { decide, ruleFor } from '../src/policy.ts';
+import { mkdirSync, realpathSync, symlinkSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { tempDir } from './helpers.ts';
+import { decide, ruleFor, touchesPersonal } from '../src/policy.ts';
 
 test('risky auto-allows read-ish kinds', () => {
   for (const k of ['read', 'search', 'fetch', 'think']) assert.equal(decide('risky', k, 'x', []), 'allow', k);
@@ -20,11 +24,6 @@ test('ruleFor uses kind and first word', () => {
 });
 
 // ---- touchesPersonal ----
-import { mkdirSync, realpathSync, symlinkSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
-import { touchesPersonal } from '../src/policy.ts';
-import { tempDir } from './helpers.ts';
 
 const base = realpathSync(tempDir('rc-pol-'));
 const p = join(base, 'My learning');
@@ -63,4 +62,17 @@ test('touchesPersonal for shell commands needs the folder path and a write-looki
   assert.equal(touchesPersonal('execute', { command: 'rm ~/rc-knowledge/My learning/x.md' }, [], hp), true);
   assert.equal(touchesPersonal('execute', { command: 'mv $HOME/rc-knowledge/My learning/x.md /tmp/y' }, [], hp), true);
   assert.equal(touchesPersonal('execute', { command: 'cat ~/rc-knowledge/My learning/x.md' }, [], hp), false);
+});
+test('touchesPersonal shell check matches whole folder names only', () => {
+  const hp = [join(homedir(), 'rc-knowledge', 'Me')];
+  assert.equal(touchesPersonal('execute', { command: 'rm ~/rc-knowledge/Meetings/x.md' }, [], hp), false);
+  assert.equal(touchesPersonal('execute', { command: 'rm ~/rc-knowledge/Me/x.md' }, [], hp), true);
+  assert.equal(touchesPersonal('execute', { command: 'rm -r "$HOME/rc-knowledge/Me"' }, [], hp), true);
+  assert.equal(touchesPersonal('execute', { command: 'rm -r ~/rc-knowledge/Me' }, [], hp), true);
+});
+test('touchesPersonal shell check ignores stderr redirects but not real ones', () => {
+  assert.equal(touchesPersonal('execute', { command: `cat "${p}/x.md" 2>/dev/null` }, [], personal), false);
+  assert.equal(touchesPersonal('execute', { command: `cat ${p}/x.md 2>&1 | head` }, [], personal), false);
+  assert.equal(touchesPersonal('execute', { command: `echo hi > ${p}/x.md` }, [], personal), true);
+  assert.equal(touchesPersonal('execute', { command: `echo hi 2>/dev/null >> ${p}/x.md` }, [], personal), true);
 });

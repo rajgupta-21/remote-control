@@ -554,15 +554,22 @@ export class Knowledge {
     try { return vaultDir(this.s.vault.path, this.home); } catch { return null; }
   }
 
-  /** Real paths of the personal project folders in the vault; empty while the graph is off or the folder is missing. */
+  /**
+   * Personal project folders in the vault, each as the configured path and its real path (they differ when the vault
+   * sits behind a symlink); empty while the graph is off or the folder is missing.
+   */
   personalDirs(): string[] {
     const v = this.notesVault();
     if (!v) return [];
     try {
       const root = realpathSync(v);
-      return readdirSync(root, { withFileTypes: true })
-        .filter((e) => (e.isDirectory() || e.isSymbolicLink()) && !e.name.startsWith('.') && isPersonal(root, e.name))
-        .map((e) => realpathSync(join(root, e.name)));
+      const out = new Set<string>();
+      for (const e of readdirSync(root, { withFileTypes: true })) {
+        if (!(e.isDirectory() || e.isSymbolicLink()) || e.name.startsWith('.') || !isPersonal(root, e.name)) continue;
+        out.add(join(v, e.name));
+        out.add(realpathSync(join(root, e.name)));
+      }
+      return [...out];
     } catch { return []; }
   }
 

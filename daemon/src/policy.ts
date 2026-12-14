@@ -33,6 +33,15 @@ function realish(p: string): string {
 
 const inside = (path: string, dir: string) => path === dir || path.startsWith(dir.endsWith(sep) ? dir : dir + sep);
 
+/** True when `dir` appears in `text` as a whole folder name (followed by `/`, a quote, whitespace, a separator or the end). */
+function mentions(text: string, dir: string): boolean {
+  for (let i = text.indexOf(dir); i !== -1; i = text.indexOf(dir, i + 1)) {
+    const next = text[i + dir.length];
+    if (next === undefined || /[\s/'"`;&|)]/.test(next)) return true;
+  }
+  return false;
+}
+
 /**
  * True when an AI tool call would change something inside a personal notes folder (`personal` holds their real
  * paths). File tools are checked by path. Shell commands can't be parsed reliably, so a command is blocked only when
@@ -52,10 +61,11 @@ export function touchesPersonal(kind: string, raw: any, locations: string[], per
   }
   if (kind === 'execute' && typeof raw?.command === 'string') {
     const cmd: string = raw.command;
-    if (!WRITE_LOOKING.test(cmd)) return false;
+    // `2>/dev/null`, `2>&1` and `>&2` only move output around; they are not writes to a file.
+    if (!WRITE_LOOKING.test(cmd.replace(/\d*>&\d*-?|\d*>>?\s*\/dev\/null\b/g, ' '))) return false;
     // Spell home out every way a shell would, so `~/x`, `$HOME/x` and `/home/u/x` all match the same folder.
     const text = cmd.replace(/(^|[\s'"=:])~\//g, `$1${home}/`).replace(/\$\{?HOME\}?\//g, `${home}/`);
-    return personal.some((d) => text.includes(d) || text.includes(realish(d)));
+    return personal.some((d) => mentions(text, d));
   }
   return false;
 }

@@ -2,9 +2,9 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { Knowledge } from '../src/knowledge.ts';
@@ -270,4 +270,14 @@ test('personalDirs: real paths of personal folders only; empty while off or with
   assert.deepEqual(t.k.personalDirs(), [join(realpathSync(t.vault), 'Me')]);
   t.k.setSettings({ enabled: false });
   assert.deepEqual(t.k.personalDirs(), []);
+});
+
+test('personalDirs: a vault behind a symlink gives both the configured and the real path', async () => {
+  const t = await setup(false);
+  const home = dirname(t.vault);
+  const realVault = join(home, 'real-vault');
+  put(realVault, 'Me/.rcproject.json', '{"personal": true}');
+  symlinkSync(realVault, t.vault);
+  t.k.setSettings({ enabled: true });
+  assert.deepEqual(t.k.personalDirs().sort(), [join(t.vault, 'Me'), join(realVault, 'Me')].sort());
 });
