@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { Knowledge } from '../src/knowledge.ts';
-import { NotesMcp, sessionProject } from '../src/notesmcp.ts';
+import { MCP_MAX_BODY, NotesMcp, sessionProject } from '../src/notesmcp.ts';
 import { tempDir } from './helpers.ts';
 
 const servers: Server[] = [];
@@ -45,9 +45,16 @@ async function connect(mcp: NotesMcp, key: string, cwd: string) {
 const text = (r: any) => r.content.map((c: any) => c.text).join('\n');
 const put = (vault: string, rel: string, body: string) => { mkdirSync(join(vault, rel, '..'), { recursive: true }); writeFileSync(join(vault, rel), body); };
 
-test('serverFor: [] while the knowledge graph is off; otherwise one http entry with a fresh bearer secret', async () => {
+test('serverFor: [] while the knowledge graph is off (and the old secret is dropped); otherwise one http entry with a fresh bearer secret', async () => {
   const off = await setup(false);
   assert.deepEqual(off.mcp.serverFor('s1', off.cwd), []);
+  off.k.setSettings({ enabled: true });
+  const [old] = off.mcp.serverFor('s1', off.cwd) as any[];
+  off.k.setSettings({ enabled: false });
+  assert.deepEqual(off.mcp.serverFor('s1', off.cwd), []);
+  off.k.setSettings({ enabled: true });
+  const r = await fetch(old.url, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: old.headers[0].value }, body: '{}' });
+  assert.equal(r.status, 401, 'a revive while off drops the earlier secret');
   const { mcp, cwd, port } = await setup();
   const [a] = mcp.serverFor('s1', cwd) as any[];
   assert.equal(a.type, 'http');
@@ -205,6 +212,25 @@ test('note_append adds to the end with its own hash, and creates the note when m
   const made: any = await c.callTool({ name: 'note_append', arguments: { title: 'Fresh', text: 'Hello.' } });
   assert.ok(!made.isError, text(made));
   assert.match(readFileSync(join(vault, 'app', 'Fresh.md'), 'utf8'), /Hello\.\n?$/);
+
+  for (const blank of ['', '  \n\t ']) {
+    const r2: any = await c.callTool({ name: 'note_append', arguments: { title: 'Empty', text: blank } });
+    assert.equal(r2.isError, true);
+    assert.equal(text(r2), 'Nothing to append.');
+  }
+  assert.ok(!existsSync(join(vault, 'app', 'Empty.md')));
+  const same: any = await c.callTool({ name: 'note_append', arguments: { title: 'log', text: ' ' } });
+  assert.equal(same.isError, true);
+  assert.equal(readFileSync(join(vault, 'app', 'Log.md'), 'utf8'), 'First line.\n\nSecond line.\n');
+});
+
+test('a request body over the size limit is refused and writes nothing', async () => {
+  const { vault, mcp, cwd } = await setup();
+  const c = await connect(mcp, 's1', cwd);
+  await assert.rejects(c.callTool({ name: 'note_create', arguments: { title: 'Huge', body: 'x'.repeat(MCP_MAX_BODY) } }), /413|too large/i);
+  assert.ok(!existsSync(join(vault, 'app', 'Huge.md')));
+  const fits: any = await c.callTool({ name: 'note_create', arguments: { title: 'Big', body: 'y'.repeat(200 * 1024) } });
+  assert.ok(!fits.isError, text(fits));
 });
 
 test('tools answer with an error while the knowledge graph is turned off', async () => {

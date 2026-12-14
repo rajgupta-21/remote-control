@@ -821,7 +821,13 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     const hm = req.method === 'POST' ? /^\/hook\/([0-9a-f-]{36})$/.exec(new URL(req.url ?? '/', 'http://x').pathname) : null;
     if (hm) return hook(req, res, hm[1]!);
     if (new URL(req.url ?? '/', 'http://x').pathname === MCP_PATH) {
-      return void notesMcp.handle(req, res).catch(() => { if (!res.headersSent) res.writeHead(500).end(); });
+      // like /hook: the port can be reachable through the tunnel, so wrong secrets count towards the IP's lock-out
+      const ip = clientIp(req);
+      if (guard.blocked(ip)) return void res.writeHead(429).end();
+      return void notesMcp.handle(req, res).then(
+        () => { if (res.statusCode === 401) guard.fail(ip); },
+        () => { if (!res.headersSent) res.writeHead(500).end(); },
+      );
     }
     res.writeHead(404).end();
   });

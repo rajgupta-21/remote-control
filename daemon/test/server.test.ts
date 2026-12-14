@@ -701,4 +701,23 @@ test('note tools: /mcp needs the session secret; sessions get servers on this po
   const ok = await post(entry.headers[0].value);
   assert.equal(ok.status, 200);
   assert.match(await ok.text(), /note_create/);
+  c.ws.terminate();
+  await srv.close();
+});
+
+test('note tools: wrong /mcp secrets from one IP lock it out like the other routes, even with the right secret', async () => {
+  const { srv, config, sessions } = await boot();
+  const c = await connect(srv.port);
+  await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
+  await c.req('knowledgeSetSettings', { patch: { enabled: true } });
+  const [entry] = (sessions as any).mcp.serverFor('x', tempDir('rc-srv-mcp-'));
+  const post = (auth: string, ip: string) => fetch(entry.url, {
+    method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: auth, 'CF-Connecting-IP': ip },
+  });
+  for (let i = 0; i < 5; i++) assert.equal((await post('Bearer ' + 'b'.repeat(64), '203.0.113.7')).status, 401);
+  assert.equal((await post(entry.headers[0].value, '203.0.113.7')).status, 429);
+  assert.equal((await post(entry.headers[0].value, '198.51.100.5')).status, 200);
+  c.ws.terminate();
+  await srv.close();
 });

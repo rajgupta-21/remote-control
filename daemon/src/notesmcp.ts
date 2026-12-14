@@ -12,7 +12,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
 
-import { LOCALHOST } from './constants/index.ts';
+import { KNOWLEDGE_NOTE_BYTES, LOCALHOST } from './constants/index.ts';
 import type { Knowledge } from './knowledge.ts';
 import { isPersonal, parseNote } from './knowledgenotes.ts';
 import { projectDir } from './knowledgenotewrite.ts';
@@ -21,6 +21,8 @@ import { daemonVersion } from './version.ts';
 export const MCP_PATH = '/mcp';
 const SERVER_NAME = 'rc-notes';
 const GIT_TIMEOUT_MS = 5_000;
+/** The largest request body: a note at the size whose links are still read, plus room for the JSON-RPC envelope. */
+export const MCP_MAX_BODY = KNOWLEDGE_NOTE_BYTES + 64 * 1024;
 
 const GUIDE = "These are the user's own long-term Markdown notes (an Obsidian-style vault), one folder per project. "
   + 'Use when the user asks to note/remember something, or when you learn something worth keeping for future sessions.';
@@ -62,8 +64,8 @@ export class NotesMcp {
 
   /** The `mcpServers` entries for a session's ACP `session/new` / `session/load`: none while the knowledge graph is off. */
   serverFor(sessionKey: string, cwd: string): object[] {
-    if (!this.k.enabled) return [];
     this.forget(sessionKey);
+    if (!this.k.enabled) return [];
     const secret = randomBytes(32).toString('hex');
     this.callers.set(secret, { key: sessionKey, project: sessionProject(cwd), cwd });
     return [{
@@ -90,7 +92,7 @@ export class NotesMcp {
       return true;
     }
     const server = this.server(caller);
-    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, maxRequestBodySize: MCP_MAX_BODY });
     res.on('close', () => { void transport.close(); void server.close(); });
     await server.connect(transport);
     await transport.handleRequest(req, res);
@@ -188,6 +190,7 @@ export class NotesMcp {
       description: `Adds text to the end of a note in this session's project ("${caller.project}"), creating the note if it does not exist. ${GUIDE}`,
       inputSchema: { title: z.string().describe('Note title (any case)'), text: z.string().describe('Markdown text to add'), project: project.describe(`Must be "${caller.project}" (the default)`) },
     }, async (a) => this.run(() => {
+      if (!a.text.trim()) return fail('Nothing to append.');
       const p = this.writable(caller, a.project);
       const n = this.noteIn(a.title, p);
       if (!n) {
