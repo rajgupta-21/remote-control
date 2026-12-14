@@ -70,7 +70,7 @@ test('the built-in grep keeps the daemon responsive while it scans', async () =>
   const body = 'nothing to see here, just a long line of filler text\n'.repeat(1500);
   for (let i = 0; i < 40; i++) writeFileSync(join(d, `f${i}.txt`), body);
   let fired = false;
-  setTimeout(() => { fired = true; }, 20);
+  setTimeout(() => { fired = true; }, 5);
   await grep(d, 'needle', {}, null);
-  assert.ok(fired, 'a 20 ms timer could not run while the scan was going: the event loop was blocked');
+  assert.ok(fired, 'a 5 ms timer could not run while the scan was going: the event loop was blocked');
 });

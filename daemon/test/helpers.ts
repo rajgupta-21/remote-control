@@ -5,7 +5,7 @@ import { join } from 'node:path';
 const made = new Set<string>();
 let exitHooked = false;
 
-/** Deletes every folder tempDir made so far. */
+/** Deletes every folder tempDir made so far in this process, including ones other tests in the file still use: call it only when nothing created earlier is needed any more. */
 export function cleanupTempDirs(): void {
   for (const p of made) rmSync(p, { recursive: true, force: true });
   made.clear();
