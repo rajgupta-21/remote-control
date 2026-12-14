@@ -6,6 +6,9 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -61,9 +64,15 @@ class NoteEditorScreenTest {
         show("written:rc/Setup.md")
         waitForCall("readNote")
         rule.waitForIdle()
-        runCatching { rule.onNodeWithTag("note-title").performTextInput("XYZ") } // a read-only field may refuse input outright
-        rule.waitForIdle()
+        // a read-only field offers no "set text" action, so input is impossible
+        rule.onNodeWithTag("note-title-field").assert(SemanticsMatcher.keyNotDefined(SemanticsActions.SetText))
         rule.onNodeWithText("Setup").assertIsDisplayed()
-        assertEquals(0, rule.onAllNodesWithText("XYZ", substring = true).fetchSemanticsNodes().size)
+    }
+
+    @Test fun aNewNotesTitleCanBeTyped() {
+        show(null)
+        rule.onNodeWithTag("note-title-field").assert(SemanticsMatcher.keyIsDefined(SemanticsActions.SetText))
+        rule.onNodeWithTag("note-title-field").performTextInput("Idea")
+        rule.onNodeWithText("Idea").assertIsDisplayed()
     }
 }

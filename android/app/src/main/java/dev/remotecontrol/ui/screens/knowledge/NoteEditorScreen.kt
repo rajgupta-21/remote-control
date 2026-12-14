@@ -113,7 +113,7 @@ fun NoteEditorScreen(
                 Field(Modifier.testTag("note-title")) {
                     if (editor.title.isEmpty()) Text("Title", style = RcType.body13.copy(color = Rc.faint))
                     // an existing note's title changes through Rename on the Note screen, not here
-                    BasicTextField(editor.title, { editor.title = it }, readOnly = !editor.titleEditable, singleLine = true, textStyle = RcType.head14, cursorBrush = SolidColor(Rc.accent), modifier = Modifier.fillMaxWidth())
+                    BasicTextField(editor.title, { editor.title = it }, readOnly = !editor.titleEditable, singleLine = true, textStyle = RcType.head14, cursorBrush = SolidColor(Rc.accent), modifier = Modifier.fillMaxWidth().testTag("note-title-field"))
                 }
                 if (drafting) Field(Modifier.testTag("note-prompt")) {
                     if (prompt.isEmpty()) Text("What should this note say?", style = RcType.body13.copy(color = Rc.faint))
