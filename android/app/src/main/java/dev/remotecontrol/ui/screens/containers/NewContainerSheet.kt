@@ -44,6 +44,7 @@ import dev.remotecontrol.state.CreateForm
 import dev.remotecontrol.state.createProblem
 import dev.remotecontrol.state.defaultName
 import dev.remotecontrol.state.parsePort
+import dev.remotecontrol.state.optionsSummary
 import dev.remotecontrol.ui.components.ButtonKind
 import dev.remotecontrol.ui.components.IconBtn
 import dev.remotecontrol.ui.components.RcButton
@@ -69,9 +70,9 @@ private val FALLBACK_TEMPLATES = listOf(
 private fun tileHint(t: ContainerTemplate) = when (t.id) { "custom" -> "any image"; "compose" -> "from a project"; else -> t.image.orEmpty() }
 
 /**
- * New container: pick a template, name, a port on this computer (checked live), the project, "Keep data" and
- * "Reachable from other devices" (off: 127.0.0.1 only). The password is made by the computer. "Show the command" asks the
- * daemon for the exact command (a dry run), so what is shown is what runs. Start returns a job id ([onStarted]).
+ * New container: a template, a name and a port (checked live), all filled in. Everything else has a default and sits under
+ * "More options": project, keep data (on), reachable from other devices (off), env for custom images, and the command rc will
+ * run (the daemon's dry run, asked only while shown). The password is made by the computer. Start returns a job id.
  */
 @Composable
 fun NewContainerSheet(source: ContainersSource, initialProject: String?, onDismiss: () -> Unit, onStarted: (jobId: String) -> Unit) {
@@ -93,7 +94,7 @@ fun NewContainerSheet(source: ContainersSource, initialProject: String?, onDismi
     val env = remember { mutableStateListOf<Pair<String, String>>() }
     var files by remember { mutableStateOf<List<String>?>(null) }
     var composeFile by remember { mutableStateOf<String?>(null) }
-    var showCmd by remember { mutableStateOf(false) }
+    var more by remember { mutableStateOf(false) }
     var command by remember { mutableStateOf<String?>(null) }
     var cmdError by remember { mutableStateOf<String?>(null) }
     var starting by remember { mutableStateOf(false) }
@@ -129,8 +130,9 @@ fun NewContainerSheet(source: ContainersSource, initialProject: String?, onDismi
         image = image, containerPort = parsePort(containerPort), dataPath = dataPath, env = env.toList(), composeFile = composeFile,
     )
     val problem = createProblem(form)
-    LaunchedEffect(showCmd, form) {
-        if (!showCmd) return@LaunchedEffect
+    // the dry run is asked only while More options shows it
+    LaunchedEffect(more, form) {
+        if (!more || isCompose) return@LaunchedEffect
         command = null; cmdError = null
         if (problem != null) { cmdError = problem; return@LaunchedEffect }
         delay(300)
@@ -167,6 +169,7 @@ fun NewContainerSheet(source: ContainersSource, initialProject: String?, onDismi
             }
         }
         if (isCompose) {
+            // a compose file needs its project and file: those are this template's essentials
             Labelled("Project") { ProjectPicker(projects, project) { project = it } }
             Labelled("Compose file") {
                 val f = files
@@ -178,31 +181,41 @@ fun NewContainerSheet(source: ContainersSource, initialProject: String?, onDismi
                 }
             }
         } else {
-            Labelled("Name") { Input(name, { name = it; nameEdited = true }, fieldModifier = Modifier.testTag("ct-name")) }
+            if (template.id == "custom") Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.weight(1.6f)) { Labelled("Image") { Input(image, { image = it.trim() }, placeholder = "nginx:1.27", mono = true, fieldModifier = Modifier.testTag("ct-image")) } }
+                Box(Modifier.weight(1f)) { Labelled("Its port") { Input(containerPort, { containerPort = it.filter(Char::isDigit).take(5) }, placeholder = "80", keyboard = KeyboardType.Number) } }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.weight(1.3f)) { Labelled("Name") { Input(name, { name = it; nameEdited = true }, fieldModifier = Modifier.testTag("ct-name")) } }
                 Box(Modifier.weight(1f)) {
-                    Labelled("Port on this computer") {
+                    Labelled("Port") {
                         Input(portText, { portText = it.filter(Char::isDigit).take(5); portEdited = true }, keyboard = KeyboardType.Number, fieldModifier = Modifier.testTag("ct-port")) {
                             val fr = free
                             when {
                                 port == null -> Text("1–65535", style = RcType.small11_5.copy(color = Rc.coral))
                                 fr == null -> Unit
                                 fr.free -> Text("free", style = RcType.small11_5.copy(color = Rc.mint))
-                                fr.suggestion != null -> Text("taken · use ${fr.suggestion}", style = RcType.small11_5.copy(color = Rc.amber),
+                                fr.suggestion != null -> Text("use ${fr.suggestion}", style = RcType.small11_5.copy(color = Rc.amber),
                                     modifier = Modifier.clickable { portText = fr.suggestion.toString(); portEdited = true })
                                 else -> Text("taken", style = RcType.small11_5.copy(color = Rc.amber))
                             }
                         }
                     }
                 }
-                Box(Modifier.weight(1f)) { Labelled("Project") { ProjectPicker(projects, project) { project = it } } }
             }
-            if (template.id == "custom") {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Box(Modifier.weight(1.6f)) { Labelled("Image") { Input(image, { image = it.trim() }, placeholder = "nginx:1.27", mono = true) } }
-                    Box(Modifier.weight(1f)) { Labelled("Its port") { Input(containerPort, { containerPort = it.filter(Char::isDigit).take(5) }, placeholder = "80", keyboard = KeyboardType.Number) } }
-                }
-                Labelled("Environment") {
+            // everything else has a sensible default and stays folded away
+            Row(Modifier.fillMaxWidth().padding(top = 14.dp).clickable { more = !more }.padding(vertical = 6.dp).testTag("more-options"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                RcIcon(if (more) R.drawable.ic_down else R.drawable.ic_right, tint = Rc.soft, size = 13.dp)
+                Text("More options", style = RcType.body12_5.copy(color = Rc.soft))
+                Text(optionsSummary(keepData, reachable, project), style = RcType.small11_5.copy(color = Rc.faint), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            }
+            if (more) {
+                Labelled("Project") { ProjectPicker(projects, project) { project = it } }
+                if (template.password) Hint("The password is made on the computer. Copy it later with ⋮ → Copy connection string.")
+                SwitchRow("Keep data", "Saved in a volume, so it survives remove and re-create", keepData) { keepData = it }
+                if (template.id == "custom" && keepData) Labelled("Folder to keep (inside the container)") { Input(dataPath, { dataPath = it.trim() }, placeholder = "/data", mono = true) }
+                SwitchRow("Reachable from other devices", if (reachable) "On: other devices on your network can connect" else "Off: only this computer can connect", reachable) { reachable = it }
+                if (template.id == "custom") Labelled("Environment") {
                     env.forEachIndexed { i, (k, v) ->
                         Row(Modifier.padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Box(Modifier.weight(1f)) { Input(k, { env[i] = it.trim() to v }, placeholder = "NAME", mono = true) }
@@ -212,29 +225,12 @@ fun NewContainerSheet(source: ContainersSource, initialProject: String?, onDismi
                     }
                     Text("+ Add variable", style = RcType.body12_5.copy(color = Rc.accentHi), modifier = Modifier.clickable { env.add("" to "") }.padding(vertical = 6.dp, horizontal = 2.dp))
                 }
-            }
-            if (template.password) Labelled("Password") {
-                Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp)).background(Rc.sunken).border(1.dp, Rc.hair, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text("••••••••••••", style = RcType.body13, modifier = Modifier.weight(1f))
-                    Text("Generated", style = RcType.body12_5.copy(color = Rc.soft))
+                Labelled("Command rc will run") {
+                    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Rc.sunken).horizontalScroll(rememberScrollState()).padding(10.dp).testTag("command")) {
+                        Text(command ?: cmdError ?: "…", style = RcType.mono10.copy(color = if (command == null && cmdError != null) Rc.amber else Rc.text), softWrap = false)
+                    }
                 }
-                Hint("Made on the computer. Copy it later with Copy connection string.")
             }
-            SwitchRow("Keep data", if (template.id == "custom") "Saved in a volume, so it survives remove and re-create" else "Saved in a volume (${name.ifBlank { "name" }}-data), so it survives remove and re-create", keepData) { keepData = it }
-            if (template.id == "custom" && keepData) Labelled("Folder to keep (inside the container)") { Input(dataPath, { dataPath = it.trim() }, placeholder = "/data", mono = true) }
-            SwitchRow(
-                "Reachable from other devices",
-                if (reachable) "On: other devices on your network can connect (0.0.0.0)" else "Off: only this computer can connect (127.0.0.1)", reachable,
-            ) { reachable = it }
-        }
-        Spacer(Modifier.height(12.dp))
-        Row(Modifier.fillMaxWidth().clickable { showCmd = !showCmd }.padding(vertical = 6.dp).testTag("show-command"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            RcIcon(if (showCmd) R.drawable.ic_down else R.drawable.ic_right, tint = Rc.soft, size = 13.dp)
-            Text("Show the command rc will run", style = RcType.body12_5.copy(color = Rc.soft))
-        }
-        if (showCmd) Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Rc.sunken).horizontalScroll(rememberScrollState()).padding(10.dp)) {
-            Text(command ?: cmdError ?: "…", style = RcType.mono10.copy(color = if (command == null && cmdError != null) Rc.amber else Rc.text), softWrap = false)
         }
         error?.let { Text(it, style = RcType.body12_5.copy(color = Rc.coral), modifier = Modifier.padding(top = 8.dp)) }
         if (problem != null && (nameEdited || portEdited)) Text(problem, style = RcType.small11_5.copy(color = Rc.amber), modifier = Modifier.padding(top = 6.dp))
@@ -310,6 +306,3 @@ private fun Picker(label: String, options: List<String>, onPick: (String) -> Uni
     }
 }
 
-/** Plain secondary button, for sheets. */
-@Composable
-fun GhostButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) = RcButton(text, ButtonKind.Ghost, modifier, onClick = onClick)

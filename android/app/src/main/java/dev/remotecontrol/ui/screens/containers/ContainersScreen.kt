@@ -1,9 +1,7 @@
 package dev.remotecontrol.ui.screens.containers
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,12 +9,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -24,41 +21,37 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.remotecontrol.R
 import dev.remotecontrol.model.AppState
-import dev.remotecontrol.model.ComposeProject
 import dev.remotecontrol.model.Container
 import dev.remotecontrol.model.ContainerListReply
 import dev.remotecontrol.model.DockerStates
 import dev.remotecontrol.model.Feature
 import dev.remotecontrol.state.ContainerFilter
+import dev.remotecontrol.state.ListRow
+import dev.remotecontrol.state.Pill
 import dev.remotecontrol.state.PillTone
 import dev.remotecontrol.state.Store
+import dev.remotecontrol.state.composeSummary
 import dev.remotecontrol.state.containerSubtitle
 import dev.remotecontrol.state.dockerHeadline
 import dev.remotecontrol.state.filterBy
 import dev.remotecontrol.state.filterCounts
+import dev.remotecontrol.state.listRows
 import dev.remotecontrol.state.mainPort
 import dev.remotecontrol.state.problemPill
-import dev.remotecontrol.state.projectUpText
-import dev.remotecontrol.state.servicesOf
 import dev.remotecontrol.state.statePill
-import dev.remotecontrol.state.tildePath
-import dev.remotecontrol.ui.components.ButtonKind
 import dev.remotecontrol.ui.components.Chip
 import dev.remotecontrol.ui.components.EmptyState
 import dev.remotecontrol.ui.components.Group
 import dev.remotecontrol.ui.components.GroupItem
 import dev.remotecontrol.ui.components.IconBtn
 import dev.remotecontrol.ui.components.RcButton
-import dev.remotecontrol.ui.components.RcIcon
 import dev.remotecontrol.ui.components.RcScreen
-import dev.remotecontrol.ui.components.SectionTitle
 import dev.remotecontrol.ui.components.TopBar
 import dev.remotecontrol.ui.theme.Rc
 import dev.remotecontrol.ui.theme.RcType
@@ -67,8 +60,8 @@ import kotlinx.coroutines.launch
 const val INSTALL_DOCKER_URL = "https://docs.docker.com/get-docker/"
 
 /**
- * The Containers page (feature `containers`): compose projects and containers with filter chips, refreshed every 5 s while
- * open; New container; and the "Docker isn't running / installed" states. Reached from Home's "See all".
+ * Containers (feature `containers`): compose projects and containers in one list with All / Running / Stopped chips, refreshed
+ * every 5 s while open, and + for a new container. Docker stopped or missing is an empty state here, not a page of its own.
  */
 @Composable
 fun ContainersScreen(
@@ -77,7 +70,7 @@ fun ContainersScreen(
     onOpenContainer: (String) -> Unit,
     onOpenProject: (String) -> Unit,
     onOpenTerminal: (String) -> Unit,
-    /** The project the New container sheet starts in (the one last used for a session). */
+    /** The project a new container is labelled with (the one last used for a session). */
     lastProject: String? = null,
     source: ContainersSource = StoreContainers,
 ) {
@@ -101,8 +94,13 @@ fun ContainersScreen(
     }
     if (has && online) PollWhileVisible(machineId, 5_000) { refresh() }
     val job = rememberJob(source, watched)
-    // A finished job changes the list (new container, compose up): refresh at once instead of waiting for the next poll.
-    androidx.compose.runtime.LaunchedEffect(job?.state) { if (job != null && !job.running) refresh() }
+    // A finished job changes the list (new container, compose up): refresh at once, and open a new container.
+    LaunchedEffect(job?.state) {
+        val j = job ?: return@LaunchedEffect
+        if (j.running) return@LaunchedEffect
+        refresh()
+        if (j.kind == "create" && j.state == "done" && j.containerId != null) { watched = null; onOpenContainer(j.containerId) }
+    }
 
     RcScreen(
         onRefresh = if (has && online) ({ refresh() }) else null,
@@ -117,37 +115,30 @@ fun ContainersScreen(
             !has -> EmptyState("Update rc on this computer to manage Docker containers from here.")
             l == null && error != null -> EmptyState(error!!)
             l == null -> EmptyState("Loading containers…")
-            !l.docker.ok -> DockerOff(l, onStarted = { t -> if (t != null) onOpenTerminal(t) }, source = source, refresh = { refresh() })
+            !l.docker.ok -> DockerOff(l, source, onOpenTerminal, refresh = { refresh() })
             else -> {
-                val counts = filterCounts(l.containers)
+                val rows = listRows(l)
+                val counts = filterCounts(rows)
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ContainerFilter.entries.forEach { f -> Chip("${f.label} ${counts[f] ?: 0}", Modifier.testTag("filter-${f.name}"), selected = f == filter) { filter = f } }
                 }
                 job?.let { JobCard(it, onDismiss = { watched = null }) }
+                val shown = rows.filterBy(filter)
                 LazyColumn(Modifier.fillMaxSize()) {
-                    if (l.projects.isNotEmpty() && filter == ContainerFilter.All) {
-                        item { SectionTitle("Compose projects") }
-                        item {
-                            Group(Modifier.testTag("compose-projects")) {
-                                l.projects.forEachIndexed { i, p ->
-                                    ProjectRow(p, l, divider = i > 0, busy = busy == "up:${p.name}", onOpen = { onOpenProject(p.name) },
-                                        onUp = { act("up:${p.name}") { watched = source.composeAction(p.name, "up") } })
+                    item {
+                        if (shown.isEmpty()) EmptyState(if (rows.isEmpty()) "No containers on this computer yet. Tap + to start one." else "Nothing ${filter.label.lowercase()}.")
+                        else Group(Modifier.testTag("containers")) {
+                            shown.forEachIndexed { i, r ->
+                                when (r) {
+                                    is ListRow.Project -> ProjectRow(r, divider = i > 0, busy = busy == "up:${r.p.name}", onOpen = { onOpenProject(r.p.name) },
+                                        onUp = { act("up:${r.p.name}") { watched = source.composeAction(r.p.name, "up") } })
+                                    is ListRow.Box -> ContainerRow(r.c, divider = i > 0, busy = busy == "start:${r.c.id}", onOpen = { onOpenContainer(r.c.id) },
+                                        onStart = { act("start:${r.c.id}") { list = source.action(r.c.id, "start").also { ContainersCache.put(machineId, it) } } })
                                 }
                             }
                         }
                     }
-                    val shown = l.containers.filterBy(filter)
-                    item { SectionTitle("Containers") }
-                    item {
-                        if (shown.isEmpty()) EmptyState(if (l.containers.isEmpty()) "No containers on this computer yet. Tap + to start one." else "Nothing ${filter.label.lowercase()}.")
-                        else Group(Modifier.testTag("containers")) {
-                            shown.forEachIndexed { i, c ->
-                                ContainerRow(c, divider = i > 0, busy = busy == "start:${c.id}", onOpen = { onOpenContainer(c.id) },
-                                    onStart = { act("start:${c.id}") { list = source.action(c.id, "start").also { ContainersCache.put(machineId, it) } } })
-                            }
-                        }
-                    }
-                    item { Note("Tap a row for logs and actions. Containers started by a compose file are grouped under their project above as well.") }
+                    item { Spacer(Modifier.height(16.dp)) }
                 }
             }
         }
@@ -158,13 +149,9 @@ fun ContainersScreen(
         onDismiss = { newSheet = false },
         onStarted = { jobId -> newSheet = false; watched = jobId },
     )
-    // The new container is ready: open it.
-    androidx.compose.runtime.LaunchedEffect(job?.state, job?.containerId) {
-        val j = job ?: return@LaunchedEffect
-        if (j.kind == "create" && j.state == "done" && j.containerId != null) { watched = null; onOpenContainer(j.containerId) }
-    }
 }
 
+/** A container row: state dot, name, "image · up 3 h", then a problem pill, its port, or Start. */
 @Composable
 fun ContainerRow(c: Container, divider: Boolean, busy: Boolean = false, showProject: Boolean = true, onOpen: () -> Unit, onStart: () -> Unit) {
     val pill = problemPill(c)
@@ -182,57 +169,43 @@ fun ContainerRow(c: Container, divider: Boolean, busy: Boolean = false, showProj
     )
 }
 
+/** A compose project row: name, "Compose · 2 running · 1 restarting", then Up when nothing runs. */
 @Composable
-private fun ProjectRow(p: ComposeProject, l: ContainerListReply, divider: Boolean, busy: Boolean, onOpen: () -> Unit, onUp: () -> Unit) {
-    val services = servicesOf(p.name, l.containers).mapNotNull { it.service }.distinct()
+private fun ProjectRow(r: ListRow.Project, divider: Boolean, busy: Boolean, onOpen: () -> Unit, onUp: () -> Unit) {
+    val summary = composeSummary(r.services)
     GroupItem(
-        p.name, subtitle = listOfNotNull(p.workingDir?.let { tildePath(it) }, services.joinToString(", ").ifEmpty { null }).joinToString(" · ").ifEmpty { p.status },
-        divider = divider, leading = { IcoBox(R.drawable.ic_box) },
-        trailing = { projectUpText(p)?.let { PillView(dev.remotecontrol.state.Pill(it, PillTone.Run)) } ?: MiniButton(if (busy) "Starting…" else "Up", enabled = !busy, onClick = onUp) },
+        r.p.name, subtitle = "Compose · ${summary.text}", divider = divider, leading = { ToneDot(summary.tone) },
+        trailing = { if (!r.up) MiniButton(if (busy) "Starting…" else "Up", enabled = !busy, onClick = onUp) else if (summary.tone != PillTone.Run) PillView(Pill(summary.text.substringAfter(" · ", summary.text), summary.tone)) },
         onClick = onOpen,
     )
 }
 
-/** Docker isn't running (Start Docker) or isn't installed (how to install it). */
+/** Docker isn't running (Start Docker) or isn't installed (a link to install it): the list's empty state. */
 @Composable
-private fun DockerOff(l: ContainerListReply, onStarted: (String?) -> Unit, source: ContainersSource, refresh: suspend () -> Unit) {
+private fun DockerOff(l: ContainerListReply, source: ContainersSource, onOpenTerminal: (String) -> Unit, refresh: suspend () -> Unit) {
     val uri = LocalUriHandler.current
     val scope = rememberCoroutineScope()
     var starting by remember { mutableStateOf(false) }
-    val running = l.docker.state == DockerStates.NOT_RUNNING
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Spacer(Modifier.height(48.dp))
-        Box(Modifier.size(64.dp).clip(RoundedCornerShape(18.dp)).background(Rc.raised2), contentAlignment = Alignment.Center) { RcIcon(R.drawable.ic_box, tint = Rc.soft, size = 30.dp) }
-        Spacer(Modifier.height(16.dp))
-        Text(if (running) "Docker isn't running" else "Docker isn't installed", style = RcType.sheet16, textAlign = TextAlign.Center)
+    val installed = l.docker.state == DockerStates.NOT_RUNNING
+    Column(Modifier.fillMaxSize().padding(horizontal = 24.dp).testTag("docker-off"), horizontalAlignment = Alignment.CenterHorizontally) {
+        Spacer(Modifier.height(56.dp))
+        Text(if (installed) "Docker isn't running" else "Docker isn't installed", style = RcType.sheet16, textAlign = TextAlign.Center)
         Spacer(Modifier.height(6.dp))
         Text(
-            if (running) "rc found Docker on this computer, but its engine isn't answering. Start it to see and manage containers here."
-            else "rc couldn't find Docker on this computer. Install Docker Desktop (macOS, Windows) or Docker Engine (Linux), then come back here.",
+            if (installed) "Start it to see and manage your containers. On Linux this opens a terminal that may ask for your password."
+            else "Install Docker on this computer, then come back here.",
             style = RcType.body13.copy(color = Rc.soft), textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(16.dp))
-        if (running) {
-            RcButton(if (starting) "Starting Docker…" else "Start Docker", modifier = Modifier.fillMaxWidth().testTag("start-docker"), enabled = !starting) {
-                starting = true
-                scope.launch {
-                    try {
-                        val t = source.dockerStart()
-                        onStarted(t?.termId)
-                        // Docker Desktop takes a while; ask again a few times so the page turns into the list by itself.
-                        repeat(12) { kotlinx.coroutines.delay(5_000); refresh() }
-                    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { Store.errors.value = e.message ?: "Couldn't start Docker" } finally { starting = false }
-                }
+        if (installed) RcButton(if (starting) "Starting Docker…" else "Start Docker", modifier = Modifier.fillMaxWidth().testTag("start-docker"), enabled = !starting) {
+            starting = true
+            scope.launch {
+                try {
+                    source.dockerStart()?.let { onOpenTerminal(it.termId) }
+                    // Docker takes a while to come up: ask again a few times so the list appears by itself.
+                    repeat(12) { kotlinx.coroutines.delay(5_000); refresh() }
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { Store.errors.value = e.message ?: "Couldn't start Docker" } finally { starting = false }
             }
-            Spacer(Modifier.height(12.dp))
-            Text("On Linux this runs sudo systemctl start docker in a terminal here, which may ask for your password on the computer. On macOS and Windows it opens Docker Desktop.",
-                style = RcType.body12_5.copy(color = Rc.soft), textAlign = TextAlign.Center)
-            Spacer(Modifier.height(18.dp))
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(Rc.groupRadius)).background(Rc.raised).padding(horizontal = 14.dp, vertical = 12.dp)) {
-                Text("Docker isn't installed?", style = RcType.head14)
-                Text("Then the Containers section stays hidden on Home, and this page explains how to install it.", style = RcType.body12_5.copy(color = Rc.soft), modifier = Modifier.padding(top = 4.dp, bottom = 10.dp))
-                MiniButton("How to install Docker", ghost = true) { runCatching { uri.openUri(INSTALL_DOCKER_URL) } }
-            }
-        } else RcButton("How to install Docker", modifier = Modifier.fillMaxWidth(), kind = ButtonKind.Primary) { runCatching { uri.openUri(INSTALL_DOCKER_URL) } }
+        } else RcButton("How to install Docker", modifier = Modifier.fillMaxWidth()) { runCatching { uri.openUri(INSTALL_DOCKER_URL) } }
     }
 }

@@ -29,12 +29,30 @@ class ContainersTest {
         c("scratch-redis", "exited", finished = "2026-12-14T10:00:00Z", exit = 0), c("migrate-once", "exited", exit = 1),
     )
 
-    @Test fun filterCountsMatchTheMockup() {
-        assertEquals(mapOf(ContainerFilter.All to 6, ContainerFilter.Running to 4, ContainerFilter.Stopped to 2), filterCounts(mockList))
-        assertEquals(listOf("scratch-redis", "migrate-once"), mockList.filterBy(ContainerFilter.Stopped).map { it.name })
+    @Test fun listRowsShowComposeProjectsAsOneRowAndCountThemInTheChips() {
+        val r = ContainerListReply(DockerState("ok"), mockList, listOf(ComposeProject("shop", running = 2, total = 3)))
+        val rows = listRows(r)
+        // shop's three services are one row; the other three containers stand alone
+        assertEquals(4, rows.size)
+        assertEquals(listOf("api", "redis", "web"), (rows.single { it is ListRow.Project } as ListRow.Project).services.map { it.name }.sorted())
+        assertEquals(mapOf(ContainerFilter.All to 4, ContainerFilter.Running to 2, ContainerFilter.Stopped to 2), filterCounts(rows))
+        assertEquals(listOf("migrate-once", "scratch-redis"), rows.filterBy(ContainerFilter.Stopped).map { (it as ListRow.Box).c.name }.sorted())
     }
 
-    @Test fun homeRowsGroupComposeAndPreferRunningThenRecent() {
+    @Test fun aStoppedProjectCountsAsStopped() {
+        val r = ContainerListReply(DockerState("ok"), listOf(c("db", "exited", project = "billing")), listOf(ComposeProject("billing", running = 0, total = 1)))
+        assertEquals(1, listRows(r).filterBy(ContainerFilter.Stopped).size)
+    }
+
+    @Test fun foldedLinesSayWhatTheDefaultsAre() {
+        assertEquals("keeps data · this computer only · storefront", optionsSummary(true, false, "/home/u/projects/storefront"))
+        assertEquals("no saved data · reachable on your network", optionsSummary(false, true, null))
+        assertEquals("1.2% CPU · 61 MB of 8.0 GB · 14 MB in / 9.0 MB out · volume 318 MB",
+            statsLine(dev.remotecontrol.model.ContainerStats(1.2, 61L shl 20, 8L shl 30, 14L shl 20, 9L shl 20, 318L shl 20)))
+        assertEquals("12% CPU · 1.0 KB · 0 B in / 0 B out", statsLine(dev.remotecontrol.model.ContainerStats(12.0, 1024, 0, 0, 0, null)))
+    }
+
+    @Test fun listRowsPutRunningFirstThenMostRecentlyUsed() {
         val r = ContainerListReply(
             DockerState("ok"),
             listOf(
@@ -45,16 +63,13 @@ class ContainersTest {
             ),
             listOf(ComposeProject("shop", running = 2, total = 2)),
         )
-        val rows = homeRows(r)
-        assertEquals(3, rows.size)
-        assertEquals("shop", (rows[0] as HomeRow.Project).p.name) // running, used most recently
-        assertEquals("pg", (rows[1] as HomeRow.Box).c.name)
-        assertEquals("recent-stopped", (rows[2] as HomeRow.Box).c.name)
+        val names = listRows(r).map { when (it) { is ListRow.Project -> it.p.name; is ListRow.Box -> it.c.name } }
+        assertEquals(listOf("shop", "pg", "recent-stopped", "old-stopped"), names)
     }
 
-    @Test fun homeRowsShowContainersOfUnknownProjectsAlone() {
+    @Test fun listRowsShowContainersOfUnknownProjectsAlone() {
         val r = ContainerListReply(DockerState("ok"), listOf(c("x", project = "gone")), emptyList())
-        assertEquals(HomeRow.Box(r.containers[0]), homeRows(r).single())
+        assertEquals(ListRow.Box(r.containers[0]), listRows(r).single())
     }
 
     @Test fun wordsForStates() {
@@ -75,8 +90,6 @@ class ContainersTest {
         assertEquals(Pill("Stopped", PillTone.Off), statePill(c("a", "exited", exit = 0)))
         assertEquals(Pill("2 running · 1 restarting", PillTone.Warn), composeSummary(listOf(c("w"), c("a"), c("r", "restarting"))))
         assertEquals(Pill("Stopped", PillTone.Off), composeSummary(emptyList()))
-        assertEquals("3/3 up", projectUpText(ComposeProject("s", running = 3, total = 3)))
-        assertNull(projectUpText(ComposeProject("s", running = 0, total = 2)))
     }
 
     @Test fun portsAndPaths() {

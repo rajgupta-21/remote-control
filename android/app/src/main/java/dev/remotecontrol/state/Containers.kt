@@ -27,13 +27,31 @@ fun Container.up(): Boolean = state == "running" || state == "restarting" || sta
 
 enum class ContainerFilter(val label: String) { All("All"), Running("Running"), Stopped("Stopped") }
 
-fun List<Container>.filterBy(f: ContainerFilter): List<Container> = when (f) {
-    ContainerFilter.All -> this
-    ContainerFilter.Running -> filter { it.up() }
-    ContainerFilter.Stopped -> filterNot { it.up() }
+/** One row of the Containers list: a compose project (its services show on its own screen) or a lone container. */
+sealed interface ListRow {
+    val up: Boolean
+    data class Project(val p: ComposeProject, val services: List<Container>) : ListRow { override val up get() = p.running > 0 || services.any { it.up() } }
+    data class Box(val c: Container) : ListRow { override val up get() = c.up() }
 }
 
-fun filterCounts(list: List<Container>): Map<ContainerFilter, Int> = ContainerFilter.entries.associateWith { list.filterBy(it).size }
+/**
+ * The list: compose projects and lone containers in one list, running first, then the most recently used. A container that
+ * belongs to a listed project is not repeated: it is one of the project's services.
+ */
+fun listRows(r: ContainerListReply): List<ListRow> {
+    val names = r.projects.map { it.name }.toSet()
+    val boxes = r.containers.filter { it.project == null || it.project !in names }.map { ListRow.Box(it) to lastUsed(it) }
+    val projects = r.projects.map { p -> val mine = servicesOf(p.name, r.containers); ListRow.Project(p, mine) to mine.mapNotNull { lastUsed(it) }.maxOrNull() }
+    return (projects + boxes).sortedWith(compareByDescending<Pair<ListRow, Instant?>> { it.first.up }.thenByDescending { it.second ?: Instant.EPOCH }).map { it.first }
+}
+
+fun List<ListRow>.filterBy(f: ContainerFilter): List<ListRow> = when (f) {
+    ContainerFilter.All -> this
+    ContainerFilter.Running -> filter { it.up }
+    ContainerFilter.Stopped -> filterNot { it.up }
+}
+
+fun filterCounts(rows: List<ListRow>): Map<ContainerFilter, Int> = ContainerFilter.entries.associateWith { rows.filterBy(it).size }
 
 /** "Docker 27.3 · 4 running" — the list header's second line. */
 fun dockerHeadline(r: ContainerListReply): String =
@@ -45,27 +63,6 @@ fun shortVersion(v: String): String = v.split('.').take(2).joinToString(".")
 /** The time a container was last used: the later of its start and finish (ISO), or its creation. */
 fun lastUsed(c: Container): Instant? =
     listOfNotNull(c.startedAt, c.finishedAt, c.createdAt).mapNotNull { runCatching { Instant.parse(it) }.getOrNull() }.maxOrNull()
-
-/** One row of Home's Containers section: a lone container, or a compose project shown as one row. */
-sealed interface HomeRow {
-    data class Box(val c: Container) : HomeRow
-    data class Project(val p: ComposeProject) : HomeRow
-}
-
-/**
- * Up to [max] rows for Home: running things first, then the most recently used. A compose project's services appear as one
- * project row (only when something in it runs or ran), never one by one.
- */
-fun homeRows(r: ContainerListReply, max: Int = 3): List<HomeRow> {
-    val names = r.projects.map { it.name }.toSet()
-    val boxes = r.containers.filter { it.project == null || it.project !in names }.map { c -> Triple<HomeRow, Boolean, Instant?>(HomeRow.Box(c), c.up(), lastUsed(c)) }
-    val projects = r.projects.map { p ->
-        val mine = r.containers.filter { it.project == p.name }
-        Triple<HomeRow, Boolean, Instant?>(HomeRow.Project(p), p.running > 0 || mine.any { it.up() }, mine.mapNotNull { lastUsed(it) }.maxOrNull())
-    }
-    return (boxes + projects).sortedWith(compareByDescending<Triple<HomeRow, Boolean, Instant?>> { it.second }.thenByDescending { it.third ?: Instant.EPOCH })
-        .take(max).map { it.first }
-}
 
 /** "3 h", "10 days", "2 min" — how long ago [iso] was; null when unknown. */
 fun ago(iso: String?, now: Instant = Instant.now()): String? {
@@ -146,8 +143,6 @@ fun composeSummary(services: List<Container>): Pill {
     return Pill(words, tone)
 }
 
-/** Home / list wording for a project row: "3/3 up", or null when nothing runs (the row offers Up). */
-fun projectUpText(p: ComposeProject): String? = if (p.running > 0) "${p.running}/${p.total.coerceAtLeast(p.running)} up" else null
 
 /** "~/projects/storefront" for a path under the computer's home folder (guessed from /home/x, /Users/x, C:\Users\x). */
 fun tildePath(path: String): String {
@@ -250,6 +245,21 @@ data class CreateForm(
 )
 
 /** What the sheet still needs before it can start (or preview) the container; null = ready. */
+/** Details' usage line: "1.2% CPU · 61 MB of 7.6 GB · 14 MB in / 9 MB out · volume 318 MB". */
+fun statsLine(s: dev.remotecontrol.model.ContainerStats): String = listOfNotNull(
+    "${formatCpu(s.cpu)} CPU",
+    formatBytes(s.memBytes) + if (s.memLimitBytes > 0) " of ${formatBytes(s.memLimitBytes)}" else "",
+    "${formatBytes(s.netInBytes)} in / ${formatBytes(s.netOutBytes)} out",
+    s.volumeBytes?.let { "volume ${formatBytes(it)}" },
+).joinToString(" · ")
+
+/** The folded "More options" line: what the defaults currently are, e.g. "keeps data · this computer only · storefront". */
+fun optionsSummary(keepData: Boolean, reachable: Boolean, project: String?): String = listOfNotNull(
+    if (keepData) "keeps data" else "no saved data",
+    if (reachable) "reachable on your network" else "this computer only",
+    project?.substringAfterLast('/')?.substringAfterLast('\\')?.ifBlank { null },
+).joinToString(" · ")
+
 fun createProblem(f: CreateForm): String? = when {
     f.template == "compose" -> when { f.cwd.isNullOrBlank() -> "Choose a project."; f.composeFile.isNullOrBlank() -> "Choose a compose file."; else -> null }
     nameProblem(f.name) != null -> nameProblem(f.name)

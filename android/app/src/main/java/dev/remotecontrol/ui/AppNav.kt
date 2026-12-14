@@ -68,7 +68,7 @@ object Routes {
     fun noteEdit(project: String, id: String?, title: String?) =
         "knowledge/edit?project=${android.net.Uri.encode(project)}" + (id?.let { "&id=${android.net.Uri.encode(it)}" } ?: "") + (title?.let { "&title=${android.net.Uri.encode(it)}" } ?: "")
     fun session(id: String) = "session/$id"
-    // Containers (feature `containers`): reached from Home's "See all", not a bottom tab.
+    // Containers (feature `containers`): reached from Settings → Computer → Containers, not a bottom tab.
     const val CONTAINERS = "containers"
     const val CONTAINER = "container/{id}"
     const val COMPOSE = "compose/{name}"
@@ -202,23 +202,18 @@ fun AppNav(startSession: String? = null) {
             ) {
                 composable(Routes.HOME) { HomeScreen(state, pickedProject ?: lastProject, lastTool, onOpen = open, onNewSession = { if (state.conn is Conn.Unpaired) connect() else sheet = true }, onNavigate = go, onSearch = { palette = "" },
                     recap = recapItems, onDismissRecap = { Store.recap.dismiss() }, scheduleTimeZone = scheduleZone,
-                    onOpenSchedules = { sessionsTab = dev.remotecontrol.ui.screens.SCHEDULES_TAB; go(Tab.Sessions) },
-                    containers = {
-                        dev.remotecontrol.ui.screens.containers.HomeContainers(state, onSeeAll = { nav.navigate(Routes.CONTAINERS) },
-                            onOpenContainer = { nav.navigate(Routes.container(it)) }, onOpenProject = { nav.navigate(Routes.compose(it)) })
-                    }) }
+                    onOpenSchedules = { sessionsTab = dev.remotecontrol.ui.screens.SCHEDULES_TAB; go(Tab.Sessions) }) }
                 composable(Routes.CONTAINERS) {
                     dev.remotecontrol.ui.screens.containers.ContainersScreen(state, onBack = { nav.popBackStack() },
                         onOpenContainer = { nav.navigate(Routes.container(it)) }, onOpenProject = { nav.navigate(Routes.compose(it)) },
                         onOpenTerminal = { nav.navigate(Routes.terminal(it)) }, lastProject = pickedProject ?: lastProject)
                 }
-                composable(Routes.CONTAINER) { e ->
-                    dev.remotecontrol.ui.screens.containers.ContainerScreen(state, e.arguments?.getString("id") ?: "", onBack = { nav.popBackStack() },
-                        onOpenTerminal = { nav.navigate(Routes.terminal(it)) })
-                }
-                composable(Routes.COMPOSE) { e ->
-                    dev.remotecontrol.ui.screens.containers.ComposeScreen(state, e.arguments?.getString("name") ?: "", onBack = { nav.popBackStack() },
-                        onOpenContainer = { nav.navigate(Routes.container(it)) },
+                // one detail screen for a container and a compose project
+                for ((route, arg) in listOf(Routes.CONTAINER to "id", Routes.COMPOSE to "name")) composable(route) { e ->
+                    val v = e.arguments?.getString(arg) ?: ""
+                    val target = if (arg == "id") dev.remotecontrol.ui.screens.containers.DetailTarget.Box(v) else dev.remotecontrol.ui.screens.containers.DetailTarget.Project(v)
+                    dev.remotecontrol.ui.screens.containers.DetailScreen(state, target, onBack = { nav.popBackStack() },
+                        onOpenContainer = { nav.navigate(Routes.container(it)) }, onOpenTerminal = { nav.navigate(Routes.terminal(it)) },
                         // the usual new-session sheet, in the project's folder, with the error lines as the task
                         onAskFix = { cwd, prompt -> askProject = cwd; askTask = prompt; sheet = true })
                 }
@@ -261,6 +256,7 @@ fun AppNav(startSession: String? = null) {
                         onSwitch = { id -> Store.launch { Store.choose(id) } },
                         onForget = { id -> Store.launch { Store.forget(id) } },
                         onKnowledge = { nav.navigate(Routes.KNOWLEDGE_SETTINGS) },
+                        onContainers = { nav.navigate(Routes.CONTAINERS) },
                     )
                 }
                 composable(Routes.SESSION) { e -> SessionScreen(state, e.arguments?.getString("id") ?: "", onBack = { nav.popBackStack() }, onSearch = { palette = it },

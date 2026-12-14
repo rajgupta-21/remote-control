@@ -110,6 +110,8 @@ fun SettingsScreen(
     onUpdateClosed: () -> Unit = { Store.clearFinishedUpdate() },
     /** Settings → Knowledge graph (shown when the computer has [dev.remotecontrol.model.Feature.KNOWLEDGE]). */
     onKnowledge: () -> Unit = {},
+    /** Settings → Computer → Containers (shown when the computer has [dev.remotecontrol.model.Feature.CONTAINERS]). */
+    onContainers: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
     var forgetting by remember { mutableStateOf<dev.remotecontrol.data.SavedComputer?>(null) }
@@ -135,6 +137,10 @@ fun SettingsScreen(
                     GroupItem("Cloudflare tunnel", subtitle = listOfNotNull(host, lat?.let { "$it ms" }, if (!m.tunnel.healthy) "not reachable" else null).joinToString(" · "),
                         subtitleMono = true, divider = true, leading = { RcIcon(R.drawable.ic_cloud) })
                 }
+                // the one way into Containers: it belongs to this computer, and Home stays about sessions
+                if (m?.has(dev.remotecontrol.model.Feature.CONTAINERS) == true)
+                    GroupItem("Containers", subtitle = "Docker on this computer", divider = true, leading = { RcIcon(R.drawable.ic_box) },
+                        trailing = { RcIcon(R.drawable.ic_right, tint = Rc.faint, size = 14.dp) }, modifier = Modifier.testTag("containers-entry"), onClick = onContainers)
                 computers.filter { it.pairing.id != activeId }.forEachIndexed { i, c ->
                     GroupItem(
                         c.pairing.name, subtitle = listOfNotNull(c.os?.let { OS_NAMES[it] ?: it }, dev.remotecontrol.data.Computers.lastUsed(c.lastUsedAt, System.currentTimeMillis())).joinToString(" · "),

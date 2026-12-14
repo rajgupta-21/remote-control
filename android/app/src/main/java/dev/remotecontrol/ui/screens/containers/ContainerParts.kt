@@ -98,13 +98,7 @@ fun MiniButton(text: String, modifier: Modifier = Modifier, ghost: Boolean = fal
             .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 11.dp, vertical = 7.dp))
 }
 
-/** A rounded square with an icon, leading compose-project and Home rows. */
-@Composable
-fun IcoBox(@DrawableRes res: Int) {
-    Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(Rc.raised2), contentAlignment = Alignment.Center) { RcIcon(res, tint = Rc.soft, size = 17.dp) }
-}
-
-/** One of the four big action tiles (Restart · Stop · Shell · Connect, Up · Down · Restart · Pull). */
+/** One of the big action tiles (Start/Stop · Restart · Shell; Up · Down · Restart). */
 @Composable
 fun ActTile(label: String, @DrawableRes icon: Int, modifier: Modifier = Modifier, danger: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
     Column(
@@ -139,11 +133,6 @@ fun KvRow(label: String, value: String, mono: Boolean = false, divider: Boolean 
     }
 }
 
-/** Faint footnote under a card. */
-@Composable
-fun Note(text: String, modifier: Modifier = Modifier) {
-    Text(text, style = RcType.small11_5.copy(color = Rc.faint), modifier = modifier.padding(horizontal = Rc.gutter + 2.dp, vertical = 8.dp))
-}
 
 /** "Live" with a mint dot, or why the stream stopped. */
 @Composable

@@ -115,7 +115,7 @@ class RequestContainers(
     private companion object { const val SLOW_MS = 130_000L }
 }
 
-/** The last `containerList` reply per computer, shared by Home, the list and the detail screens (shown while a fresh one loads). */
+/** The last `containerList` reply per computer, shared by the list and the detail screens (shown while a fresh one loads). */
 object ContainersCache {
     val last = MutableStateFlow<Pair<String, ContainerListReply>?>(null)
     fun get(machineId: String?): ContainerListReply? = last.value?.takeIf { it.first == machineId }?.second
