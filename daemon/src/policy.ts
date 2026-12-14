@@ -37,7 +37,7 @@ const inside = (path: string, dir: string) => path === dir || path.startsWith(di
 function mentions(text: string, dir: string): boolean {
   for (let i = text.indexOf(dir); i !== -1; i = text.indexOf(dir, i + 1)) {
     const next = text[i + dir.length];
-    if (next === undefined || /[\s/'"`;&|)]/.test(next)) return true;
+    if (next === undefined || /[\s/'"`;&|)*?[{<>]/.test(next)) return true;
   }
   return false;
 }
@@ -64,7 +64,7 @@ export function touchesPersonal(kind: string, raw: any, locations: string[], per
     // `2>/dev/null`, `2>&1` and `>&2` only move output around; they are not writes to a file.
     if (!WRITE_LOOKING.test(cmd.replace(/\d*>&\d*-?|\d*>>?\s*\/dev\/null\b/g, ' '))) return false;
     // Spell home out every way a shell would, so `~/x`, `$HOME/x` and `/home/u/x` all match the same folder.
-    const text = cmd.replace(/(^|[\s'"=:])~\//g, `$1${home}/`).replace(/\$\{?HOME\}?\//g, `${home}/`);
+    const text = cmd.replace(/\\ /g, ' ').replace(/(^|[\s'"=:])~\//g, `$1${home}/`).replace(/\$\{?HOME\}?\//g, `${home}/`);
     return personal.some((d) => mentions(text, d));
   }
   return false;

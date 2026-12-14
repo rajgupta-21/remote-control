@@ -70,6 +70,13 @@ test('touchesPersonal shell check matches whole folder names only', () => {
   assert.equal(touchesPersonal('execute', { command: 'rm -r "$HOME/rc-knowledge/Me"' }, [], hp), true);
   assert.equal(touchesPersonal('execute', { command: 'rm -r ~/rc-knowledge/Me' }, [], hp), true);
 });
+test('touchesPersonal shell check sees escaped spaces and globs', () => {
+  const hp = [join(homedir(), 'rc-knowledge', 'My learning'), join(homedir(), 'rc-knowledge', 'Me')];
+  assert.equal(touchesPersonal('execute', { command: 'rm ~/rc-knowledge/My\\ learning/x.md' }, [], hp.slice(0, 1)), true);
+  assert.equal(touchesPersonal('execute', { command: 'rm -r ~/rc-knowledge/Me*' }, [], hp.slice(1)), true);
+  assert.equal(touchesPersonal('execute', { command: 'rm ~/rc-knowledge/Me?/x' }, [], hp.slice(1)), true);
+  assert.equal(touchesPersonal('execute', { command: 'rm ~/rc-knowledge/Meetings/x.md' }, [], hp.slice(1)), false);
+});
 test('touchesPersonal shell check ignores stderr redirects but not real ones', () => {
   assert.equal(touchesPersonal('execute', { command: `cat "${p}/x.md" 2>/dev/null` }, [], personal), false);
   assert.equal(touchesPersonal('execute', { command: `cat ${p}/x.md 2>&1 | head` }, [], personal), false);

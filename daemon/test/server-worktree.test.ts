@@ -1,7 +1,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import WebSocket from 'ws';
 import { tempHome, fakeAdapter, until, tempDir } from './helpers.ts';
@@ -30,7 +30,8 @@ async function boot(home = tempHome()) {
 }
 
 function repo(): string {
-  const d = tempDir('rc-wts-');
+  const d = join(tempDir('rc-wts-'), 'repo'); // worktrees go to <repo>/../.rc-worktrees, so keep the repo one level down inside the temp folder
+  mkdirSync(d);
   const g = (...a: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { cwd: d });
   g('init', '-q', '-b', 'main'); writeFileSync(join(d, 'a.txt'), 'a\n'); g('add', '.'); g('commit', '-qm', 'i');
   return d;

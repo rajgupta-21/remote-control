@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import {
   KNOWLEDGE_EXPORT_DIR, KNOWLEDGE_NODES_MAX, KNOWLEDGE_NOTE_BYTES, KNOWLEDGE_NOTE_SUMMARY, KNOWLEDGE_PROJECT_MARKER,
 } from './constants/index.ts';
+import { safeName } from './knowledgevault.ts';
 import { filterGraph, type KEdge, type KGraph, type KNode } from './knowledge.ts';
 
 export type WrittenNote = {
@@ -141,7 +142,7 @@ export function mergeNotes(g: KGraph, notes: WrittenNote[]): KGraph {
   const replaced = new Map<string, string>();
   for (const n of notes) {
     for (const d of g.nodes) {
-      if (d.type === 'decision' && d.project === n.project && lower(d.label) === lower(n.title) && !replaced.has(d.id)) replaced.set(d.id, n.id);
+      if (d.type === 'decision' && d.project === n.project && lower(safeName(d.label)) === lower(safeName(n.title)) && !replaced.has(d.id)) replaced.set(d.id, n.id);
     }
   }
   if (replaced.size) {
@@ -193,16 +194,17 @@ export function mergeNotes(g: KGraph, notes: WrittenNote[]): KGraph {
   return { ...g, nodes: [...nodes, ...noteNodes, ...ghosts.values()], edges };
 }
 
-/** `filterGraph` plus the project's notes (already kept, as they carry the project) and other projects' notes joined to them by any edge. */
+/** `filterGraph` plus the project's notes (already kept, as they carry the project) and other projects' notes joined to the project's own nodes by any edge. */
 export function filterWithNotes(g: KGraph, project?: string): KGraph {
   const f = filterGraph(g, project);
   if (!project) return f;
   const keep = new Set(f.nodes.map((n) => n.id));
+  const own = new Set(g.nodes.filter((n) => n.project === project).map((n) => n.id)); // global topics and other projects' nodes do not pull notes in
   const extra = new Map(g.nodes.filter((n) => n.type === 'note' && !n.ghost && !keep.has(n.id)).map((n) => [n.id, n]));
   const add = new Set<string>();
   for (const e of g.edges) { // any edge kind: an overriding note inherits its decision's edges
-    if (keep.has(e.from) && extra.has(e.to)) add.add(e.to);
-    else if (keep.has(e.to) && extra.has(e.from)) add.add(e.from);
+    if (own.has(e.from) && extra.has(e.to)) add.add(e.to);
+    else if (own.has(e.to) && extra.has(e.from)) add.add(e.from);
   }
   if (!add.size) return f;
   for (const id of add) keep.add(id);

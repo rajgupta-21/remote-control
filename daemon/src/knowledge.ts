@@ -16,7 +16,7 @@ import {
   compactTranscript, extractionPrompt, findClaudeFile, messageCount, parseExtraction, readLogEvents, scanLogs, transcriptFromClaude, transcriptFromEvents,
   type Extraction, type LogInfo, type Transcript,
 } from './knowledgechat.ts';
-import { filterWithNotes, isPersonal, mergeNotes, NoteScanner, type WrittenNote } from './knowledgenotes.ts';
+import { filterWithNotes, isPersonal, mergeNotes, NoteScanner, parseNote, type WrittenNote } from './knowledgenotes.ts';
 import {
   assertWritable, createProject, deleteNote, listProjects, noteFile, pruneTrash, readNote, renameNote, saveNote,
 } from './knowledgenotewrite.ts';
@@ -705,16 +705,19 @@ export class Knowledge {
     draft: async (o: { project: string; title: string; body: string; prompt: string }): Promise<{ body: string }> => {
       const v = this.readableVault();
       if (!this.d.ai) throw new BadRequest('Claude Code is not available on this computer');
+      const { frontMatter } = parseNote(o.body ?? ''); // the AI only sees and rewrites the text below the front matter
+      const current = (o.body ?? '').slice(frontMatter.length);
       const hits = this.searchNotes(`${o.title} ${o.prompt}`, o.project, 10);
       const prompt = [
         "You help the user write a note in their notes folder. Reply with only the note's new Markdown text (no code fences, no explanations).",
         `Project: ${o.project}`, `Title: ${o.title}`,
-        `Current note text:\n${o.body || '(empty)'}`,
+        `Current note text:\n${current.trim() ? current : '(empty)'}`,
         `The user's request: ${o.prompt}`,
         hits.length ? `Related notes:\n${hits.map((h) => `- ${h.title} (${h.project}): ${h.snippet}`).join('\n')}` : '',
       ].filter(Boolean).join('\n\n');
       const text = await this.d.ai(prompt, v); // the injected ai has its own time limit
-      return { body: text.trim() };
+      const out = text.trim();
+      return { body: frontMatter && !parseNote(out).frontMatter ? frontMatter + out : out }; // keep the original front matter unless the AI sent its own
     },
   };
 

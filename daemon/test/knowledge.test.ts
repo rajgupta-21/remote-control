@@ -596,6 +596,12 @@ test('notes: the AI cannot change a personal project; searchNotes reads it; keep
   const kd = fx.make({ ai: async (p: string) => { hits.push(p); return '  Drafted text \n'; } });
   assert.deepEqual(await kd.notes.draft({ project, title: 'Stop rules', body: 'old body', prompt: 'make it shorter' }), { body: 'Drafted text' });
   assert.match(hits[0]!, /Project: .*\n\nTitle: Stop rules[\s\S]*old body[\s\S]*make it shorter[\s\S]*Stop rules \(/);
+  // front matter is kept out of the prompt and put back on the result
+  const seen: string[] = [];
+  const kf = fx.make({ ai: async (p: string) => { seen.push(p); return 'Brand new body'; } });
+  const fm = '---\ntags: [a]\naliases: [Z]\ncreated: 2026-12-01T00:00:00.000Z\n---\n';
+  assert.deepEqual(await kf.notes.draft({ project, title: 'FM', body: `${fm}old text`, prompt: 'rewrite' }), { body: `${fm}Brand new body` });
+  assert.ok(!seen[0]!.includes('tags: [a]') && seen[0]!.includes('old text'));
   await assert.rejects(fx.make({ ai: null }).notes.draft({ project, title: 't', body: '', prompt: 'p' }), /Claude Code is not available on this computer/);
 });
 

@@ -141,3 +141,17 @@ test('filterWithNotes keeps an overriding note reached by another project throug
   const m = mergeNotes(g, [wn('rc', 'Use WAL')]);
   assert.deepEqual(filterWithNotes(m, 'other').nodes.map((n) => n.id).sort(), ['chat:a', 'written:rc/Use WAL.md']);
 });
+
+test('filterWithNotes does not pull in another project note through a shared global topic', () => {
+  const g: KGraph = { nodes: [node('chat:p', 'chat', 'Chat', { project: 'P' }), node('topic:wal', 'topic', 'WAL')], edges: [{ from: 'chat:p', to: 'topic:wal', kind: 'about' }] };
+  const m = mergeNotes(g, [wn('My learning', 'Journal', ['WAL'])]);
+  assert.equal(m.edges.some((e) => e.from === 'written:My learning/Journal.md' && e.to === 'topic:wal'), true);
+  assert.deepEqual(filterWithNotes(m, 'P').nodes.map((n) => n.id).sort(), ['chat:p', 'topic:wal']);
+});
+
+test('a kept note overrides a decision whose label is not a safe file name', () => {
+  const label = 'Use A/B: what? ' + 'x'.repeat(120);
+  const g: KGraph = { nodes: [node('decision:1', 'decision', label, { project: 'rc' })], edges: [] };
+  const m = mergeNotes(g, [wn('rc', label.replace(/[/:?]/g, '-').slice(0, 100).trim().toUpperCase())]);
+  assert.equal(m.nodes.some((n) => n.id === 'decision:1'), false);
+});
