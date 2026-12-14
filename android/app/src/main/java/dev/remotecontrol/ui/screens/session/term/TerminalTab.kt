@@ -91,15 +91,17 @@ fun TerminalTab(
     onAsk: (String) -> Unit,
     onOpenFile: (String, Int) -> Unit = { _, _ -> },
     source: TermSource = remember(sessionId) { StoreTerm(sessionId) },
+    /** Show only this terminal (one the daemon opened for us, e.g. a container shell): no session, scripts or New shell. */
+    pinned: String? = null,
 ) {
     val scope = rememberCoroutineScope()
-    val mine = source.terminals.all().filter { it.info.sessionId == sessionId }
+    val mine = if (pinned != null) source.terminals.all().filter { it.info.termId == pinned } else source.terminals.all().filter { it.info.sessionId == sessionId }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     val selected = mine.firstOrNull { it.info.termId == selectedId } ?: mine.lastOrNull()
     var scripts by remember { mutableStateOf<ScriptsReply?>(null) }
     var line by rememberSaveable { mutableStateOf("") }
     var ctrl by remember { mutableStateOf(false) }
-    LaunchedEffect(sessionId) { scripts = runCatching { source.scripts() }.getOrNull() }
+    LaunchedEffect(sessionId) { if (pinned == null) scripts = runCatching { source.scripts() }.getOrNull() }
     fun act(block: suspend () -> Unit) = scope.launch { try { block() } catch (e: Exception) { Store.errors.value = e.message } }
     var searching by remember { mutableStateOf(false) }
     var find by remember { mutableStateOf("") }
@@ -112,12 +114,12 @@ fun TerminalTab(
     fun open(cmd: String?) = act { selectedId = source.open(cmd).termId }
 
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Rc.gutter, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (pinned == null) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Rc.gutter, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             mine.forEach { t -> Chip(t.info.title, selected = t === selected) { selectedId = t.info.termId } }
             Chip("New shell", icon = R.drawable.ic_plus) { open(null) }
             scripts?.let { s -> s.scripts.take(8).forEach { sc -> Chip("▶ ${sc.name}") { open("${s.manager} run ${sc.name}") } } }
         }
-        if (selected == null) { Box(Modifier.weight(1f)) { EmptyState("No terminal yet. Start a shell or a script above.") } }
+        if (selected == null) { Box(Modifier.weight(1f)) { EmptyState(if (pinned != null) "This terminal has closed." else "No terminal yet. Start a shell or a script above.") } }
         else {
             Row(Modifier.fillMaxWidth().padding(horizontal = Rc.gutter), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.padding(end = 2.dp).background(if (selected.running) Rc.mint else Rc.faint, androidx.compose.foundation.shape.CircleShape).padding(3.dp))
@@ -141,7 +143,7 @@ fun TerminalTab(
                 IconBtn(R.drawable.ic_chev_up, "Previous match", { if (matches.isNotEmpty()) { hit = (hit - 1 + matches.size) % matches.size; jump = matches[hit] } })
                 IconBtn(R.drawable.ic_down, "Next match", { if (matches.isNotEmpty()) { hit = (hit + 1) % matches.size; jump = matches[hit] } })
             }
-            Output(selected, Modifier.weight(1f), onAsk, onOpenFile, scale, find, jump)
+            Output(selected, Modifier.weight(1f), onAsk.takeIf { pinned == null }, onOpenFile, scale, find, jump)
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Rc.gutter, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Chip("Ctrl", selected = ctrl) { ctrl = !ctrl }
@@ -172,7 +174,7 @@ fun TerminalTab(
 }
 
 @Composable
-private fun Output(t: TermUi, modifier: Modifier, onAsk: (String) -> Unit, onOpenFile: (String, Int) -> Unit, scale: Float = 1f, find: String = "", jump: Int? = null) {
+private fun Output(t: TermUi, modifier: Modifier, onAsk: ((String) -> Unit)?, onOpenFile: (String, Int) -> Unit, scale: Float = 1f, find: String = "", jump: Int? = null) {
     val v = t.version
     val count = remember(v) { t.buffer.size }
     val list = rememberLazyListState()
@@ -189,7 +191,7 @@ private fun Output(t: TermUi, modifier: Modifier, onAsk: (String) -> Unit, onOpe
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun TermRow(l: TermLine, title: String, onAsk: (String) -> Unit, onOpenFile: (String, Int) -> Unit, scale: Float = 1f, match: Boolean = false) {
+private fun TermRow(l: TermLine, title: String, onAsk: ((String) -> Unit)?, onOpenFile: (String, Int) -> Unit, scale: Float = 1f, match: Boolean = false) {
     val uri = androidx.compose.ui.platform.LocalUriHandler.current
     val link = remember(l) { Regex("https?://[^\\s'\")>]+").find(l.text)?.value }
     var menu by remember { mutableStateOf(false) }
@@ -201,7 +203,7 @@ private fun TermRow(l: TermLine, title: String, onAsk: (String) -> Unit, onOpenF
         Text(text, style = RcType.mono10.copy(color = Rc.soft, fontSize = RcType.mono10.fontSize * scale, lineHeight = RcType.mono10.lineHeight * scale),
             modifier = Modifier.fillMaxWidth().background(if (match) Rc.accentWash else Color.Transparent).combinedClickable(onClick = { link?.let { runCatching { uri.openUri(it) } } }, onLongClick = { menu = true }))
         DropdownMenu(menu, { menu = false }, containerColor = Rc.raised2) {
-            DropdownMenuItem({ Text("Ask", style = RcType.body13) }, { menu = false; onAsk("In the terminal ($title):\n```\n${l.text}\n```\n") })
+            onAsk?.let { ask -> DropdownMenuItem({ Text("Ask", style = RcType.body13) }, { menu = false; ask("In the terminal ($title):\n```\n${l.text}\n```\n") }) }
             DropdownMenuItem({ Text("Copy", style = RcType.body13) }, { menu = false; clip.setText(AnnotatedString(l.text)) })
             link?.let { u -> DropdownMenuItem({ Text("Open link", style = RcType.body13) }, { menu = false; runCatching { uri.openUri(u) } }) }
             fileRef(l.text)?.let { (p, n) -> DropdownMenuItem({ Text("Open $p:$n", style = RcType.body13) }, { menu = false; onOpenFile(p, n) }) }
