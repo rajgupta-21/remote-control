@@ -12,7 +12,8 @@ import { loadTs } from '../knowledgecode.ts';
 import { extractPython, extractTs, extractYaml, type Extract } from './extract.ts';
 import { CODEMAP_FILE_BYTES, CODEMAP_FILES_MAX, CODEMAP_SLICE_MS } from '../constants/index.ts';
 
-export const INDEX_SCHEMA = 1;
+/** Bump when what extract.ts records changes: older indexes are then rebuilt from scratch. */
+export const INDEX_SCHEMA = 2;
 export const INDEX_FILE = 'index.json';
 
 export type Lang = 'ts' | 'py' | 'yaml' | 'other';

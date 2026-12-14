@@ -150,6 +150,18 @@ test('extractTs: symbols with lines, signatures, docs and export flags; Nest rou
   assert.deepEqual(x.hc, [{ m: 'POST', u: '/v2/invoices', h: 'billing.local', l: 12, f: 'helper' }]);
 });
 
+test('extractTs: URLs built from constants of the same file', async () => {
+  const ts = (await loadTs())!;
+  const x = extractTs(ts, 'c.ts', [
+    "const BASE = '/proxy/radar/api/v1/releases';",
+    "const API = { scans: `${BASE}/scans` } as const;",
+    'export const list = () => axios.post(`${BASE}/list`, {});',
+    'export const scan = (id: string) => axios.get(`${API.scans}/${id}`);',
+    'export const other = (u: string) => axios.get(u);',
+  ].join('\n'));
+  assert.deepEqual(x.hc!.map((h) => `${h.m} ${h.u}`), ['POST /proxy/radar/api/v1/releases/list', 'GET /proxy/radar/api/v1/releases/scans/:p']);
+});
+
 test('normaliseUrl: base expressions become host hints, later ones :p, query dropped; nothing static → null', () => {
   assert.deepEqual(normaliseUrl([{ expr: 'this.cfg.get("RULES_URL")' }, { lit: '/rules/' }, { expr: 'id' }, { lit: '/run?x=1' }]), { u: '/rules/:p/run', h: 'this.cfg.get("RULES_URL")' });
   assert.deepEqual(normaliseUrl([{ lit: 'http://orders-svc:8080/api/orders' }]), { u: '/api/orders', h: 'orders-svc' });
@@ -330,9 +342,14 @@ test('MCP: code_index then overview, find, symbol, file and endpoints answer fro
   const c = await connect(api);
   const idx = text(await c.callTool({ name: 'code_index', arguments: { path: ws } }));
   assert.match(idx, /^Indexed 5 repos in .*shop: \d+ files, \d+ symbols, 3 endpoints/);
-  const ov = text(await c.callTool({ name: 'code_overview', arguments: {} }));
+  const mine = text(await c.callTool({ name: 'code_overview', arguments: {} }));
+  assert.match(mine, /^Repo api \(.*\): The orders API for the shop\.\nTypeScript, NestJS · 8 files, 6 symbols, 1 endpoints · branch main\n/, 'a session in a child repo: that repo in depth');
+  assert.match(mine, /- uses shared: formatPrice\n/);
+  assert.match(mine, /- called over HTTP by \[guess\]: (web \(1\), jobs \(1\)|jobs \(1\), web \(1\))/);
+  assert.match(mine, /- deployed by deploy \[guess\]/);
+  const ov = text(await c.callTool({ name: 'code_overview', arguments: { path: ws } }));
   assert.match(ov, /^Workspace shop .*: 5 repos\./);
-  assert.match(ov, /- api \(this session\): The orders API for the shop\. · TypeScript, NestJS · /);
+  assert.match(ov, /- api: The orders API for the shop\. · TypeScript, NestJS · /);
   assert.match(ov, /- web → shared \(package\), api \(HTTP, k8s env\) \[guess\]/);
   assert.match(ov, /\[Code map: 5 of 5 repos indexed, up to date with the files on disk\.\]$/);
   const sym = text(await c.callTool({ name: 'code_symbol', arguments: { name: 'formatPrice' } }));
@@ -346,7 +363,7 @@ test('MCP: code_index then overview, find, symbol, file and endpoints answer fro
   assert.match(file, /Routes:\n- GET \/api\/orders\/:id → OrdersController\.find/);
   assert.match(file, /Imports: api\/src\/orders\.service\.ts; packages: @nestjs\/common/);
   const eps = text(await c.callTool({ name: 'code_endpoints', arguments: { repo: 'api' } }));
-  assert.match(eps, /- GET \/api\/orders\/:id → OrdersController\.find \(api\/src\/orders\.controller\.ts:8\)\n {2}called from: (jobs run_job|web loadOrder).*\[guess\]/);
+  assert.match(eps, /- GET \/api\/orders\/:id → OrdersController\.find \(src\/orders\.controller\.ts:8\)\n {2}called from: (run_job \(tools\/jobs\/app\.py:8\)|loadOrder \(web\/src\/client\.ts:4\)).*\[guess\]/);
   const none = text(await c.callTool({ name: 'code_symbol', arguments: { name: 'Nope' } }));
   assert.match(none, /No symbol called "Nope" in the code map\.\nNot in the code map — use Grep\/Read\./);
   const outside = await c.callTool({ name: 'code_index', arguments: { path: '/usr' } });

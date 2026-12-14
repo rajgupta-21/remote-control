@@ -84,6 +84,58 @@ function pickRepo(m: Model, q: string | undefined): number | undefined | 'none' 
 
 // ---- answers ----
 
+const top = (counts: Map<string, number>, n: number) => [...counts].sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, c]) => `${k}${c > 1 ? ` (${c})` : ''}`).join(', ');
+const bump = (m: Map<string, number>, k: string) => m.set(k, (m.get(k) ?? 0) + 1);
+
+/** One repo in depth: what it is, its folders and hub files, and how it connects to the other repos of its workspace. */
+export function repoOverview(m: Model, s: Scope, r: number): string {
+  const x = m.repos[r]!;
+  const out: string[] = [];
+  const files = Object.keys(x.files);
+  const eps = m.endpoints.filter((e) => e.r === r && e.m !== 'MSG' && e.m !== 'EVENT');
+  const purpose = x.meta.readme ?? x.meta.desc;
+  out.push(`Repo ${x.meta.name} (${x.root})${purpose ? `: ${purpose}` : ''}`);
+  out.push([x.meta.stack.join(', '), `${files.length} files, ${m.syms.filter((y) => y.r === r).length} symbols, ${eps.length} endpoints`, x.meta.branch ? `branch ${x.meta.branch}` : ''].filter(Boolean).join(' · '));
+  if (x.meta.entries.length) out.push(`Entry points: ${x.meta.entries.join(', ')}`);
+  const dirs = new Map<string, number>();
+  for (const f of files) { const parts = f.split('/'); bump(dirs, parts.length === 1 ? '.' : parts.slice(0, parts[0] === 'src' && parts.length > 2 ? 2 : 1).join('/')); }
+  out.push(`Folders: ${top(dirs, 12)}`);
+  const hubs = new Map<string, number>();
+  for (const [k, v] of m.importedBy) { const [rr, f] = k.split('\u0000'); if (Number(rr) === r) hubs.set(f!, new Set(v.filter((i) => i.r === r).map((i) => i.file)).size); }
+  for (const [k, n] of hubs) if (!n) hubs.delete(k);
+  if (hubs.size) out.push(`Most imported inside: ${top(hubs, 8)}`);
+  if (eps.length) {
+    const groups = new Map<string, number>();
+    for (const e of eps) bump(groups, e.path.split('/').filter((p) => p && !p.startsWith(':')).slice(0, 4).join('/'));
+    out.push(`Endpoints by path: ${top(groups, 10)} (code_endpoints lists them)`);
+  }
+  if (m.repos.length > 1) {
+    const { name, note } = shortNames(m);
+    const usesFrom = new Map<number, Map<string, number>>();
+    const usedBy = new Map<number, number>();
+    const usedSyms = new Map<string, number>();
+    for (const l of m.links) {
+      if (l.fromFile.r === r && l.to.r !== r) { const c = usesFrom.get(l.to.r) ?? new Map(); bump(c, l.to.s.n); usesFrom.set(l.to.r, c); }
+      if (l.to.r === r && l.fromFile.r !== r) { usedBy.set(l.fromFile.r, (usedBy.get(l.fromFile.r) ?? 0) + 1); bump(usedSyms, l.to.s.n); }
+    }
+    out.push(`Connections${note}:`);
+    for (const [t, c] of usesFrom) out.push(`- uses ${name(t)}: ${top(c, 10)}`);
+    const callsOut = new Map<number, Map<string, number>>();
+    for (const h of m.http) if (h.r === r) for (const e of h.to) { const c = callsOut.get(e.r) ?? new Map(); bump(c, `${e.m} ${e.path}`); callsOut.set(e.r, c); }
+    for (const [t, c] of callsOut) out.push(`- calls ${name(t)} over HTTP [guess]: ${top(c, 6)}`);
+    const unmatched = m.http.length ? Object.values(x.files).reduce((n, f) => n + (f.hc?.length ?? 0), 0) - m.http.filter((h) => h.r === r).length : 0;
+    if (unmatched > 0) out.push(`- ${unmatched} more HTTP call(s) that match no route in these repos (external services, or URLs the map can't read)`);
+    if (usedBy.size) out.push(`- used by ${usedBy.size} repo(s): ${[...usedBy].sort((a, b) => b[1] - a[1]).map(([f, n]) => `${name(f)} (${n})`).join(', ')}; most used: ${top(usedSyms, 8)}`);
+    const callsIn = new Map<number, number>();
+    for (const h of m.http) if (h.r !== r && h.to.some((e) => e.r === r)) callsIn.set(h.r, (callsIn.get(h.r) ?? 0) + 1);
+    if (callsIn.size) out.push(`- called over HTTP by [guess]: ${[...callsIn].map(([f, n]) => `${name(f)} (${n})`).join(', ')}`);
+    for (const e of m.repoEdges) if (e.kind === 'deploys' && e.to === r) out.push(`- deployed by ${name(e.from)} [guess]`);
+    if (!usesFrom.size && !callsOut.size && !usedBy.size && !callsIn.size) out.push('- none found (no imports from sibling packages, matched HTTP calls or k8s references)');
+    out.push(`Other repos here: ${m.repos.map((_, i) => i).filter((i) => i !== r).map(name).join(', ')}. code_overview with path "${s.root}" maps them all.`);
+  }
+  return out.join('\n');
+}
+
 export function overview(m: Model, s: Scope): string {
   const { name, note } = shortNames(m);
   const out: string[] = [];
@@ -103,14 +155,6 @@ export function overview(m: Model, s: Scope): string {
     ].filter(Boolean);
     out.push(`- ${s.kind === 'workspace' ? name(r) : x.meta.name}${x.root === s.focus ? ' (this session)' : ''}: ${bits.join(' · ')}`);
   });
-  if (s.kind === 'repo') {
-    const x = m.repos[0]!;
-    const dirs = new Map<string, number>();
-    for (const f of Object.keys(x.files)) { const d = f.includes('/') ? f.split('/').slice(0, f.startsWith('src/') ? 2 : 1).join('/') : '.'; dirs.set(d, (dirs.get(d) ?? 0) + 1); }
-    out.push(`Folders: ${[...dirs].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([d, n]) => `${d} (${n})`).join(', ')}`);
-    const hubs = [...m.importedBy].map(([k, v]) => ({ k, n: new Set(v.map((f) => f.file)).size })).sort((a, b) => b.n - a.n).slice(0, 8);
-    if (hubs.length) out.push(`Most imported: ${hubs.map((h) => `${h.k.split('\u0000')[1]} (${h.n})`).join(', ')}`);
-  }
   const deps = m.repoEdges;
   if (deps.length) {
     out.push('Connections (A → B: A uses B; [guess] = matched by URL path or k8s name, check before relying on it):');
@@ -142,10 +186,22 @@ export function find(m: Model, q: string, kind?: string, repo?: number, focus?: 
   const bonus = (r: number, file: string, exported?: boolean) => (r === focus ? 4 : 0) + (exported ? 5 : 0) - (TEST.test(file) ? 20 : 0);
   const want = (k: string) => !kind || kind === k;
   if (!kind || (kind !== 'endpoint' && kind !== 'file' && kind !== 'repo')) {
+    const qw = words(q).filter((w) => w.length >= 3);
+    const dirHit = new Map<string, boolean>();
+    /** Weak matches: a folder of the file, or the doc comment, has the words. */
+    const weak = (x: SymRef) => {
+      const dir = x.file.slice(0, x.file.lastIndexOf('/') + 1);
+      let d = dirHit.get(`${x.r}/${dir}`);
+      if (d === undefined) { d = dir.split('/').some((seg) => seg && nameScore(seg, q) >= 50); dirHit.set(`${x.r}/${dir}`, d); }
+      if (d && x.s.x) return 20;
+      const doc = x.s.doc?.toLowerCase();
+      return doc && qw.length && qw.every((w) => doc.includes(w)) ? 15 : 0;
+    };
     for (const x of m.syms) {
       if ((repo !== undefined && x.r !== repo) || !want(x.s.k)) continue;
-      const sc = nameScore(x.s.n, q);
-      if (sc) hits.push({ score: sc + bonus(x.r, x.file, !!x.s.x) + (x.s.k === 'class' || x.s.k === 'interface' ? 3 : 0), line: symLine(m, x) });
+      const sc = nameScore(x.s.n, q) || weak(x);
+      const kindBonus = x.s.k === 'class' || x.s.k === 'interface' ? 3 : x.s.k === 'k8s' || x.s.k === 'compose' || x.s.k === 'playbook' ? -8 : 0;
+      if (sc) hits.push({ score: sc + bonus(x.r, x.file, !!x.s.x) + kindBonus, line: symLine(m, x) });
     }
   }
   if (want('endpoint')) {
@@ -167,6 +223,7 @@ export function find(m: Model, q: string, kind?: string, repo?: number, focus?: 
   }
   if (want('repo')) {
     m.repos.forEach((x, r) => {
+      if (repo !== undefined && r !== repo) return;
       const sc = Math.max(nameScore(x.meta.name, q), squash(q).length >= 4 && squash(x.meta.name).includes(squash(q)) ? 80 : 0);
       if (sc) hits.push({ score: sc + 10, line: `repo ${x.meta.name} · ${relative(m.base, x.root) || '.'}${x.meta.readme ? ` · ${x.meta.readme.slice(0, 80)}` : ''}` });
     });
@@ -263,7 +320,8 @@ export function file(m: Model, p: string): string {
   const rec = m.repos[f.r]!.files[f.file]!;
   const out = [`${m.show(f.r, f.file)} · ${rec.g === 'ts' ? 'TypeScript/JavaScript' : rec.g === 'py' ? 'Python' : rec.g === 'yaml' ? 'YAML' : 'not parsed (no outline for this kind of file)'}${rec.big ? ' · too large to parse' : ''}${rec.err ? ' · could not be parsed' : ''}`];
   const sy = rec.sy ?? [];
-  if (sy.length) out.push('Outline:', ...list(sy, 60, (s) => `${s.l}-${s.e} ${s.k} ${s.n}${s.x ? ' (exported)' : ''}${s.sig && s.k !== 'method' ? ` · ${s.sig}` : ''}`));
+  const short = (t: string) => (t.length > 110 ? `${t.slice(0, 109)}…` : t);
+  if (sy.length) out.push('Outline:', ...list(sy, 60, (s) => `${s.l}-${s.e} ${s.k} ${s.n}${s.x ? ' (exported)' : ''}${s.sig && s.k !== 'method' ? ` · ${short(s.sig)}` : ''}`));
   else if (rec.g !== 'other') out.push('No declarations found.');
   const eps = m.endpoints.filter((e) => e.r === f.r && e.file === f.file);
   if (eps.length) out.push('Routes:', ...list(eps, 30, (e) => `${epName(m, e)} → ${e.handler ? e.handler.s.n : `line ${e.l}`}`));
@@ -291,7 +349,7 @@ export function endpoints(m: Model, o: { repo?: number; query?: string }): strin
   const callers = new Map<Endpoint, string[]>();
   for (const h of m.http) for (const e of h.to) {
     const a = callers.get(e) ?? [];
-    a.push(`${m.repos[h.r]!.meta.name} ${h.from ? h.from.s.n : m.show(h.r, h.file)} (${m.show(h.r, h.file)}:${h.call.l})`);
+    a.push(`${h.from ? h.from.s.n : 'module'} (${m.show(h.r, h.file)}:${h.call.l})`);
     callers.set(e, a);
   }
   const out: string[] = [];
@@ -299,12 +357,14 @@ export function endpoints(m: Model, o: { repo?: number; query?: string }): strin
   for (const e of eps) { const a = byRepo.get(e.r) ?? []; a.push(e); byRepo.set(e.r, a); }
   let shown = 0;
   for (const [r, list] of byRepo) {
-    out.push(`${m.repos[r]!.meta.name} (${list.length}):`);
+    out.push(`${m.repos[r]!.meta.name} (${list.length} endpoints; paths below are inside ${relative(m.base, m.repos[r]!.root) || 'this repo'}):`);
     for (const e of list) {
       if (shown >= 60) break;
       shown++;
       const c = callers.get(e) ?? [];
-      out.push(`- ${epName(m, e)} → ${handlerOf(m, e)}${c.length ? `\n  called from: ${c.slice(0, 3).join('; ')}${c.length > 3 ? ` and ${c.length - 3} more` : ''} [guess]` : ''}`);
+      // under the repo's heading, files are repo-relative
+      const h = e.handler ? `${e.handler.s.n} (${e.handler.file}:${e.handler.s.l})` : `${e.file}:${e.l}`;
+      out.push(`- ${epName(m, e)} → ${h}${c.length ? `\n  called from: ${c.slice(0, 3).join('; ')}${c.length > 3 ? ` and ${c.length - 3} more` : ''} [guess]` : ''}`);
     }
   }
   if (eps.length > shown) out.push(`… ${eps.length - shown} more; narrow with repo or query.`);
@@ -332,9 +392,12 @@ export function registerCodeTools(s: McpServer, caller: { cwd: string }, map: Co
   const pathArg = z.string().optional().describe("A repo or workspace folder (absolute, ~/…, or relative to the session's folder); default the session's folder");
 
   s.registerTool('code_overview', {
-    description: `Map of this repo or workspace: each repo's purpose, stack, size, endpoints and entry points, and how repos depend on and call each other. ${STEER}`,
+    description: `Map of a workspace (each repo's purpose, stack, size, endpoints, entry points, and how repos depend on and call each other) or of one repo (folders, hub files, endpoints, what it uses from and gives to the other repos). ${STEER}`,
     inputSchema: { path: pathArg },
-  }, async (a) => query(a.path, (m, sc) => overview(m, sc)));
+  }, async (a) => query(a.path, (m, sc) => {
+    const focus = sc.kind === 'repo' ? 0 : sc.focus ? m.repos.findIndex((x) => x.root === sc.focus) : -1;
+    return focus >= 0 ? repoOverview(m, sc, focus) : overview(m, sc);
+  }));
 
   s.registerTool('code_find', {
     description: `Finds symbols (classes, functions, methods, types, consts), HTTP endpoints, files and repos by name; understands camelCase, kebab-case and partial words. Returns kind, name, file:line and signature. ${STEER}`,

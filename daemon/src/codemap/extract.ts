@@ -283,18 +283,36 @@ export function extractTs(ts: Ts, file: string, text: string): Extract {
     return p && (ts.isCallExpression(p) || ts.isNewExpression(p) || ts.isDecorator(p)) && (p as any).expression === n ? 'c' : 'u';
   };
   /** URL parts of an expression (string, template, `a + b`, `urlJoin(a, b)`). */
-  const urlParts = (e: import('typescript').Expression): ({ lit: string } | { expr: string })[] => {
+  // Top-level string constants (`const BASE = "/api/v1/x"`, `const API = { users: "/users" }`): URLs are often built from them.
+  const consts = new Map<string, import('typescript').Expression>();
+  for (const st of sf.statements) {
+    if (!ts.isVariableStatement(st) || !(st.declarationList.flags & ts.NodeFlags.Const)) continue;
+    for (const d of st.declarationList.declarations) {
+      if (!ts.isIdentifier(d.name) || !d.initializer) continue;
+      let init = d.initializer;
+      while (ts.isAsExpression(init) || ts.isParenthesizedExpression(init) || ts.isSatisfiesExpression(init)) init = init.expression;
+      if (ts.isObjectLiteralExpression(init)) {
+        for (const p of init.properties) if (ts.isPropertyAssignment(p) && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name))) consts.set(`${d.name.text}.${p.name.text}`, p.initializer);
+      } else consts.set(d.name.text, init);
+    }
+  }
+  const urlParts = (e: import('typescript').Expression, depth = 0): ({ lit: string } | { expr: string })[] => {
     if (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) return [{ lit: e.text }];
+    const known = (ts.isIdentifier(e) || ts.isPropertyAccessExpression(e)) && depth < 4 ? consts.get(e.getText(sf)) : undefined;
+    if (known) {
+      const parts = urlParts(known, depth + 1);
+      if (parts.some((p) => 'lit' in p)) return parts;
+    }
     if (ts.isTemplateExpression(e)) {
       const out: ({ lit: string } | { expr: string })[] = [{ lit: e.head.text }];
-      for (const s of e.templateSpans) out.push({ expr: s.expression.getText(sf) }, { lit: s.literal.text });
+      for (const s of e.templateSpans) out.push(...urlParts(s.expression, depth + 1), { lit: s.literal.text });
       return out;
     }
-    if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.PlusToken) return [...urlParts(e.left), ...urlParts(e.right)];
-    if (ts.isParenthesizedExpression(e)) return urlParts(e.expression);
+    if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.PlusToken) return [...urlParts(e.left, depth + 1), ...urlParts(e.right, depth + 1)];
+    if (ts.isParenthesizedExpression(e)) return urlParts(e.expression, depth + 1);
     if (ts.isCallExpression(e) && /join$/i.test(e.expression.getText(sf)) && e.arguments.length) {
       const out: ({ lit: string } | { expr: string })[] = [];
-      e.arguments.forEach((a, i) => { if (i) out.push({ lit: '/' }); out.push(...urlParts(a)); });
+      e.arguments.forEach((a, i) => { if (i) out.push({ lit: '/' }); out.push(...urlParts(a, depth + 1)); });
       return out;
     }
     return [{ expr: e.getText(sf) }];
