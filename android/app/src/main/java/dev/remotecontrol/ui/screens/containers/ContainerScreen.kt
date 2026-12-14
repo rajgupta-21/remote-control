@@ -152,7 +152,7 @@ fun ContainerScreen(
         pull?.let { JobCard(it, onDismiss = { pullJob = null }) }
         ScrollTabs(listOf(TabSpec("logs", "Logs"), TabSpec("info", "Info"), TabSpec("stats", "Stats")), tab) { tab = it }
         when (tab) {
-            "logs" -> LogsTab(source, containerId, Modifier.weight(1f)) { t -> clip.setText(AnnotatedString(t)) }
+            "logs" -> LogsTab(source, containerId, state.conn is dev.remotecontrol.model.Conn.Online, Modifier.weight(1f)) { t -> clip.setText(AnnotatedString(t)) }
             "info" -> InfoTab(info, source, containerId)
             else -> StatsTab(source, containerId)
         }
@@ -162,8 +162,9 @@ fun ContainerScreen(
 }
 
 @Composable
-private fun LogsTab(source: ContainersSource, containerId: String, modifier: Modifier, onCopy: (String) -> Unit) {
-    val stream = rememberLogStream(source, containerId = containerId)
+private fun LogsTab(source: ContainersSource, containerId: String, online: Boolean, modifier: Modifier, onCopy: (String) -> Unit) {
+    // a new stream after a reconnect: the computer stops a phone's streams when it disconnects
+    val stream = rememberLogStream(source, containerId = containerId, active = online)
     var filter by remember { mutableStateOf("") }
     Column(modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

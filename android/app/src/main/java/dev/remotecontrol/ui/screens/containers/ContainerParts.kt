@@ -240,7 +240,8 @@ class LogStream {
 fun rememberLogStream(source: ContainersSource, containerId: String? = null, project: String? = null, active: Boolean = true): LogStream {
     val s = remember(containerId, project) { LogStream() }
     LaunchedEffect(containerId, project, active, s.generation) {
-        if (!active) return@LaunchedEffect
+        // not connected: the computer has already stopped this phone's streams; a new one starts when it reconnects
+        if (!active) { s.ended = "Not connected · waiting to reconnect"; return@LaunchedEffect }
         s.ended = null
         s.lines = emptyList()
         var sid: String? = null

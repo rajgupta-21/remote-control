@@ -90,7 +90,7 @@ fun ComposeScreen(
             ActTile("Pull", R.drawable.ic_pull, Modifier.weight(1f), enabled = !stillBusy) { run("pull") }
         }
         job?.let { JobCard(it, onDismiss = { jobId = null }) }
-        val stream = rememberLogStream(source, project = project)
+        val stream = rememberLogStream(source, project = project, active = state.conn is dev.remotecontrol.model.Conn.Online)
         LazyColumn(Modifier.fillMaxSize()) {
             item { SectionTitle("Services") }
             item {

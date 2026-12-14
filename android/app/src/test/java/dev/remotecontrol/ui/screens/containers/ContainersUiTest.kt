@@ -5,6 +5,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -174,6 +176,18 @@ class ContainersUiTest {
         rule.waitUntil { term == "t-db" }
         rule.waitUntil { fake.calls.any { it == "logs compliance-postgres" } }
 
+    }
+
+    /** The computer stops a phone's streams when it disconnects: the logs view waits, then opens a new one on reconnect. */
+    @Test fun logsStartAgainAfterAReconnect() {
+        val fake = FakeContainers(ok)
+        fake.info = ContainerInfo("web", "web", "node:22", "running")
+        var st by androidx.compose.runtime.mutableStateOf(state().copy(conn = Conn.Connecting))
+        rule.smallPhone { ContainerScreen(st, "web", onBack = {}, onOpenTerminal = {}, source = fake) }
+        rule.waitUntil { rule.onAllNodesWithText("Not connected · waiting to reconnect").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(0, fake.calls.count { it == "logs web" })
+        rule.runOnIdle { st = state() }
+        rule.waitUntil(5_000) { fake.calls.count { it == "logs web" } == 1 }
     }
 
     @Test fun detailWithoutKindHasNoConnect() {
