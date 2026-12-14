@@ -41,7 +41,9 @@ SessionState   "starting" | "working" | "needs_you" | "idle" | "done" | "error" 
 AskBefore      "everything" | "risky" | "nothing"
 SessionSummary { id, title, cwd, project, branch?: string, cli, model?: string, agent?: string,
                  askBefore, state, createdAt, updatedAt, lastSeq, added: int, removed: int, filesChanged: int,
-                 queued: int, pending: PermissionRequest[] /* oldest first */, pendingPermission?: PermissionRequest /* = pending[0] */ }
+                 queued: int, pending: PermissionRequest[] /* oldest first */, pendingPermission?: PermissionRequest /* = pending[0] */,
+                 context?: { pct: int, used?: int, size?: int },   // feature contextMeter: context fill as the CLI last reported it (Kiro: percent only)
+                 limit?: { cli, resetsAt: ISO } }                 // feature failover: waiting for this CLI's usage limit to reset
 PermissionRequest { requestId, toolCallId, title, kind: string, detail?: string,  // command or path
                     options: { optionId, name, kind: "allow_once"|"allow_always"|"reject_once"|"reject_always" }[] }
 ChangeFile     { path, status: "M"|"A"|"D"|"R"|"?", added: int, removed: int, fromSession: bool, hadPriorChanges: bool }
@@ -139,6 +141,10 @@ All `path` fields in file/diff requests are relative to the session cwd; anythin
 | `turn_end` | `stopReason` (ACP stop reason) |
 | `changes` | `files: ChangeFile[]` (sent after any edit-kind tool call completes) |
 | `error` | `message` |
+| `memory` | `count, items: {title, from: "note"\|"decision"\|"claude"\|"kiro"}[]` — feature `memoryLine`: what a new session was told about the project (see "Project memory"); right after the session's first `state` event |
+| `context_tidied` | `by?: "rc"` — feature `contextMeter`: the context was compacted, by rc (`by: "rc"`) or by the CLI itself (fill fell sharply) |
+| `limit` | `cli, resetsAt: ISO, estimated?: true` — feature `failover`: the CLI is out of usage and no other CLI can take over; the session is `needs_you`, its queue is kept, and the failed prompt is sent again after `resetsAt` (`estimated`: the CLI gave no time, rc tries again in an hour) |
+| `failover` | `from, to, sessionId, resetsAt?: ISO` — feature `failover`: the CLI is out of usage, so the task continues in the new session `sessionId` (other CLI); this session ends right after |
 | `machine` (sessionId null) | `machine: Machine` |
 | `notice` (sessionId null) | `topic: "schedule_run"\|"board_comment"\|"update_available", title, text, ref?: string` — show as a phone notification; `title` ≤ 100, `text` ≤ 500, `ref` ≤ 128 characters, single line, control and bidi-override characters removed; not replayed on reconnect. Clients ignore topics they do not know. |
 
@@ -161,6 +167,17 @@ All `path` fields in file/diff requests are relative to the session cwd; anythin
 | `webhooks` | the webhook schedule rule (below) |
 | `knowledge` | the knowledge graph and memory for new sessions (below) |
 | `notes` | written notes in the vault: the `notes*` / `note*` requests and `notes` in `knowledgeGraph` (below) |
+| `memoryLine` | `memory` events: every new session gets project memory (below) |
+| `contextMeter` | `SessionSummary.context` and `context_tidied` events: rc compacts Claude's context by itself (below) |
+| `failover` | `failover` and `limit` events, `SessionSummary.limit`: a usage limit switches CLI or waits for the reset (below) |
+
+## The AI handles it (features `memoryLine`, `contextMeter`, `failover`)
+
+Automatic, no requests and no settings.
+
+- **Project memory.** Every new session (and a resumed Claude session) is told, without a model call, what rc knows about the project: the project's written notes and decisions (while the knowledge graph is on; with its `memory` setting, also matching notes from other projects) and what the *other* CLI remembers about the project (for Kiro: `<project>/CLAUDE.md`, `<project>/.claude/CLAUDE.md`, `~/.claude/projects/<slug>/memory/*.md` except `MEMORY.md`; for Claude: `<project>/.kiro/steering/*.md` except `inclusion: manual|fileMatch`). Read-only, ≤ 4,000 characters, worktrees use their main repo. Claude receives it as `systemPrompt: {mode: "append"}` on `session/new` (`session/load` when resumed); other CLIs before the first prompt (not shown in the chat). One `memory` event lists the items.
+- **Context.** `SessionSummary.context` follows the CLI's reports (Claude `usage_update` `used/size`; Kiro `session_info_update._meta.kiro.contextUsage.usagePercentage`); it is not broadcast on every change (the phone reads the same `acp` events). When a turn ends with a Claude session ≥ 80% full and the agent offers `/compact`, rc sends `/compact <keep/drop hint>` as a hidden turn (state `working`, no `user` event, its output not logged), then `context_tidied {by: "rc"}`; prompts sent meanwhile queue. Once per crossing: armed again below 60%. A fall of ≥ 20 points from ≥ 30% (Kiro summarises itself at 80%; Claude compacts when idle) gives `context_tidied` without `by`.
+- **Usage limits.** A turn the CLI rejects for a usage limit (Claude: error data `errorKind: "rate_limit"` with `rateLimit.status: "rejected"`, or a known limit text; Kiro: *unverified* "monthly usage limit" texts) is not an `error`. Throttling, login errors and crashes stay errors. If another CLI is installed, logged in and not out of usage itself, rc starts a session there in the same folder (same worktree, `askBefore`, schedule tag; title + ` · Kiro`) whose first message is the failed prompt, with a carry-over brief built from the log (goal, recent prompts, files changed, last reply) and project memory hidden before it; queued prompts move over (`queue_cleared` here); then `failover` and this session ends. Otherwise the `limit` event, `needs_you`, and the prompt is sent again after the reset; any new prompt from the user cancels that. Scheduled runs follow the task into the new session.
 
 ## Terminals
 
@@ -375,7 +392,7 @@ Steps of a chat job, in order: `Read N messages`, `Parsed N code files (AST)` (`
 - Designs: artifacts and boards; a design made by the chat (`ArtifactMeta.sessionId`) is linked with `made`.
 - Project notes: `CLAUDE.md`, `README.md`, `docs/**/*.md` (≤ 50 per project), linked to code and topics they mention.
 - `update: "after_chat"`: a session idle 2 minutes after its turn ended is added (auto-commit), at most once per session per 15 minutes. `"daily"`: checked hourly; the first check starts the clock, then every 24 h the chats updated since the last run are added (`lastDailyAt` persists).
-- Memory: with `memory` on, `newSession`'s prompt gets up to 8 matching notes (word overlap with label and summary, same project counts double, decisions first; ≤ 2,000 characters) sent to the agent before the prompt as `Notes from earlier work (from the user's knowledge graph; may be out of date):` lines. The chat (the `user` event and the title) shows only the prompt. First prompt of new sessions only; never on resume or later turns. No AI call.
+- Memory: every new session gets this project's written notes and decisions (see "The AI handles it"). With `memory` on, it also gets up to 8 notes from other projects that share words with the first prompt (decisions first, ≤ 2,000 characters). No AI call.
 - Vault: with `vault.enabled`, every commit writes `<path>/_rc/<Type>s/<label>.md` (`Chats`, `Codes`, `Decisions`, `Topics`, `Designs`) with YAML front matter (`type`, `project`, `updated`, `id`), the summary and a `## Links` list of `[[name]]`. `<path>/_rc/.rc-knowledge-manifest.json` lists the files rc wrote (a manifest left in the vault root by the first version is read once: the files it lists are deleted, then it): only those are updated or removed; a name taken by the user's own file gets a ` (2)` suffix.
 
 ### Written notes (feature `notes`)
