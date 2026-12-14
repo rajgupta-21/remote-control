@@ -183,6 +183,8 @@ export const BOARD_LINKS_MAX = 500;
 export const BOARD_COMMENTS_MAX = 2_000;
 export const BOARD_COMMENT_MAX = 4_000;
 export const BOARD_TITLE_MAX = 200;
+/** One design added by a session's `design_add` tool: UTF-8 bytes of its HTML. */
+export const DESIGN_HTML_MAX = 2 * 1024 * 1024;
 export const BOARD_NAME_MAX = 60;
 export const BOARD_NODES_MAX = 2_000;
 export const BOARD_IMAGE_MAX = 2 * 1024 * 1024;

@@ -8,7 +8,8 @@ import { dirname, join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { Knowledge } from '../src/knowledge.ts';
-import { MCP_MAX_BODY, NotesMcp, sessionProject } from '../src/notesmcp.ts';
+import { MCP_MAX_BODY, NotesMcp, boardHome, sessionProject } from '../src/notesmcp.ts';
+import { DESIGN_HTML_MAX } from '../src/constants/index.ts';
 import { tempDir } from './helpers.ts';
 
 const servers: Server[] = [];
@@ -45,7 +46,7 @@ async function connect(mcp: NotesMcp, key: string, cwd: string) {
 const text = (r: any) => r.content.map((c: any) => c.text).join('\n');
 const put = (vault: string, rel: string, body: string) => { mkdirSync(join(vault, rel, '..'), { recursive: true }); writeFileSync(join(vault, rel), body); };
 
-test('serverFor: [] while the knowledge graph is off (and the old secret is dropped); otherwise one http entry with a fresh bearer secret', async () => {
+test('serverFor: no server while there would be no tools (knowledge off, no board tools); otherwise one http entry with a fresh bearer secret', async () => {
   const off = await setup(false);
   assert.deepEqual(off.mcp.serverFor('s1', off.cwd), []);
   off.k.setSettings({ enabled: true });
@@ -233,13 +234,13 @@ test('a request body over the size limit is refused and writes nothing', async (
   assert.ok(!fits.isError, text(fits));
 });
 
-test('tools answer with an error while the knowledge graph is turned off', async () => {
+test('note tools are gone once the knowledge graph is turned off', async () => {
   const { k, mcp, cwd } = await setup();
   const c = await connect(mcp, 's1', cwd);
   k.setSettings({ enabled: false });
-  const r: any = await c.callTool({ name: 'notes_search', arguments: { query: 'x' } });
+  const r: any = await c.callTool({ name: 'notes_search', arguments: { query: 'x' } }).catch((e) => ({ isError: true, content: [{ text: String(e) }] }));
   assert.equal(r.isError, true);
-  assert.match(text(r), /turned off/);
+  assert.match(text(r), /not found|notes_search/i);
 });
 
 test('sessionProject: basename, except rc worktrees map back to the main repo', () => {
@@ -257,6 +258,13 @@ test('sessionProject: basename, except rc worktrees map back to the main repo', 
   const plain = join(root, '.rc-worktrees', 'not-git');
   mkdirSync(plain);
   assert.equal(sessionProject(plain), 'not-git');
+  assert.equal(boardHome(join(root, '.rc-worktrees', 'repo-x')), repo, 'boards of a worktree session live in the main repo');
+  assert.equal(boardHome(repo), repo);
+  assert.equal(boardHome(plain), plain);
+});
+
+test('MCP_MAX_BODY fits a 2 MB design even after JSON escaping', () => {
+  assert.ok(MCP_MAX_BODY >= 2 * DESIGN_HTML_MAX);
 });
 
 test('personalDirs: real paths of personal folders only; empty while off or without a vault', async () => {

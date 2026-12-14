@@ -12,7 +12,8 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
 
-import { KNOWLEDGE_NOTE_BYTES, LOCALHOST } from './constants/index.ts';
+import { DESIGN_HTML_MAX, KNOWLEDGE_NOTE_BYTES, LOCALHOST } from './constants/index.ts';
+import { registerBoardTools, type BoardToolDeps } from './boardmcp.ts';
 import type { Knowledge } from './knowledge.ts';
 import { isPersonal, parseNote } from './knowledgenotes.ts';
 import { projectDir } from './knowledgenotewrite.ts';
@@ -21,8 +22,11 @@ import { daemonVersion } from './version.ts';
 export const MCP_PATH = '/mcp';
 const SERVER_NAME = 'rc-notes';
 const GIT_TIMEOUT_MS = 5_000;
-/** The largest request body: a note at the size whose links are still read, plus room for the JSON-RPC envelope. */
-export const MCP_MAX_BODY = KNOWLEDGE_NOTE_BYTES + 64 * 1024;
+/**
+ * The largest request body: the biggest note or design (`design_add` HTML), doubled because JSON escaping can grow it
+ * (quotes, newlines, `\uXXXX`), plus room for the JSON-RPC envelope. Each tool checks its own limit with a clear message.
+ */
+export const MCP_MAX_BODY = 2 * Math.max(KNOWLEDGE_NOTE_BYTES, DESIGN_HTML_MAX) + 64 * 1024;
 
 const GUIDE = "These are the user's own long-term Markdown notes (an Obsidian-style vault), one folder per project. "
   + 'Use when the user asks to note/remember something, or when you learn something worth keeping for future sessions.';
@@ -32,17 +36,21 @@ const GUIDE = "These are the user's own long-term Markdown notes (an Obsidian-st
  * which map back to the main repo's folder name so their notes land with the real project.
  */
 export function sessionProject(cwd: string): string {
-  const base = basename(cwd);
-  if (!cwd.split(sep).includes('.rc-worktrees')) return base;
+  return basename(boardHome(cwd));
+}
+
+/** The folder a session's boards live in: its own folder, except rc worktrees, which use the main repo's folder. */
+export function boardHome(cwd: string): string {
+  if (!cwd.split(sep).includes('.rc-worktrees')) return cwd;
   try {
     const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], {
       cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: GIT_TIMEOUT_MS,
     }).trim();
-    return (common && basename(dirname(common))) || base;
-  } catch { return base; }
+    return (common && dirname(common)) || cwd;
+  } catch { return cwd; }
 }
 
-type Caller = { key: string; project: string; cwd: string };
+type Caller = { key: string; project: string; cwd: string; home: string; boardTools: boolean };
 type Reply = { content: { type: 'text'; text: string }[]; isError?: true };
 
 const ok = (text: string): Reply => ({ content: [{ type: 'text', text }] });
@@ -57,17 +65,25 @@ export class NotesMcp {
   /** secret → the session it was given to; one secret per session (a new one replaces the old). */
   private readonly callers = new Map<string, Caller>();
 
-  constructor(k: Knowledge, port: () => number) {
+  private readonly boards: BoardToolDeps | undefined;
+
+  constructor(k: Knowledge, port: () => number, boards?: BoardToolDeps) {
     this.k = k;
     this.port = port;
+    this.boards = boards;
   }
 
-  /** The `mcpServers` entries for a session's ACP `session/new` / `session/load`: none while the knowledge graph is off. */
-  serverFor(sessionKey: string, cwd: string): object[] {
+  /**
+   * The `mcpServers` entries for a session's ACP `session/new` / `session/load`. The note tools appear only while the
+   * knowledge graph is on, the board tools unless [o.boardTools] is false (rc's own design sessions); none → no server.
+   */
+  serverFor(sessionKey: string, cwd: string, o: { boardTools?: boolean } = {}): object[] {
     this.forget(sessionKey);
-    if (!this.k.enabled) return [];
+    const boardTools = o.boardTools !== false && !!this.boards;
+    if (!this.k.enabled && !boardTools) return []; // no tools at all: an MCP server without tools can't even list them
     const secret = randomBytes(32).toString('hex');
-    this.callers.set(secret, { key: sessionKey, project: sessionProject(cwd), cwd });
+    const home = boardHome(cwd);
+    this.callers.set(secret, { key: sessionKey, project: basename(home), cwd, home, boardTools });
     return [{
       type: 'http', name: SERVER_NAME, url: `http://${LOCALHOST}:${this.port()}${MCP_PATH}`,
       headers: [{ name: 'authorization', value: `Bearer ${secret}` }],
@@ -140,67 +156,70 @@ export class NotesMcp {
     const s = new McpServer({ name: SERVER_NAME, version: daemonVersion().package });
     const project = z.string().optional();
 
-    s.registerTool('notes_search', {
-      description: `Searches the user's notes (titles and text, in every project) and the knowledge graph's decisions and topics. Returns up to 20 matches with title, project and a snippet. ${GUIDE} Search before creating a note, to update an existing one instead.`,
-      inputSchema: { query: z.string().describe('Words to look for'), project: project.describe(`Project to rank first (default: "${caller.project}")`) },
-    }, async (a) => this.run(() => {
-      const hits = this.k.searchForAi(a.query, a.project ?? caller.project, 20);
-      if (!hits.length) return ok('No notes match.');
-      return ok(hits.map((h) => `- ${where(h)}${h.type === 'note' ? '' : ` [${h.type}]`}: ${h.snippet}`).join('\n'));
-    }));
+    if (this.k.enabled) {
+      s.registerTool('notes_search', {
+        description: `Searches the user's notes (titles and text, in every project) and the knowledge graph's decisions and topics. Returns up to 20 matches with title, project and a snippet. ${GUIDE} Search before creating a note, to update an existing one instead.`,
+        inputSchema: { query: z.string().describe('Words to look for'), project: project.describe(`Project to rank first (default: "${caller.project}")`) },
+      }, async (a) => this.run(() => {
+        const hits = this.k.searchForAi(a.query, a.project ?? caller.project, 20);
+        if (!hits.length) return ok('No notes match.');
+        return ok(hits.map((h) => `- ${where(h)}${h.type === 'note' ? '' : ` [${h.type}]`}: ${h.snippet}`).join('\n'));
+      }));
 
-    s.registerTool('note_read', {
-      description: `Reads one of the user's notes in full (Markdown), with its links and backlinks. Works in every project, the user's personal ones too. ${GUIDE}`,
-      inputSchema: { title: z.string().describe('Note title (any case)'), project: project.describe(`Project to look in first (then "${caller.project}", then any)`) },
-    }, async (a) => this.run(() => {
-      const n = this.k.findNote(a.title, [a.project, caller.project]);
-      if (!n) return fail(`No note called "${a.title}".`);
-      const r = this.k.notes.read(n.id);
-      const l = this.k.noteLinks(n.id);
-      const list = (xs: { title: string; project?: string }[]) => (xs.length ? xs.map(where).join(', ') : 'none');
-      return ok([
-        `# ${r.title} (${r.project}${r.personal ? ", the user's personal project: read only" : ''})`, '', r.body, '',
-        `Links: ${list(l.links)}`, `Backlinks: ${list(l.backlinks)}`,
-      ].join('\n'));
-    }));
+      s.registerTool('note_read', {
+        description: `Reads one of the user's notes in full (Markdown), with its links and backlinks. Works in every project, the user's personal ones too. ${GUIDE}`,
+        inputSchema: { title: z.string().describe('Note title (any case)'), project: project.describe(`Project to look in first (then "${caller.project}", then any)`) },
+      }, async (a) => this.run(() => {
+        const n = this.k.findNote(a.title, [a.project, caller.project]);
+        if (!n) return fail(`No note called "${a.title}".`);
+        const r = this.k.notes.read(n.id);
+        const l = this.k.noteLinks(n.id);
+        const list = (xs: { title: string; project?: string }[]) => (xs.length ? xs.map(where).join(', ') : 'none');
+        return ok([
+          `# ${r.title} (${r.project}${r.personal ? ", the user's personal project: read only" : ''})`, '', r.body, '',
+          `Links: ${list(l.links)}`, `Backlinks: ${list(l.backlinks)}`,
+        ].join('\n'));
+      }));
 
-    s.registerTool('note_create', {
-      description: `Creates a new note in this session's project ("${caller.project}"). ${GUIDE} Link other notes with [[Title]].`,
-      inputSchema: { title: z.string().describe('Note title (also the file name)'), body: z.string().describe('Markdown text'), project: project.describe(`Must be "${caller.project}" (the default)`) },
-    }, async (a) => this.run(() => {
-      const p = this.writable(caller, a.project);
-      const r = this.k.notes.save({ project: p, title: a.title, body: a.body }, 'ai');
-      return ok(`Created ${named(r.id, p)}.`);
-    }));
-
-    s.registerTool('note_update', {
-      description: `Replaces the text of an existing note in this session's project ("${caller.project}"); its front matter is kept. Read it first. If the note changed meanwhile, the other version is kept in the notes trash. ${GUIDE}`,
-      inputSchema: { title: z.string().describe('Note title (any case)'), body: z.string().describe('The new Markdown text'), project: project.describe(`Must be "${caller.project}" (the default)`) },
-    }, async (a) => this.run(() => {
-      const p = this.writable(caller, a.project);
-      const n = this.noteIn(a.title, p);
-      if (!n) return fail(`No note called "${a.title}" in "${p}". Use note_create to make it.`);
-      const cur = this.k.notes.read(n.id);
-      const keep = parseNote(a.body).frontMatter ? '' : parseNote(cur.body).frontMatter;
-      const r = this.k.notes.save({ project: p, title: cur.title, body: keep + a.body, id: n.id, baseHash: cur.hash }, 'ai');
-      return ok(`Updated ${where(n)}.${r.conflict ? ' It had changed meanwhile; that version was moved to the notes trash.' : ''}`);
-    }));
-
-    s.registerTool('note_append', {
-      description: `Adds text to the end of a note in this session's project ("${caller.project}"), creating the note if it does not exist. ${GUIDE}`,
-      inputSchema: { title: z.string().describe('Note title (any case)'), text: z.string().describe('Markdown text to add'), project: project.describe(`Must be "${caller.project}" (the default)`) },
-    }, async (a) => this.run(() => {
-      if (!a.text.trim()) return fail('Nothing to append.');
-      const p = this.writable(caller, a.project);
-      const n = this.noteIn(a.title, p);
-      if (!n) {
-        const r = this.k.notes.save({ project: p, title: a.title, body: `${a.text.trim()}\n` }, 'ai');
+      s.registerTool('note_create', {
+        description: `Creates a new note in this session's project ("${caller.project}"). ${GUIDE} Link other notes with [[Title]].`,
+        inputSchema: { title: z.string().describe('Note title (also the file name)'), body: z.string().describe('Markdown text'), project: project.describe(`Must be "${caller.project}" (the default)`) },
+      }, async (a) => this.run(() => {
+        const p = this.writable(caller, a.project);
+        const r = this.k.notes.save({ project: p, title: a.title, body: a.body }, 'ai');
         return ok(`Created ${named(r.id, p)}.`);
-      }
-      const cur = this.k.notes.read(n.id);
-      const r = this.k.notes.save({ project: p, title: cur.title, body: `${cur.body.replace(/\s+$/, '')}\n\n${a.text.trim()}\n`, id: n.id, baseHash: cur.hash }, 'ai');
-      return ok(`Added to ${where(n)}.${r.conflict ? ' It had changed meanwhile; that version was moved to the notes trash.' : ''}`);
-    }));
+      }));
+
+      s.registerTool('note_update', {
+        description: `Replaces the text of an existing note in this session's project ("${caller.project}"); its front matter is kept. Read it first. If the note changed meanwhile, the other version is kept in the notes trash. ${GUIDE}`,
+        inputSchema: { title: z.string().describe('Note title (any case)'), body: z.string().describe('The new Markdown text'), project: project.describe(`Must be "${caller.project}" (the default)`) },
+      }, async (a) => this.run(() => {
+        const p = this.writable(caller, a.project);
+        const n = this.noteIn(a.title, p);
+        if (!n) return fail(`No note called "${a.title}" in "${p}". Use note_create to make it.`);
+        const cur = this.k.notes.read(n.id);
+        const keep = parseNote(a.body).frontMatter ? '' : parseNote(cur.body).frontMatter;
+        const r = this.k.notes.save({ project: p, title: cur.title, body: keep + a.body, id: n.id, baseHash: cur.hash }, 'ai');
+        return ok(`Updated ${where(n)}.${r.conflict ? ' It had changed meanwhile; that version was moved to the notes trash.' : ''}`);
+      }));
+
+      s.registerTool('note_append', {
+        description: `Adds text to the end of a note in this session's project ("${caller.project}"), creating the note if it does not exist. ${GUIDE}`,
+        inputSchema: { title: z.string().describe('Note title (any case)'), text: z.string().describe('Markdown text to add'), project: project.describe(`Must be "${caller.project}" (the default)`) },
+      }, async (a) => this.run(() => {
+        if (!a.text.trim()) return fail('Nothing to append.');
+        const p = this.writable(caller, a.project);
+        const n = this.noteIn(a.title, p);
+        if (!n) {
+          const r = this.k.notes.save({ project: p, title: a.title, body: `${a.text.trim()}\n` }, 'ai');
+          return ok(`Created ${named(r.id, p)}.`);
+        }
+        const cur = this.k.notes.read(n.id);
+        const r = this.k.notes.save({ project: p, title: cur.title, body: `${cur.body.replace(/\s+$/, '')}\n\n${a.text.trim()}\n`, id: n.id, baseHash: cur.hash }, 'ai');
+        return ok(`Added to ${where(n)}.${r.conflict ? ' It had changed meanwhile; that version was moved to the notes trash.' : ''}`);
+      }));
+    }
+    if (caller.boardTools && this.boards) registerBoardTools(s, { home: caller.home, sessionKey: caller.key }, this.boards);
 
     return s;
   }
