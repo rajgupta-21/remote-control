@@ -71,3 +71,21 @@ compose project, remove confirmation, Docker not running. The wire format is in 
   started directly; otherwise the Linux path (`sudo systemctl start docker` in a terminal).
 - **Docker errors** reply `cli_error` with docker's first stderr line; requests made while Docker isn't usable reply
   `unsupported` with a readable message.
+
+## Simplified UI (user's direction, replaces the Home section and the tabs above)
+
+"Make everything simple and easy to use": three screens, no settings.
+
+- **One entry point**: Settings → Computer → Containers (shown only with the feature). Home has no Containers section, so
+  Home stays about sessions; Containers belongs to the computer, next to its tunnel.
+- **List**: compose projects are rows in the same list as containers (a project's own containers aren't repeated); the
+  All / Running / Stopped chips count rows. Docker not running / not installed is the list's empty state.
+- **One detail screen** for a container and a compose project. Live logs fill it. A container shows Start/Stop, Restart,
+  Shell; Connect, Copy connection string, Pull newer image and Remove are in ⋮. Info and stats are one folded "Details"
+  section; stats are asked only while it is open. A project shows Up, Down, Restart (Pull in ⋮), its services as rows and a
+  fix-it card per failing service.
+- **New container**: template, name and port (all prefilled). "More options" folds project, keep data (on), reachable (off),
+  env and data folder for custom images, and the command preview (the dry run is asked only while it shows). The password
+  is still generated on the computer.
+- **Remove** is a plain confirm dialog with "Also delete its data" (off). The phone sends the name as `confirm` itself.
+- The protocol and daemon are unchanged.
