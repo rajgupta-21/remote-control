@@ -126,3 +126,18 @@ test('filterWithNotes adds a project notes, ghosts and linked notes of other pro
   assert.equal(f.edges.every((e) => f.nodes.some((n) => n.id === e.from) && f.nodes.some((n) => n.id === e.to)), true);
   assert.equal(filterWithNotes(m).nodes.length, m.nodes.length);
 });
+
+test('embeds of non-note files are not links, and .md, #heading and ^block are stripped', () => {
+  const p = parseNote('![[diagram.png]] ![[Other.md]] [[Setup.md]] [[A#h]] [[B^blk]] [[C#h|shown]] [[A]]');
+  assert.deepEqual(p.links, ['Other', 'Setup', 'A', 'B', 'C']);
+  assert.equal(p.summary, 'Other Setup A B shown A');
+});
+
+test('filterWithNotes keeps an overriding note reached by another project through a decided edge', () => {
+  const g: KGraph = {
+    nodes: [node('chat:a', 'chat', 'Chat', { project: 'other' }), node('decision:x', 'decision', 'Use WAL', { project: 'rc' })],
+    edges: [{ from: 'chat:a', to: 'decision:x', kind: 'decided' }],
+  };
+  const m = mergeNotes(g, [wn('rc', 'Use WAL')]);
+  assert.deepEqual(filterWithNotes(m, 'other').nodes.map((n) => n.id).sort(), ['chat:a', 'written:rc/Use WAL.md']);
+});

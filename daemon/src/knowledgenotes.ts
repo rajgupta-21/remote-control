@@ -17,7 +17,13 @@ export type WrittenNote = {
 // ---- parsing ----
 
 const FRONT = /^---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/;
-const WIKI = /\[\[([^\[\]|#\n]+)(?:[#|][^\[\]\n]*)?\]\]/g;
+const WIKI = /(!?)\[\[([^\[\]|\n]*)(?:\|([^\[\]\n]*))?\]\]/g;
+
+/** The note title a wiki link points at: no `#heading` or `^block` part and no `.md`. Empty for embeds of non-note files (`![[a.png]]`). */
+function wikiTarget(embed: string, raw: string): string {
+  if (embed && !/\.md(?:[#^]|$)/i.test(raw)) return '';
+  return raw.split(/[#^]/)[0].trim().replace(/\.md$/i, '').trim();
+}
 
 function frontValue(fm: string, key: string): string | undefined {
   const m = new RegExp(`^${key}:[ \\t]*(.+?)[ \\t]*$`, 'm').exec(fm);
@@ -28,8 +34,7 @@ function frontValue(fm: string, key: string): string | undefined {
 
 function plain(body: string): string {
   return body
-    .replace(/\[\[([^\[\]|\n]*)\|([^\[\]\n]*)\]\]/g, '$2')
-    .replace(/\[\[([^\[\]\n]*)\]\]/g, '$1')
+    .replace(WIKI, (_m, embed: string, raw: string, alias?: string) => (alias?.trim() || wikiTarget(embed, raw)))
     .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')
     .replace(/^[ \t]*>+/gm, '')
     .replace(/[#*`]/g, '')
@@ -43,7 +48,7 @@ export function parseNote(text: string): { frontMatter: string; body: string; li
   const body = text.slice(frontMatter.length);
   const links: string[] = [];
   for (const m of body.matchAll(WIKI)) {
-    const t = m[1].trim();
+    const t = wikiTarget(m[1], m[2]);
     if (t && !links.includes(t)) links.push(t);
   }
   return {
@@ -188,15 +193,14 @@ export function mergeNotes(g: KGraph, notes: WrittenNote[]): KGraph {
   return { ...g, nodes: [...nodes, ...noteNodes, ...ghosts.values()], edges };
 }
 
-/** `filterGraph` plus the project's notes (already kept, as they carry the project) and other projects' notes linked to or from them. */
+/** `filterGraph` plus the project's notes (already kept, as they carry the project) and other projects' notes joined to them by any edge. */
 export function filterWithNotes(g: KGraph, project?: string): KGraph {
   const f = filterGraph(g, project);
   if (!project) return f;
   const keep = new Set(f.nodes.map((n) => n.id));
   const extra = new Map(g.nodes.filter((n) => n.type === 'note' && !n.ghost && !keep.has(n.id)).map((n) => [n.id, n]));
   const add = new Set<string>();
-  for (const e of g.edges) {
-    if (e.kind !== 'links') continue;
+  for (const e of g.edges) { // any edge kind: an overriding note inherits its decision's edges
     if (keep.has(e.from) && extra.has(e.to)) add.add(e.to);
     else if (keep.has(e.to) && extra.has(e.from)) add.add(e.from);
   }
