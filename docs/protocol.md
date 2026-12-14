@@ -255,7 +255,7 @@ Approval  { id, frameId, version?: int, decision: "approved"|"changes_requested"
 
 | type | fields | ok result |
 |---|---|---|
-| `boardList` | cwd | `boards: {id, title, updatedAt, frames: int, openComments: int}[]` |
+| `boardList` | cwd, or all: true | `boards: {id, title, updatedAt, frames: int, openComments: int}[]`; with `all` each also has `cwd` and `project`, from every known project and every folder with boards (below) |
 | `boardCreate` | cwd, title | `{board}` |
 | `boardDelete` | cwd, boardId | — |
 | `boardGet` | cwd, boardId | `{board, comments, approvals}` |
@@ -275,6 +275,10 @@ Approval  { id, frameId, version?: int, decision: "approved"|"changes_requested"
 Op = {op: "addFrame", frame: Partial<Frame>} | {op: "updateFrame", frameId, set: Partial<Frame>} | {op: "removeFrame", frameId}
    | {op: "addLink", link: {from, to, label?}} | {op: "removeLink", linkId} | {op: "rename", title} | {op: "setTokens", tokens}
 ```
+
+**Folders with boards.** The daemon remembers every folder a board was created in (`~/.remote-control/board-folders.json`, seeded from the known projects at start; folders that are gone or have no boards left are dropped). `boardList {all: true}` looks there as well as in known projects, and board, comment and design requests (`board*`, `comment*`, `frameDecision`, `suggestion*`, `designList`, `designGet`) accept those folders as `cwd`. Other requests (terminals, files, …) still need a known project.
+
+**Board tools for sessions.** rc's MCP server (`/mcp`, wire name `rc-notes`, see notes below) also gives sessions `board_list`, `board_create`, `design_add`, `board_link` and `board_read`. They use the same code as the requests above and send `board_changed`. A session reads boards in any of the folders above but writes only in its own folder (the main repo for rc worktrees). rc's own design, Board AI, comment-task and design-token sessions don't get them. `design_add` takes one self-contained HTML page (≤ 2 MB UTF-8) and adds a frame, or with `frameId` saves the next version of that frame's design, marks its open comments sent and sets it back to `in_review`.
 
 Limits: 200 frames, 500 links, 2000 comments per board; titles ≤ 200 characters; a wireframe ≤ 2000 nodes; an image frame ≤ 2 MB. Event `board_changed {boardId, version}` (sessionId null) after any change, so other views reload. Owner-side comments and approvals do not notify; client ones do (see `boardShare`).
 

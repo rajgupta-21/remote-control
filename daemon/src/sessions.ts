@@ -67,10 +67,12 @@ type Sess = {
   realCwd: string;
   /** Sent before the first prompt only (knowledge memory); the chat shows the prompt alone. */
   context?: string;
+  /** False for rc's own design / Board AI sessions: they write designs their own way, so no board tools. */
+  boardTools: boolean;
 };
 
 /** rc's note tools for sessions (see notesmcp.ts): one server entry per session, keyed by the rc session id. */
-export type SessionMcp = { serverFor(sessionKey: string, cwd: string): object[]; forget(sessionKey: string): void };
+export type SessionMcp = { serverFor(sessionKey: string, cwd: string, o?: { boardTools?: boolean }): object[]; forget(sessionKey: string): void };
 
 type QueuedPrompt = { id: string; text: string; attachments?: Attachment[] };
 
@@ -110,9 +112,9 @@ export class SessionManager extends EventEmitter {
   }
 
   /** The servers for an agent that can reach http MCP servers (Claude yes; others only if they say so), else none. */
-  private mcpServers(agent: AcpAgent, key: string, cwd: string): object[] {
+  private mcpServers(agent: AcpAgent, key: string, cwd: string, boardTools = true): object[] {
     if (!this.mcp || agent.caps.raw?.agentCapabilities?.mcpCapabilities?.http !== true) return [];
-    try { return this.mcp.serverFor(key, cwd); } catch { return []; }
+    try { return this.mcp.serverFor(key, cwd, { boardTools }); } catch { return []; }
   }
 
   list(): SessionSummary[] {
@@ -142,7 +144,7 @@ export class SessionManager extends EventEmitter {
     const id = randomUUID();
     let acpId: string;
     try {
-      acpId = await agent.newSession(o.cwd, this.mcpServers(agent, id, o.cwd));
+      acpId = await agent.newSession(o.cwd, this.mcpServers(agent, id, o.cwd, o.boardTools !== false));
     } catch (e) {
       agent.kill();
       this.mcp?.forget(id);
@@ -185,6 +187,7 @@ export class SessionManager extends EventEmitter {
       queue: [],
       refreshing: Promise.resolve(),
       realCwd: realCwd(o.cwd),
+      boardTools: o.boardTools !== false,
       ...(o.context && o.prompt ? { context: o.context } : {}),
     };
     this.sessions.set(id, s);
@@ -223,7 +226,7 @@ export class SessionManager extends EventEmitter {
           askBefore: 'risky', state: 'starting', createdAt: now, updatedAt: now, lastSeq: 0, added: 0, removed: 0, filesChanged: 0, savedId,
         },
         adapter, agent: null, acpId: savedId, log: new EventLog(id, this.dir), touched: new Set(),
-        prior: await git.snapshot(hit.cwd), rules: [], pending: new Map(), questions: new Map(), tools: new Map(), turn: false, queue: [], refreshing: Promise.resolve(), realCwd: realCwd(hit.cwd),
+        prior: await git.snapshot(hit.cwd), rules: [], pending: new Map(), questions: new Map(), tools: new Map(), turn: false, queue: [], refreshing: Promise.resolve(), realCwd: realCwd(hit.cwd), boardTools: true,
       };
       this.sessions.set(id, s);
       this.setState(s, 'starting'); // first: the phone creates the session from its first state event, then takes the history
@@ -486,7 +489,7 @@ export class SessionManager extends EventEmitter {
   private async revive(s: Sess): Promise<void> {
     const agent = await AcpAgent.start(s.adapter.spawn({ cwd: s.summary.cwd, model: s.summary.model, agent: s.summary.agent }));
     try {
-      await agent.loadSession(s.acpId, s.summary.cwd, this.mcpServers(agent, s.summary.id, s.summary.cwd));
+      await agent.loadSession(s.acpId, s.summary.cwd, this.mcpServers(agent, s.summary.id, s.summary.cwd, s.boardTools));
     } catch (e) {
       agent.kill();
       this.setState(s, 'ended');

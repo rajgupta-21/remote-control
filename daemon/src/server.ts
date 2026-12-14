@@ -275,7 +275,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
       sessionId = live.id;
       const p = sessions.prompt(sessionId, prompt, []); p.catch(() => {});
     } else {
-      const s = await sessions.create({ cwd, cli, askBefore: 'risky', prompt });
+      const s = await sessions.create({ cwd, cli, askBefore: 'risky', prompt, boardTools: false });
       sessionId = s.id;
     }
     attachSession(cwd, v.meta.id, sessionId);
@@ -322,7 +322,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
   const boardAi = new BoardAi({
     runs,
     host: {
-      start: async (o) => (await sessions.create({ cwd: o.cwd, cli: o.cli, askBefore: o.askBefore, title: o.title, prompt: o.prompt, ...(o.image ? { attachments: [{ kind: 'image', mime: o.image.mime, dataB64: o.image.dataB64 }] } : {}) })).id,
+      start: async (o) => (await sessions.create({ cwd: o.cwd, cli: o.cli, askBefore: o.askBefore, title: o.title, prompt: o.prompt, boardTools: false, ...(o.image ? { attachments: [{ kind: 'image', mime: o.image.mime, dataB64: o.image.dataB64 }] } : {}) })).id,
       turnEnded,
       startDesign: (cwd, m) => startDesign(cwd, m),
       cancel: (id) => { try { sessions.cancel(id); } catch { /* already gone */ } },
@@ -351,7 +351,12 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
   knowledge.start();
   // Note tools for sessions, served at /mcp on this port (known once listening; sessions start only after that).
   let httpPort = 0;
-  const notesMcp = new NotesMcp(knowledge, () => httpPort);
+  const notesMcp = new NotesMcp(knowledge, () => httpPort, {
+    folders: boardProjects,
+    changed: (cwd, boardId, version) => changedIn(cwd)(boardId, version),
+    added: (cwd) => boardFolders.add(cwd),
+    agentOf: (key) => sessions.get(key)?.cli,
+  });
   sessions.setMcp(notesMcp);
   sessions.setPersonalDirs(() => knowledge.personalDirs());
   const knowledgeHandlers: Record<string, Handler> = {
@@ -420,7 +425,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
         const url = await ghIssue(cwd, c.text.split('\n')[0]!.slice(0, 120), body);
         comment = b.setTask(boardId, c.id, { kind: 'issue', url });
       } else if (m.kind === 'session') {
-        const s = await sessions.create({ cwd, cli: String(m.cli ?? 'claude'), askBefore: 'risky', prompt: `Design review comment to implement:\n${body}`, title: c.text.slice(0, 60) });
+        const s = await sessions.create({ cwd, cli: String(m.cli ?? 'claude'), askBefore: 'risky', prompt: `Design review comment to implement:\n${body}`, title: c.text.slice(0, 60), boardTools: false });
         comment = b.setTask(boardId, c.id, { kind: 'session', sessionId: s.id });
       } else throw new BadRequest('kind must be issue or session');
       changedIn(boardCwd(m))(boardId);
@@ -437,7 +442,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
       const cwd = boardCwd(m);
       const tokens = Object.entries(new Boards(cwd).get(String(m.boardId)).board.tokens ?? {});
       if (!tokens.length) throw new BadRequest('save some design tokens first');
-      const s = await sessions.create({ cwd, cli: String(m.cli ?? 'claude'), askBefore: 'risky', title: 'Apply design tokens',
+      const s = await sessions.create({ cwd, cli: String(m.cli ?? 'claude'), askBefore: 'risky', title: 'Apply design tokens', boardTools: false,
         prompt: `Apply these design tokens to this project's styling (its Tailwind config, CSS variables or theme file — whichever it uses). Change existing values; do not restyle anything else.\n${tokens.map(([k, v]) => `- ${k}: ${v}`).join('\n')}` });
       return { sessionId: s.id };
     },
