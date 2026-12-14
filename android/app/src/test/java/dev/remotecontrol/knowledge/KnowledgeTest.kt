@@ -202,6 +202,30 @@ class KnowledgeTest {
         assertEquals("/q/a.kt", relativeTo("/q/a.kt", "/p/x"))
     }
 
+    @Test fun reposFromTheCodeMap() {
+        // the flag goes out only when asked for, so an older daemon's reply is unchanged
+        assertEquals("""{"repos":true}""", KnowledgeBodies.graph(null, repos = true).toString())
+        assertEquals("""{"project":"shop","notes":true,"repos":true}""", KnowledgeBodies.graph("shop", notes = true, repos = true).toString())
+        assertEquals("{}", KnowledgeBodies.graph(null).toString())
+        // chips: repos only with the codeMap feature, written notes only with notes
+        assertEquals(listOf(KType.CHAT, KType.CODE, KType.DECISION, KType.TOPIC, KType.DESIGN), chipTypes(notes = false, repos = false))
+        assertEquals(KType.ALL, chipTypes(notes = true, repos = true))
+        assertEquals("Repos", typePlural(KType.REPO))
+        assertEquals("Repo", typeLabel(KType.REPO))
+        // a reply with repo nodes and repo edges decodes, filters and groups like any other note
+        val g = RcJson.decodeFromString(KGraph.serializer(), """{"nodes":[
+            {"id":"repo:/w/api","type":"repo","label":"api","summary":"Orders API · TypeScript · 12 files","project":"shop","path":"/w/api"},
+            {"id":"repo:/w/lib","type":"repo","label":"lib","project":"shop","path":"/w/lib"},
+            {"id":"code:/w/api/a.ts","type":"code","label":"a.ts","project":"shop"}],
+            "edges":[{"from":"repo:/w/api","to":"repo:/w/lib","kind":"depends"},{"from":"repo:/w/api","to":"code:/w/api/a.ts","kind":"contains"}]}""")
+        assertEquals(listOf("repo:/w/api", "repo:/w/lib"), filterTypes(g, setOf(KType.REPO)).nodes.map { it.id })
+        assertEquals(3, scopeGraph(g, "shop").nodes.size)
+        val api = g.nodes.first()
+        assertEquals(listOf("Code" to listOf("a.ts"), "Connected repos" to listOf("lib")), noteGroups(g, api).map { it.title to it.nodes.map { n -> n.label } })
+        assertEquals(listOf("Connected repos" to listOf("api")), noteGroups(g, g.nodes[1]).map { it.title to it.nodes.map { n -> n.label } })
+        assertEquals(listOf("Repos" to listOf("api")), noteGroups(g, g.nodes[2]).map { it.title to it.nodes.map { n -> n.label } })
+    }
+
     @Test fun askPromptNamesTheNoteAndNeighbours() {
         val chat = g.nodes.first { it.id == "chat:1" }
         val p = askPrompt(chat, linksOf(g, "chat:1").map { it.first })
@@ -245,7 +269,7 @@ class KnowledgeTest {
         assertTrue(g.nodes[1].ghost); assertFalse(g.nodes[1].personal)
         assertEquals("links", g.edges[0].kind)
         assertEquals("Note", typeLabel(KType.NOTE)); assertEquals("My notes", typePlural(KType.NOTE))
-        assertEquals(KType.NOTE, KType.ALL.last())
+        assertEquals(listOf(KType.NOTE, KType.REPO), KType.ALL.takeLast(2))
     }
 
     @Test fun requestKnowledgeSendsNoteRequests() = runBlocking {

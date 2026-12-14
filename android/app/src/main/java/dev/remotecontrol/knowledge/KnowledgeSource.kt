@@ -26,7 +26,8 @@ interface KnowledgeSource {
     /** [patch]: only the keys to change ([settingsPatch]). Returns the settings now in force. */
     suspend fun setSettings(patch: JsonObject): KSettings
     /** [project] limits to that project's notes plus the topics and decisions linked to them. */
-    suspend fun graph(project: String? = null, notes: Boolean = false): KGraph
+    /** [repos] (feature `codeMap`): also the repos of mapped projects and how they connect. */
+    suspend fun graph(project: String? = null, notes: Boolean = false, repos: Boolean = false): KGraph
     /** Starts extracting a live or saved session; returns the job id. [commit] = merge without review. */
     suspend fun addSession(sessionId: String, commit: Boolean = false): String
     suspend fun job(jobId: String): KJob
@@ -62,8 +63,8 @@ class RequestKnowledge(
     override suspend fun setSettings(patch: JsonObject) =
         RcJson.decodeFromJsonElement(KSettingsReply.serializer(), request("knowledgeSetSettings", KnowledgeBodies.setSettings(patch), null)).settings
     /** A big graph is a big reply: give it longer than a normal request. */
-    override suspend fun graph(project: String?, notes: Boolean) =
-        RcJson.decodeFromJsonElement(KGraph.serializer(), request("knowledgeGraph", KnowledgeBodies.graph(project, notes), GRAPH_TIMEOUT_MS))
+    override suspend fun graph(project: String?, notes: Boolean, repos: Boolean) =
+        RcJson.decodeFromJsonElement(KGraph.serializer(), request("knowledgeGraph", KnowledgeBodies.graph(project, notes, repos), GRAPH_TIMEOUT_MS))
     override suspend fun addSession(sessionId: String, commit: Boolean) =
         RcJson.decodeFromJsonElement(KJobId.serializer(), request("knowledgeAddSession", KnowledgeBodies.addSession(sessionId, commit), null)).jobId
     override suspend fun job(jobId: String) = RcJson.decodeFromJsonElement(KJob.serializer(), request("knowledgeJob", KnowledgeBodies.job(jobId), null))

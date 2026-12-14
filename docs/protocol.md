@@ -41,7 +41,9 @@ SessionState   "starting" | "working" | "needs_you" | "idle" | "done" | "error" 
 AskBefore      "everything" | "risky" | "nothing"
 SessionSummary { id, title, cwd, project, branch?: string, cli, model?: string, agent?: string,
                  askBefore, state, createdAt, updatedAt, lastSeq, added: int, removed: int, filesChanged: int,
-                 queued: int, pending: PermissionRequest[] /* oldest first */, pendingPermission?: PermissionRequest /* = pending[0] */ }
+                 queued: int, pending: PermissionRequest[] /* oldest first */, pendingPermission?: PermissionRequest /* = pending[0] */,
+                 context?: { pct: int, used?: int, size?: int },   // feature contextMeter: context fill as the CLI last reported it (Kiro: percent only)
+                 limit?: { cli, resetsAt: ISO } }                 // feature failover: waiting for this CLI's usage limit to reset
 PermissionRequest { requestId, toolCallId, title, kind: string, detail?: string,  // command or path
                     options: { optionId, name, kind: "allow_once"|"allow_always"|"reject_once"|"reject_always" }[] }
 ChangeFile     { path, status: "M"|"A"|"D"|"R"|"?", added: int, removed: int, fromSession: bool, hadPriorChanges: bool }
@@ -139,6 +141,10 @@ All `path` fields in file/diff requests are relative to the session cwd; anythin
 | `turn_end` | `stopReason` (ACP stop reason) |
 | `changes` | `files: ChangeFile[]` (sent after any edit-kind tool call completes) |
 | `error` | `message` |
+| `memory` | `count, items: {title, from: "note"\|"decision"\|"claude"\|"kiro"}[]` — feature `memoryLine`: what a new session was told about the project (see "Project memory"); right after the session's first `state` event |
+| `context_tidied` | `by?: "rc"` — feature `contextMeter`: the context was compacted, by rc (`by: "rc"`) or by the CLI itself (fill fell sharply) |
+| `limit` | `cli, resetsAt: ISO, estimated?: true` — feature `failover`: the CLI is out of usage and no other CLI can take over; the session is `needs_you`, its queue is kept, and the failed prompt is sent again after `resetsAt` (`estimated`: the CLI gave no time, rc tries again in an hour) |
+| `failover` | `from, to, sessionId, resetsAt?: ISO` — feature `failover`: the CLI is out of usage, so the task continues in the new session `sessionId` (other CLI); this session ends right after |
 | `machine` (sessionId null) | `machine: Machine` |
 | `notice` (sessionId null) | `topic: "schedule_run"\|"board_comment"\|"update_available", title, text, ref?: string` — show as a phone notification; `title` ≤ 100, `text` ≤ 500, `ref` ≤ 128 characters, single line, control and bidi-override characters removed; not replayed on reconnect. Clients ignore topics they do not know. |
 
@@ -161,6 +167,19 @@ All `path` fields in file/diff requests are relative to the session cwd; anythin
 | `webhooks` | the webhook schedule rule (below) |
 | `knowledge` | the knowledge graph and memory for new sessions (below) |
 | `notes` | written notes in the vault: the `notes*` / `note*` requests and `notes` in `knowledgeGraph` (below) |
+| `containers` | Docker containers and compose projects (below); always listed — `containerList` says whether Docker is installed and running |
+| `memoryLine` | `memory` events: every new session gets project memory (below) |
+| `contextMeter` | `SessionSummary.context` and `context_tidied` events: rc compacts Claude's context by itself (below) |
+| `failover` | `failover` and `limit` events, `SessionSummary.limit`: a usage limit switches CLI or waits for the reset (below) |
+| `codeMap` | the code map: `code_*` tools for sessions, and `repos` in `knowledgeGraph` adds repo nodes and repo→repo edges (below) |
+
+## The AI handles it (features `memoryLine`, `contextMeter`, `failover`)
+
+Automatic, no requests and no settings.
+
+- **Project memory.** Every new session (and a resumed Claude session) is told, without a model call, what rc knows about the project: the project's written notes and decisions (while the knowledge graph is on; with its `memory` setting, also matching notes from other projects) and what the *other* CLI remembers about the project (for Kiro: `<project>/CLAUDE.md`, `<project>/.claude/CLAUDE.md`, `~/.claude/projects/<slug>/memory/*.md` except `MEMORY.md`; for Claude: `<project>/.kiro/steering/*.md` except `inclusion: manual|fileMatch`). Read-only, ≤ 4,000 characters, worktrees use their main repo. Claude receives it as `systemPrompt: {mode: "append"}` on `session/new` (`session/load` when resumed); other CLIs before the first prompt (not shown in the chat). One `memory` event lists the items.
+- **Context.** `SessionSummary.context` follows the CLI's reports (Claude `usage_update` `used/size`; Kiro `session_info_update._meta.kiro.contextUsage.usagePercentage`); it is not broadcast on every change (the phone reads the same `acp` events). When a turn ends with a Claude session ≥ 80% full and the agent offers `/compact`, rc sends `/compact <keep/drop hint>` as a hidden turn (state `working`, no `user` event, its output not logged), then `context_tidied {by: "rc"}`; prompts sent meanwhile queue. Once per crossing: armed again below 60%. A fall of ≥ 20 points from ≥ 30% (Kiro summarises itself at 80%; Claude compacts when idle) gives `context_tidied` without `by`.
+- **Usage limits.** A turn the CLI rejects for a usage limit (Claude: error data `errorKind: "rate_limit"` with `rateLimit.status: "rejected"`, or a known limit text; Kiro: *unverified* "monthly usage limit" texts) is not an `error`. Throttling, login errors and crashes stay errors. If another CLI is installed, logged in and not out of usage itself, rc starts a session there in the same folder (same worktree, `askBefore`, schedule tag; title + ` · Kiro`) whose first message is the failed prompt, with a carry-over brief built from the log (goal, recent prompts, files changed, last reply) and project memory hidden before it; queued prompts move over (`queue_cleared` here); then `failover` and this session ends. Otherwise the `limit` event, `needs_you`, and the prompt is sent again after the reset; any new prompt from the user cancels that. Scheduled runs follow the task into the new session.
 
 ## Terminals
 
@@ -255,7 +274,7 @@ Approval  { id, frameId, version?: int, decision: "approved"|"changes_requested"
 
 | type | fields | ok result |
 |---|---|---|
-| `boardList` | cwd | `boards: {id, title, updatedAt, frames: int, openComments: int}[]` |
+| `boardList` | cwd, or all: true | `boards: {id, title, updatedAt, frames: int, openComments: int}[]`; with `all` each also has `cwd` and `project`, from every known project and every folder with boards (below) |
 | `boardCreate` | cwd, title | `{board}` |
 | `boardDelete` | cwd, boardId | — |
 | `boardGet` | cwd, boardId | `{board, comments, approvals}` |
@@ -275,6 +294,10 @@ Approval  { id, frameId, version?: int, decision: "approved"|"changes_requested"
 Op = {op: "addFrame", frame: Partial<Frame>} | {op: "updateFrame", frameId, set: Partial<Frame>} | {op: "removeFrame", frameId}
    | {op: "addLink", link: {from, to, label?}} | {op: "removeLink", linkId} | {op: "rename", title} | {op: "setTokens", tokens}
 ```
+
+**Folders with boards.** The daemon remembers every folder a board was created in (`~/.remote-control/board-folders.json`, seeded from the known projects at start; folders that are gone or have no boards left are dropped). `boardList {all: true}` looks there as well as in known projects, and board, comment and design requests (`board*`, `comment*`, `frameDecision`, `suggestion*`, `designList`, `designGet`) accept those folders as `cwd`. Other requests (terminals, files, …) still need a known project.
+
+**Board tools for sessions.** rc's MCP server (`/mcp`, wire name `rc-notes`, see notes below) also gives sessions `board_list`, `board_create`, `design_add`, `board_link` and `board_read`. They use the same code as the requests above and send `board_changed`. A session reads boards in any of the folders above but writes only in its own folder (the main repo for rc worktrees). rc's own design, Board AI, comment-task and design-token sessions don't get them. `design_add` takes one self-contained HTML page (≤ 2 MB UTF-8) and adds a frame, or with `frameId` saves the next version of that frame's design, marks its open comments sent and sets it back to `in_review`.
 
 Limits: 200 frames, 500 links, 2000 comments per board; titles ≤ 200 characters; a wireframe ≤ 2000 nodes; an image frame ≤ 2 MB. Event `board_changed {boardId, version}` (sessionId null) after any change, so other views reload. Owner-side comments and approvals do not notify; client ones do (see `boardShare`).
 
@@ -343,9 +366,9 @@ A schedule rule `{kind: "webhook"}` runs the schedule when something (CI, GitHub
 The daemon keeps one graph for all projects in `~/.remote-control/knowledge/` (`graph.json`, `settings.json`, `state.json`); the phone only draws it. Nothing runs until `enabled` is true, and Claude is only asked about a chat when `enabled` and `chats` are both true. Work runs as jobs, one at a time (FIFO), off the request path.
 
 ```ts
-KNode = {id, type: "chat"|"code"|"decision"|"topic"|"design"|"note", label, summary?, project?, cwd?, path?, symbols?: string[] /* code, ≤ 40 */,
+KNode = {id, type: "chat"|"code"|"decision"|"topic"|"design"|"note"|"repo" /* repo: feature codeMap, only with repos: true */, label, summary?, project?, cwd?, path?, symbols?: string[] /* code, ≤ 40 */,
          sessionId?, artifactId?, boardId?, personal?: true /* note */, ghost?: true /* note */, createdAt, updatedAt}
-KEdge = {from, to, kind: "touched"|"decided"|"about"|"imports"|"made"|"contains"|"related"|"links" /* notes only */}   // undirected for drawing; no duplicate pair + kind
+KEdge = {from, to, kind: "touched"|"decided"|"about"|"imports"|"made"|"contains"|"related"|"links" /* notes only */|"depends"|"calls"|"deploys" /* repos only */}   // undirected for drawing; no duplicate pair + kind
 KSettings = {enabled /* false */, chats /* true */, code /* true */, designs /* true */, projectNotes /* false */,
              update: "manual"|"after_chat"|"daily" /* "manual" */, memory /* false */, vault: {enabled /* false */, path /* "~/rc-knowledge" */}}
 ```
@@ -356,7 +379,7 @@ Node ids are deterministic, so adding the same thing twice updates one node: `ch
 |---|---|---|
 | `knowledgeSettings` | — | `settings: KSettings` |
 | `knowledgeSetSettings` | patch: Partial\<KSettings> (`vault` may be partial too) | `settings: KSettings`. Wrong types, an unknown `update`, or a vault path that is not inside the home folder (`~/…` or a full path, also checked after following symlinks) → `bad_request`. Turning the vault on writes it at once. |
-| `knowledgeGraph` | project? (a project name, `basename(cwd)`), notes? (boolean) | `{nodes: KNode[], edges: KEdge[], builtAt?}` — with `project`: that project's nodes plus the topics and decisions linked to them. With `notes: true` (feature `notes`) the user's written notes (`note` nodes, id `written:<path>`), ghosts for unresolved `[[links]]` (`ghost: true`) and `links` edges are merged in, plus other projects' notes joined to the project's nodes; without it there are no `note` nodes or `links` edges. |
+| `knowledgeGraph` | project? (a project name, `basename(cwd)`), notes? (boolean), repos? (boolean) | `{nodes: KNode[], edges: KEdge[], builtAt?}` — with `project`: that project's nodes plus the topics and decisions linked to them. With `notes: true` (feature `notes`) the user's written notes (`note` nodes, id `written:<path>`), ghosts for unresolved `[[links]]` (`ghost: true`) and `links` edges are merged in, plus other projects' notes joined to the project's nodes; without it there are no `note` nodes or `links` edges. With `repos: true` (feature `codeMap`) every mapped repo of the known projects is added as a `repo` node (see "Code map"); without it there are none, so older apps never see the type. |
 | `knowledgeAddSession` | sessionId (live or ended rc session id, or a saved id), commit? | `{jobId}`. Off → `bad_request` "Turn on the knowledge graph in Settings first"; unknown session → `not_found`. With `commit: true` the job adds its notes itself. |
 | `knowledgeJob` | jobId | `{state: "running"\|"ready"\|"committed"\|"discarded"\|"failed", steps: {label, state: "done"\|"running"\|"skipped"\|"failed", detail?}[], proposal?: {nodes, edges, newNodes, newEdges, updatedNodes}, error?}`; unknown or expired → `not_found` |
 | `knowledgeCommit` | jobId | `{newNodes, newEdges, updatedNodes}` — merges a `ready` proposal (and rewrites the vault when on); any other state → `conflict` |
@@ -371,7 +394,7 @@ Steps of a chat job, in order: `Read N messages`, `Parsed N code files (AST)` (`
 - Designs: artifacts and boards; a design made by the chat (`ArtifactMeta.sessionId`) is linked with `made`.
 - Project notes: `CLAUDE.md`, `README.md`, `docs/**/*.md` (≤ 50 per project), linked to code and topics they mention.
 - `update: "after_chat"`: a session idle 2 minutes after its turn ended is added (auto-commit), at most once per session per 15 minutes. `"daily"`: checked hourly; the first check starts the clock, then every 24 h the chats updated since the last run are added (`lastDailyAt` persists).
-- Memory: with `memory` on, `newSession`'s prompt gets up to 8 matching notes (word overlap with label and summary, same project counts double, decisions first; ≤ 2,000 characters) sent to the agent before the prompt as `Notes from earlier work (from the user's knowledge graph; may be out of date):` lines. The chat (the `user` event and the title) shows only the prompt. First prompt of new sessions only; never on resume or later turns. No AI call.
+- Memory: every new session gets this project's written notes and decisions (see "The AI handles it"). With `memory` on, it also gets up to 8 notes from other projects that share words with the first prompt (decisions first, ≤ 2,000 characters). No AI call.
 - Vault: with `vault.enabled`, every commit writes `<path>/_rc/<Type>s/<label>.md` (`Chats`, `Codes`, `Decisions`, `Topics`, `Designs`) with YAML front matter (`type`, `project`, `updated`, `id`), the summary and a `## Links` list of `[[name]]`. `<path>/_rc/.rc-knowledge-manifest.json` lists the files rc wrote (a manifest left in the vault root by the first version is read once: the files it lists are deleted, then it): only those are updated or removed; a name taken by the user's own file gets a ` (2)` suffix.
 
 ### Written notes (feature `notes`)
@@ -392,3 +415,92 @@ The note's id goes in the field `noteId`, not `id`: the request frame's own `id`
 | `noteDraft` | project, title, body, prompt | `{body}` — Claude (no tools, 90 s limit) rewrites the note using the current text and the 10 best matching notes; nothing is saved. No Claude → `bad_request` "Claude Code is not available on this computer". |
 
 Memory for new sessions also scores written notes as `- Note: <title> — <summary>` lines (personal notes are never added automatically).
+
+## Code map (feature `codeMap`)
+
+A local, deterministic index of the code in the folders where sessions run, so the AI can find where things are, what calls what and how repos connect without grepping and reading files. No model is asked; the user's folders are only read. It is not tied to the knowledge graph's settings: like Grep, it only reads code that the session can read anyway, and it stays on this computer.
+
+**What is indexed.** A session folder means its git repo, or — for a folder that is not in a repo — every git repo one or two levels below it (a *workspace*; hidden folders, `node_modules` and `.rc-worktrees` skipped; at most 60 repos). A repo inside a workspace that rc has seen (a session or `code_index` ran in the workspace folder) sees its siblings too. Only folders inside the user's home folder (not home itself) are indexed. Per repo: the files from `git ls-files --cached --others --exclude-standard` (tracked plus untracked-not-ignored; at most 30,000), without vendored, generated or build output (`node_modules`, `vendor`, `dist`, `build`, `out`, `coverage`, `.next`, `generated`, …), lock files, binaries and files over 512 KB (listed, not parsed).
+
+- TS/TSX/JS: the TypeScript compiler API (when it loads; otherwise files are listed without symbols). Symbols (classes, interfaces, type aliases, enums, functions, methods, exported consts and object-literal members) with kind, signature, first JSDoc line, line range and exported flag; imports with their bindings, resolved through relative paths, tsconfig `baseUrl`/`paths` and sibling packages (a repo whose `package.json` name matches, through its barrel); references from each symbol to imported or local names (calls and uses, `this.x.m()` through constructor-injected types); NestJS routes (`@Controller` + `@Get/@Post/…`, `setGlobalPrefix`, `@MessagePattern`/`@EventPattern`); Express routes (`router.get/post/…`) with their `router.use('/prefix', other)` mount chain; outgoing HTTP calls (`axios`, `fetch`, `HttpService`, `api.get`, …) with URLs from strings, templates, `+`, `urlJoin` and same-file constants.
+- Python: top-level functions, classes and methods with lines and docstrings, imports, Flask/FastAPI route decorators, `requests`/`httpx` calls.
+- YAML: Kubernetes objects (kind/name, images, hosts named in values, Ingress routes), docker-compose services, ansible plays.
+- Per repo: README first meaningful line, `package.json` name/description/dependencies, stack, entry points, branch and HEAD.
+
+**Resolution and confidence.** References are resolved when asked, across all repos of the scope: *exact* when an import was followed to a declaration; *likely* through constructor injection, a sibling package, or a class whose member wasn't found (inherited); *guess* for HTTP calls matched to a route in another repo by path (suffix match, `:param` wildcards, a bonus when a host, env var or leading path segment names the repo; more than three equally good routes → no match) and for k8s/compose names matched to repos (name, image or abbreviation such as `scdo` for `scd-orchestrator-service`; unique matches only). Repo→repo edges: `depends` (package.json, exact), `calls` (HTTP or k8s/compose env, guess), `deploys` (k8s/compose, guess). Dynamic code, DI tokens and string-built names are invisible to it.
+
+**Storage and freshness.** One compact JSON file per repo: `~/.remote-control/codemap/<first 16 hex of sha1(real path)>/index.json` (plus `root`, the path), and `codemap/workspaces.json`. Updates are incremental: a file is parsed again only when its mtime or size changed; deleted files are dropped; the index format version is part of the schema (a newer extractor rebuilds). Indexes of folders that no longer exist are deleted 30 s after the daemon starts. A query first checks each repo of its scope for changed files (one `git ls-files` + one `lstat` per file, at most every 10 s per repo) and re-indexes them within 1.5 s; what doesn't fit is finished by the background worker and the answer says it is still updating. Building runs in the background, one repo at a time, yielding to the event loop every 25 ms; it never blocks a session start. Loaded indexes are dropped from memory after 10 minutes unused.
+
+**When.** Every session start or resume (its folder; a worktree's own checkout), `knowledgeRebuild` (every known project, in the background, even though the rebuild itself needs the graph on), and `code_index`.
+
+**Tools.** rc's MCP server (`/mcp`, `rc-notes`) gives every session that can reach it these tools, whether or not the knowledge graph is on. `path` arguments are absolute, `~/…` or relative to the session folder (default: the session folder). Answers are short text (≤ 6,000 characters, cut at a line with a note), end with a freshness line (`[Code map: 19 of 19 repos indexed, up to date with the files on disk.]`), and when the map has nothing say "Not in the code map — use Grep/Read."
+
+| tool | arguments | answer |
+|---|---|---|
+| `code_overview` | path? | A workspace: each repo's purpose, stack, files/symbols/endpoints, entry points and branch, then the connections (`A → B (package / HTTP ×n / k8s env) [guess]`; a package used by 4+ repos listed once). One repo (or a session inside one): folders, most imported files, endpoints by path, what it uses from each sibling (top symbols), its HTTP calls out, who uses it and calls it. |
+| `code_find` | query, kind? (`class`, `interface`, `type`, `enum`, `function`, `method`, `const`, `k8s`, `compose`, `playbook`, `endpoint`, `file`, `repo`), repo?, path? | Up to 20 matches, best first: exact name, prefix, every word (camelCase/kebab/snake aware), squashed substring; then weak matches by folder name or doc comment. Exported symbols and the session's repo rank higher, tests lower. Each: kind, name, `path:line`, signature. |
+| `code_symbol` | name? or id? (`path#Name`), path? | Kind, location and line range, signature, doc, the routes it handles, members (classes), a code excerpt when ≤ 15 lines, who uses it (≤ 15, across repos), what it uses, its HTTP calls, each with `[likely]`/`[guess]` when not exact; other symbols with the same name. |
+| `code_file` | file, path? | Outline (symbols with line ranges), routes, HTTP calls (with matched routes), imported files and packages, files that import it. |
+| `code_endpoints` | repo?, query?, path? | Routes per repo with full paths and handlers (≤ 60) and the code in other repos that calls each (≤ 3, guesses). |
+| `code_index` | path | Indexes a repo or workspace folder inside the home folder (waits up to 60 s, the rest continues in the background): `Indexed N repos in <folder>: files, symbols, endpoints (s)`. Outside home, home itself, or no repos → error. |
+
+**Steering.** When the session's folder has a code map and the session can reach rc's tools, one line is added to its project memory (Claude: the system prompt append; other CLIs: the hidden first-prompt context): "This project has an rc code map (N repos). Use code_overview / code_find / code_symbol / code_file / code_endpoints first …; fall back to Grep/Read when the map has no answer or says it is unsure." The tool descriptions say the same.
+
+**Phone.** `knowledgeGraph {repos: true}` adds, for every known project folder with a map (and only `project`'s with `project`), one `repo` node per indexed repo — `id: "repo:<real path>"`, `label` the folder name, `summary` "purpose · stack · N files, M endpoints", `project` the workspace's (or repo's) folder name, `cwd`/`path` the repo — and `depends`/`calls`/`deploys` edges between them, plus `contains` from a repo to the `code` nodes inside it. They are computed per request: never stored in `graph.json` or exported to the vault. Symbols stay out of the phone graph.
+
+## Containers (feature `containers`)
+
+The daemon drives the `docker` CLI (JSON output, no shell, no polling of its own): the phone asks `containerList` when Home or
+the Containers page shows and every ~5 s while the page is open. Actions reply with the fresh list.
+
+```
+DockerState    { state: "ok"|"not_running"|"not_installed", version?: string /* server version, state ok */, message?: string, compose: bool /* compose plugin present */ }
+Container      { id /* 12 hex */, name, image, state: "running"|"restarting"|"paused"|"exited"|"created"|"dead"|"removing",
+                 status /* docker's text, e.g. "Up 10 days (healthy)" */, health?: "healthy"|"unhealthy"|"starting", exitCode?: int,
+                 restarts: int, ports: Port[], createdAt, startedAt?, finishedAt? /* ISO; absent when never */,
+                 project?: string /* compose project */, service?: string, rcProject?: string /* label rc.project */, rcMade: bool,
+                 kind?: "postgres"|"redis"|"mysql"|"mongo" /* recognised database image: Connect and connection strings */ }
+Port           { ip: string /* "127.0.0.1", "0.0.0.0", "::" */, hostPort: int, containerPort: int, proto: "tcp"|"udp" }
+ComposeProject { name, status /* docker's, e.g. "running(2), exited(1)" */, configFiles: string[], workingDir?: string, running: int, total: int }
+ContainerJob   { jobId, kind: "create"|"pull"|"compose", title, state: "running"|"done"|"failed", line?: string /* last progress line */,
+                 message?: string /* result or error, readable */, containerId?: string, project?: string, startedAt, endedAt? }
+```
+
+`Container.project`/`service` come from the compose labels; a project's services are the containers with that `project`.
+
+| type | fields | ok result |
+|---|---|---|
+| `containerList` | — | `{docker: DockerState, containers: Container[], projects: ComposeProject[]}` — running first, then by last start/finish, newest first. Docker not ok → empty lists (never an error) |
+| `containerAction` | containerId (name or id), action: `start`\|`stop`\|`restart` | same as `containerList` |
+| `containerInspect` | containerId | `{info: ContainerInfo}` |
+| `containerReveal` | containerId, name (env var name) | `{value}` — one masked env value |
+| `containerConnection` | containerId | `{url}` — e.g. `postgresql://app:<pw>@127.0.0.1:5432/app`; not a recognised database or no published port → `bad_request` |
+| `containerStats` | containerId | `{stats: {cpu: number /* % of one CPU */, memBytes, memLimitBytes, netInBytes, netOutBytes, volumeBytes?: number}}` — `volumeBytes` sums the container's volumes (from `docker system df -v`, cached 60 s) |
+| `containerShell` | containerId, connect?: bool, cols, rows | `{terminal: TermInfo}` — an rc terminal in the home folder running `docker exec -it <id> sh -c '…bash or sh…'`; `connect: true` runs the database client instead (`psql`, `redis-cli`, `mysql`, `mongosh`, credentials read inside the container). Open it with the terminal screen; counts towards the 8-terminal limit |
+| `containerRemove` | containerId, confirm (must equal the container's name), deleteData?: bool | `{volumesRemoved: string[], volumesKept: {name, reason}[], ...containerList}` — `docker rm -f`; with `deleteData` also `docker volume rm` of each volume it mounted (one still used elsewhere is reported in `volumesKept`). Wrong `confirm` → `bad_request` |
+| `containerPull` | containerId | `{jobId}` — pulls the container's image (job kind `pull`); the result says whether a newer image arrived. The container is not re-created |
+| `containerTemplates` | — | `{templates: {id: "postgres"\|"redis"\|"mysql"\|"mongo"\|"custom"\|"compose", label, image?, port?: int, dataPath?, password: bool}[]}` |
+| `containerPortFree` | port | `{free: bool, suggestion?: int}` — free = nothing listens on it and no container publishes it; `suggestion` is the next free port when taken |
+| `composeFiles` | cwd (a known project folder) | `{files: string[]}` — compose files in it (paths relative to `cwd`, up to 2 folders deep) |
+| `containerCreate` | template, name, hostPort, cwd? (known project folder → label `rc.project`), keepData: bool, reachable: bool, image? + containerPort? + dataPath? + env?: {name, value}[] (custom), composeFile? (compose: relative to `cwd`), dryRun?: bool | `{jobId}`, or with `dryRun` `{command: string}` (the `docker run` command; env shown as `-e NAME=value` with secrets as `••••••` — the real run passes env in a temporary `--env-file`). Name taken → `conflict`; bad fields → `bad_request`. Compose needs `cwd` + `composeFile`, ignores the other fields and runs `docker compose -f <file> up -d` |
+| `containerJob` | jobId | `{job: ContainerJob}`; unknown or expired (30 min after it ended) → `not_found` |
+| `composeAction` | project, action: `up`\|`down`\|`restart`\|`pull` | `{jobId}` (job kind `compose`). `down` never removes volumes |
+| `composeInfo` | project | `{project: ComposeProject, problems: {service, containerId, state, restarts, exitCode?, lines: string[] /* ≤ 3 */}[]}` — services that are restarting, unhealthy or exited non-zero, with their error-looking log lines |
+| `containerLogs` | containerId \| project, tail? (default 200 / 100, max 1000) | `{streamId}` — starts a log stream; at most 4 at once → `conflict` |
+| `containerLogsStop` | streamId | — |
+| `dockerStart` | cols?, rows? | `{terminal?: TermInfo}` — Linux: an rc terminal running `sudo systemctl start docker` (type the password there); macOS: `open -a Docker`; Windows (and WSL with Docker Desktop): starts Docker Desktop. Ask `containerList` again after a few seconds |
+
+```
+ContainerInfo { ...Container, cmd?: string, restartPolicy: string /* "no", "unless-stopped", … */,
+                mounts: {type: "volume"|"bind"|"tmpfs", name?: string, source?: string, destination, sizeBytes?: number}[],
+                env: {name, value?: string, masked: bool}[] /* masked = name contains PASSWORD, SECRET, TOKEN or KEY; value then absent */ }
+```
+
+Events (sessionId null, `seq: 0`):
+- `container_job {job: ContainerJob}` — to every phone, on start, on progress (at most every 500 ms) and at the end.
+- `container_logs {streamId, lines: {t?: string /* ISO time from docker */, src?: string /* compose service */, text, err?: true /* stderr */}[]}` — only to the phone that opened the stream, batched.
+- `container_logs_end {streamId, reason: "stopped"|"exited"|"idle"|"error", message?}` — the stream is over. It stops on `containerLogsStop`, when that phone disconnects, when docker exits (container removed), and after 10 minutes without output (`idle`).
+
+Errors: Docker not installed or not running → `unsupported` with a readable message; docker itself failing → `cli_error` with docker's first error line; unknown container → `not_found`. Every name, id, image, port and env name is checked against a strict pattern (`bad_request`); env values are passed in a temporary `--env-file` (mode 0600 in the rc folder, deleted right after), never on the command line. New containers carry labels `rc.made=1` and `rc.project=<folder name>`, restart `unless-stopped`, publish on `127.0.0.1` unless `reachable`, and with `keepData` mount the named volume `<name>-data` at the template's data path.
+
+Templates: `postgres` (postgres:17, 5432, `/var/lib/postgresql/data`, `POSTGRES_USER=app`, `POSTGRES_DB=app`, `POSTGRES_PASSWORD`), `redis` (redis:7, 6379, `/data`, no password), `mysql` (mysql:8, 3306, `/var/lib/mysql`, `MYSQL_ROOT_PASSWORD`, `MYSQL_DATABASE=app`), `mongo` (mongo:8, 27017, `/data/db`, `MONGO_INITDB_ROOT_USERNAME=app`, `MONGO_INITDB_ROOT_PASSWORD`). Passwords are generated by the daemon (18 random bytes, base64url).

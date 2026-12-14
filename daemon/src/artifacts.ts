@@ -76,6 +76,15 @@ export function newVersion(cwd: string, o: { id?: string; title: string; kind: A
   return { meta: m, version, dir, ...(prevN ? { prev: safeDir(cwd, m.id, prevN) } : {}) };
 }
 
+/** Undo a [newVersion] whose files could not be written: its folder goes, and the design too if it has no other version. */
+export function dropVersion(cwd: string, id: string, version: number): void {
+  const m = readMeta(cwd, id);
+  m.versions = m.versions.filter((v) => v !== version);
+  if (!m.versions.length) { deleteArtifact(cwd, id); return; }
+  rmSync(safeDir(cwd, id, version), { recursive: true, force: true });
+  writeMeta(cwd, m);
+}
+
 export function attachSession(cwd: string, id: string, sessionId: string) { const m = readMeta(cwd, id); m.sessionId = sessionId; writeMeta(cwd, m); }
 
 /** All files of one version as base64, for the phone's offline copy. Refuses versions over 5 MB. */

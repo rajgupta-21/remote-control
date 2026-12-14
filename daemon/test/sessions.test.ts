@@ -454,3 +454,26 @@ test('personal notes: a command that does not touch them still follows the polic
   assert.equal(resolved.reason, undefined);
   m.end(s.id);
 });
+
+test('boardTools: false reaches serverFor on create and on revive; other sessions ask with board tools on', async () => {
+  process.env.FAKE_MCP = '1';
+  process.env.FAKE_LOAD = '1';
+  try {
+    const m = new SessionManager({ adapters: [fakeAdapter], dir: tempDir('rc-sess-'), idleMs: 50 });
+    managers.push(m);
+    const cwd = tempDir('rc-cwd-');
+    const asked: [string, unknown][] = [];
+    m.setMcp({ serverFor: (key, _dir, o) => { asked.push([key, o?.boardTools]); return []; }, forget: () => {} });
+    const internal = await m.create({ cwd, cli: 'fake', askBefore: 'risky', prompt: 'echo a', boardTools: false });
+    await until(() => m.get(internal.id)!.state === 'idle' && !(m as any).sessions.get(internal.id).agent);
+    await m.prompt(internal.id, 'echo c'); // revive: loadSession asks for servers again
+    const normal = await m.create({ cwd, cli: 'fake', askBefore: 'risky', prompt: 'echo b' });
+    await until(() => asked.filter(([k]) => k === internal.id).length === 2);
+    assert.deepEqual(asked.filter(([k]) => k === internal.id).map(([, b]) => b), [false, false]);
+    assert.deepEqual(asked.filter(([k]) => k === normal.id).map(([, b]) => b), [true]);
+    m.end(internal.id); m.end(normal.id);
+  } finally {
+    delete process.env.FAKE_MCP;
+    delete process.env.FAKE_LOAD;
+  }
+});

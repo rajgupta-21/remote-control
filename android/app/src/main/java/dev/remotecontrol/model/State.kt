@@ -88,6 +88,15 @@ sealed interface Item {
     data class PlanItem(override val id: String, val entries: List<PlanEntry>) : Item
     data class Notice(override val id: String, val text: String, val error: Boolean) : Item
 
+    /** "Remembered N things about this project" at the top of the chat; tap for the list. */
+    data class Memory(override val id: String, val items: List<dev.remotecontrol.model.MemoryEntry>) : Item
+
+    /** "Usage limit — resets at 14:30" (local time, formatted when shown). */
+    data class Limit(override val id: String, val cli: String, val resetsAt: String) : Item
+
+    /** "Claude reached its limit — continued with Kiro"; tap to open [sessionId]. */
+    data class Failover(override val id: String, val from: String, val to: String, val sessionId: String) : Item
+
     /**
      * End of a turn that used tools: what it did at a glance. [files] were edited (relative paths), [added]/[removed]
      * are lines, [testsPassed] is null when no test command ran, [costUsd] is this turn's cost (null if unknown).
@@ -107,8 +116,13 @@ sealed interface Item {
 
 data class PlanEntry(val content: String, val status: String)
 
-data class ContextUse(val used: Long, val size: Long) {
-    val fraction: Float get() = if (size <= 0) 0f else (used.toFloat() / size).coerceIn(0f, 1f)
+/** Context window use: tokens ([used] of [size], Claude) or only a percent ([pct], Kiro). */
+data class ContextUse(val used: Long? = null, val size: Long? = null, val pct: Float? = null) {
+    val fraction: Float get() = when {
+        used != null && size != null && size > 0 -> (used.toFloat() / size).coerceIn(0f, 1f)
+        pct != null -> (pct / 100f).coerceIn(0f, 1f)
+        else -> 0f
+    }
 }
 
 data class AgentNode(

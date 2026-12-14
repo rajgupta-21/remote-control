@@ -4,6 +4,10 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.onAllNodesWithTag
+import org.junit.Assert.assertTrue
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.assertCountEquals
@@ -115,6 +119,20 @@ class SettingsScreenTest {
             SettingsScreen(st, NotifyPrefs(), Appearance(), AskBefore.risky, onPair = {}, onNavigate = {}, onNotify = {}, onAppearance = {}, onAskDefault = {},
                 updateSheet = { androidx.compose.material3.Text("update sheet open") }, onUpdateClosed = {})
         }
+    }
+
+    /** Containers' one entry point: Settings → Computer, only when the computer's rc offers it. */
+    @Test fun containersRowOnlyWithTheFeature() {
+        var opened = false
+        var features by androidx.compose.runtime.mutableStateOf(emptyList<String>())
+        rule.smallPhone {
+            val st = state(true).let { it.copy(machine = it.machine!!.copy(features = features)) }
+            SettingsScreen(st, NotifyPrefs(), Appearance(), AskBefore.risky, onPair = {}, onNavigate = {}, onNotify = {}, onAppearance = {}, onAskDefault = {}, onContainers = { opened = true })
+        }
+        rule.onAllNodesWithTag("containers-entry").assertCountEquals(0)
+        rule.runOnIdle { features = listOf(dev.remotecontrol.model.Feature.CONTAINERS) }
+        rule.onNodeWithTag("containers-entry").performClick()
+        assertTrue(opened)
     }
 
     @Test fun softwareHiddenOnOlderDaemon() {

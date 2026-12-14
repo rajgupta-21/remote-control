@@ -1,4 +1,5 @@
 import { createServer, type Server } from 'node:http';
+import { spawn } from 'node:child_process';
 import { timingSafeEqual } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
 import { basename, join, resolve as resolvePath, sep as pathSep } from 'node:path';
@@ -33,16 +34,20 @@ import { needsTailwind, tailwindScript, vendorTailwind } from './vendor.ts';
 import { artifactsRoot, attachSession, deleteArtifact, designPrompt, designTokens, listArtifacts, newVersion, readVersion, serveVersion, type ArtifactKind } from './artifacts.ts';
 import { listScripts } from './scripts.ts';
 import { DevServerPoller, listListeners, cwdOf, parentOf } from './ports.ts';
-import { CLAUDE_BIN, KNOWLEDGE_AI_TIMEOUT_MS, WEBHOOK_MAX_BODY, ACTIVE_STATES, FEATURES, LID_TIMEOUT_CHOICES, UPDATE_CHECK_EVERY_MS, UPDATE_RESTART_DELAY_MS, NOTICE_REF_MAX, NOTICE_TEXT_MAX, NOTICE_TITLE_MAX, NOTICE_TOPICS, PORTS_POLL_MS, SHARE_TUNNEL_TIMEOUT_MS, SHARE_DNS_WAIT_MS, SHARE_CREATE_BUDGET_MS } from './constants/index.ts';
+import { BOARD_FOLDERS_FILE, CLAUDE_BIN, KNOWLEDGE_AI_TIMEOUT_MS, TITLE_AI_TIMEOUT_MS, WEBHOOK_MAX_BODY, ACTIVE_STATES, FEATURES, LID_TIMEOUT_CHOICES, UPDATE_CHECK_EVERY_MS, UPDATE_RESTART_DELAY_MS, NOTICE_REF_MAX, NOTICE_TEXT_MAX, NOTICE_TITLE_MAX, NOTICE_TOPICS, PORTS_POLL_MS, SHARE_TUNNEL_TIMEOUT_MS, SHARE_DNS_WAIT_MS, SHARE_CREATE_BUDGET_MS } from './constants/index.ts';
 import { daemonVersion, DAEMON_DIR } from './version.ts';
 import { clip } from './text.ts';
 import { recapItems } from './recap.ts';
 import { Boards, commentsPrompt } from './boards.ts';
+import { BoardFolders } from './boardfolders.ts';
+import { storePath } from './store.ts';
 import { boardPage, ghIssue } from './boardweb.ts';
 import { BoardShares } from './boardshare.ts';
 import { BoardAi, exportSite } from './boardai.ts';
-import { Knowledge, type KnowledgeDeps } from './knowledge.ts';
-import { MCP_PATH, NotesMcp } from './notesmcp.ts';
+import { Knowledge, mergeRepos, type KnowledgeDeps } from './knowledge.ts';
+import { MCP_PATH, NotesMcp, boardHome } from './notesmcp.ts';
+import { projectMemory, withLine } from './memory.ts';
+import { CodeMap, type CodeMapDeps } from './codemap/index.ts';
 import { oneShot } from './adapters/oneshot.ts';
 import { tmpdir } from 'node:os';
 import { Updater, healthCheck, restartable, runIn, type UpdateProgress } from './update.ts';
@@ -53,6 +58,7 @@ import { sessionHost } from './schedulehost.ts';
 import { PreviewManager, cloudflaredTunnel, waitForDns, publicResolve, tcpListening } from './preview.ts';
 import { findCloudflared } from './tunnel.ts';
 import { rcHome } from './config.ts';
+import { Containers, realRun, realStream, type ContainerJob, type DockerRun, type DockerStream } from './containers.ts';
 import { whichBin } from './tunnel.ts';
 import type { CliAdapter, CliInfo, Config, Machine, Notice, OsKind, TunnelStatus } from './types/index.ts';
 import { AuthGuard, clientIp } from './authguard.ts';
@@ -75,6 +81,8 @@ export { RcError };
 export type ServerDeps = {
   config: Config; sessions: SessionManager; awake: Awake; adapters: CliAdapter[]; os: OsKind; tunnel: () => TunnelStatus;
   terminals?: TerminalManager; ports?: DevServerPoller; previews?: PreviewManager;
+  /** Where folders with boards are remembered; default `~/.remote-control/board-folders.json`. */
+  boardFolders?: BoardFolders;
   /** Builds the updater; default: the real git checkout this daemon runs from. */
   updater?: (progress: (p: UpdateProgress) => void) => Pick<Updater, 'check' | 'apply'> & Partial<Pick<Updater, 'checkAndNotify'>>;
   /** Called after a successful update: stop and exit so the service starts the new code. */
@@ -87,8 +95,13 @@ export type ServerDeps = {
   boardShares?: BoardShares;
   /** Overrides for the knowledge graph (tests: a stubbed `ai`, temp folders). */
   knowledge?: Partial<KnowledgeDeps>;
+  /** Overrides for the code map (tests: temp folders). */
+  codeMap?: CodeMapDeps;
+  /** The docker CLI (tests: fakes; never real docker). */
+  docker?: { run: DockerRun; stream: DockerStream; portFree?: (port: number) => Promise<boolean> };
 };
-export type Handler = (msg: any, ctx: ServerDeps) => Promise<object | void>;
+/** [ws] is the phone that sent the request (log streams belong to it). */
+export type Handler = (msg: any, ctx: ServerDeps, ws?: WebSocket) => Promise<object | void>;
 
 function codeOf(e: any): string {
   if (e instanceof RcError) return e.code;
@@ -121,12 +134,16 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
 
   const stats = new StatsSampler(deps.os);
   const version = daemonVersion(); // read at start: the code on disk may change later, the running code does not
-  async function machine(): Promise<Machine> {
+  async function detectClis(): Promise<CliInfo[]> {
     if (!cliCache || Date.now() - cliCache.at > CLI_DETECT_CACHE_MS) {
       cliCache = { at: Date.now(), list: await Promise.all(adapters.map((a) => a.detect())) };
     }
+    return cliCache.list;
+  }
+  async function machine(): Promise<Machine> {
+    const clis = await detectClis();
     const alarm = guard.alarm();
-    return { id: config.machineId, name: config.name, os: deps.os, clis: cliCache.list, awake: awake.status(), tunnel: deps.tunnel(), devServers: ports.current, stats: stats.sample(), features: schedulerError ? FEATURES.filter((f) => f !== 'schedules' && f !== 'webhooks') : FEATURES, version, ...(!schedulerError && scheduler.nextRun() ? { nextRun: scheduler.nextRun() } : {}), ...(alarm ? { alarm } : {}) };
+    return { id: config.machineId, name: config.name, os: deps.os, clis, awake: awake.status(), tunnel: deps.tunnel(), devServers: ports.current, stats: stats.sample(), features: schedulerError ? FEATURES.filter((f) => f !== 'schedules' && f !== 'webhooks') : FEATURES, version, ...(!schedulerError && scheduler.nextRun() ? { nextRun: scheduler.nextRun() } : {}), ...(alarm ? { alarm } : {}) };
   }
 
   const send = (ws: WebSocket, obj: object) => {
@@ -151,17 +168,25 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
   const knownProjects = (): string[] => [...new Set([...config.recentProjects, ...sessions.list().map((x) => x.cwd)]
     .flatMap((k) => { try { return [realpathSync(k)]; } catch { return []; } }))];
   /** `{all: true}`: run [one] for every known project and tag each item with its folder, newest first. */
-  const acrossProjects = <T extends { updatedAt: string }>(one: (cwd: string) => T[]) =>
-    knownProjects().flatMap((cwd) => { try { return one(cwd).map((x) => ({ ...x, cwd, project: basename(cwd) })); } catch { return []; } })
+  /** Every folder that has boards, wherever it is (see boardfolders.ts); seeded once from the known projects. */
+  const boardFolders = deps.boardFolders ?? new BoardFolders(storePath(BOARD_FOLDERS_FILE));
+  boardFolders.seed(knownProjects());
+  /** Known projects plus every folder with boards: where board lists look and board requests may point. */
+  const boardProjects = (): string[] => [...new Set([...knownProjects(), ...boardFolders.list()])];
+  const acrossProjects = <T extends { updatedAt: string }>(one: (cwd: string) => T[], folders: () => string[] = knownProjects) =>
+    folders().flatMap((cwd) => { try { return one(cwd).map((x) => ({ ...x, cwd, project: basename(cwd) })); } catch { return []; } })
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  const projectCwd = (m: any): string => {
+  /** [boards]: board and design requests may also point at any folder with boards, not only known projects. */
+  const projectCwd = (m: any, boards = false): string => {
     if (m.sessionId) return sess(m).cwd;
     let cwd: string;
     try { cwd = realpathSync(resolvePath(String(m.cwd ?? ''))); } catch { throw new BadRequest('project folder not found'); }
     const known = [...config.recentProjects, ...sessions.list().map((x) => x.cwd)].flatMap((k) => { try { return [realpathSync(k)]; } catch { return []; } });
+    if (boards) known.push(...boardFolders.list());
     if (!known.some((k) => cwd === k || cwd.startsWith(k + pathSep))) throw new BadRequest('terminals can only open in a known project folder');
     return cwd;
   };
+  const boardCwd = (m: any): string => projectCwd(m, true);
   const ports = deps.ports ?? new DevServerPoller({
     list: () => listListeners(deps.os), cwdOf: (pid) => cwdOf(pid, deps.os),
     projects: () => [...config.recentProjects, ...sessions.list().map((x) => x.cwd)],
@@ -263,7 +288,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
       sessionId = live.id;
       const p = sessions.prompt(sessionId, prompt, []); p.catch(() => {});
     } else {
-      const s = await sessions.create({ cwd, cli, askBefore: 'risky', prompt });
+      const s = await sessions.create({ cwd, cli, askBefore: 'risky', prompt, boardTools: false });
       sessionId = s.id;
     }
     attachSession(cwd, v.meta.id, sessionId);
@@ -271,7 +296,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
   };
 
   // ---- boards ----
-  const boardsOf = (m: any) => new Boards(projectCwd(m));
+  const boardsOf = (m: any) => new Boards(boardCwd(m));
   const toPhones = (kind: string, body: object) => broadcast({ type: 'event', sessionId: null, seq: 0, event: { kind, ...body } });
   const boardShares = deps.boardShares ?? new BoardShares({
     // Kept under SHARE_CREATE_BUDGET_MS in all, so the phone (60 s timeout) always hears back. A link whose name has not
@@ -310,7 +335,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
   const boardAi = new BoardAi({
     runs,
     host: {
-      start: async (o) => (await sessions.create({ cwd: o.cwd, cli: o.cli, askBefore: o.askBefore, title: o.title, prompt: o.prompt, ...(o.image ? { attachments: [{ kind: 'image', mime: o.image.mime, dataB64: o.image.dataB64 }] } : {}) })).id,
+      start: async (o) => (await sessions.create({ cwd: o.cwd, cli: o.cli, askBefore: o.askBefore, title: o.title, prompt: o.prompt, boardTools: false, ...(o.image ? { attachments: [{ kind: 'image', mime: o.image.mime, dataB64: o.image.dataB64 }] } : {}) })).id,
       turnEnded,
       startDesign: (cwd, m) => startDesign(cwd, m),
       cancel: (id) => { try { sessions.cancel(id); } catch { /* already gone */ } },
@@ -337,20 +362,53 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
   const onKnowledgeEvent = (sid: string, _seq: number, ev: any) => knowledge.onSessionEvent(sid, ev);
   sessions.on('event', onKnowledgeEvent);
   knowledge.start();
+  // The code map: a local index of the code in each session's repo or workspace, for the AI's code_* tools. It needs
+  // no model and only reads the user's folders, so it isn't tied to the knowledge graph's settings.
+  const codeMap = new CodeMap(deps.codeMap);
+  codeMap.start();
   // Note tools for sessions, served at /mcp on this port (known once listening; sessions start only after that).
   let httpPort = 0;
-  const notesMcp = new NotesMcp(knowledge, () => httpPort);
+  const notesMcp = new NotesMcp(knowledge, () => httpPort, {
+    folders: boardProjects,
+    changed: (cwd, boardId, version) => changedIn(cwd)(boardId, version),
+    added: (cwd) => boardFolders.add(cwd),
+    agentOf: (key) => sessions.get(key)?.cli,
+  }, codeMap);
   sessions.setMcp(notesMcp);
   sessions.setPersonalDirs(() => knowledge.personalDirs());
+  // Every new session starts knowing the project (local files only, no model call); a usage limit may hand its task
+  // to another CLI that is installed and logged in.
+  // A session starting is also when its folder's code map is built or brought up to date (in the background); the
+  // session is told about the map only when one exists and it can reach the code_* tools.
+  sessions.setMemory(({ cwd, cli, prompt, tools }) => {
+    const home = boardHome(cwd); // a worktree's memory is its main repo's
+    codeMap.touch(cwd); // the worktree's own code, though
+    const mem = projectMemory({ cwd: home, cli, notes: knowledge.memoryItems(prompt, basename(home)) });
+    return withLine(mem, tools ? codeMap.steering(cwd) : '');
+  });
+  sessions.setClis(detectClis);
+  // Unnamed sessions get a short title from their first prompt: one tool-less Claude call, run outside the project.
+  sessions.setTitler(claudeAdapter
+    ? (prompt) => oneShot(CLAUDE_BIN, ['-p', '--output-format', 'text', '--no-session-persistence', ...(process.platform === 'win32' ? [] : ['--tools', ''])], tmpdir(), prompt, TITLE_AI_TIMEOUT_MS)
+    : undefined);
   const knowledgeHandlers: Record<string, Handler> = {
     knowledgeSettings: async () => ({ settings: knowledge.settings() }),
     knowledgeSetSettings: async (m) => ({ settings: knowledge.setSettings(m.patch) }),
-    knowledgeGraph: async (m) => knowledge.graph(typeof m.project === 'string' && m.project ? m.project : undefined, m.notes === true),
+    knowledgeGraph: async (m) => {
+      const project = typeof m.project === 'string' && m.project ? m.project : undefined;
+      const g = knowledge.graph(project, m.notes === true);
+      // `repos` (feature codeMap): the repos of mapped projects and how they connect; never sent to older apps
+      return m.repos === true ? mergeRepos(g, codeMap.graph(knownProjects(), project)) : g;
+    },
     knowledgeAddSession: async (m) => ({ jobId: await knowledge.addSession(String(m.sessionId ?? ''), m.commit === true) }),
     knowledgeJob: async (m) => knowledge.job(String(m.jobId ?? '')),
     knowledgeCommit: async (m) => knowledge.commit(String(m.jobId ?? '')),
     knowledgeDiscard: async (m) => { knowledge.discard(String(m.jobId ?? '')); },
-    knowledgeRebuild: async () => ({ jobId: knowledge.rebuild() }),
+    knowledgeRebuild: async () => {
+      const jobId = knowledge.rebuild();
+      for (const p of knownProjects()) codeMap.touch(p); // the code maps too, in the background
+      return { jobId };
+    },
     knowledgeDelete: async () => { knowledge.deleteGraph(); },
     // written notes (feature `notes`); every one is refused while the knowledge graph is off, and the phone always acts as the user
     notesProjects: async () => knowledge.notes.projects(),
@@ -369,20 +427,71 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     noteDraft: async (m) => knowledge.notes.draft({ project: String(m.project ?? ''), title: String(m.title ?? ''), body: String(m.body ?? ''), prompt: String(m.prompt ?? '') }),
   };
 
+  // ---- containers ----
+  const containers = new Containers({ run: deps.docker?.run ?? realRun, stream: deps.docker?.stream ?? realStream, home: rcHome, ...(deps.docker?.portFree ? { portFree: deps.docker.portFree } : {}) });
+  const onContainerJob = (job: ContainerJob) => toPhones('container_job', { job });
+  containers.on('job', onContainerJob);
+  const cid = (m: any) => String(m.containerId ?? '');
+  /** An rc terminal in the home folder (container shells and "Start Docker" aren't tied to a project). */
+  const homeTerm = (m: any, cmd: string) => terms.open({ cwd: homedir(), cmd, cols: Number(m.cols) || 80, rows: Number(m.rows) || 24 });
+  const containerHandlers: Record<string, Handler> = {
+    containerList: async () => containers.list(),
+    containerAction: async (m) => containers.action(cid(m), String(m.action ?? '')),
+    containerInspect: async (m) => ({ info: await containers.withSizes(await containers.inspect(cid(m))) }),
+    containerReveal: async (m) => ({ value: await containers.reveal(cid(m), String(m.name ?? '')) }),
+    containerConnection: async (m) => ({ url: await containers.connection(cid(m)) }),
+    containerStats: async (m) => ({ stats: await containers.stats(cid(m)) }),
+    containerShell: async (m) => ({ terminal: homeTerm(m, await containers.shellCommand(cid(m), m.connect === true)) }),
+    containerRemove: async (m) => containers.remove(cid(m), String(m.confirm ?? ''), m.deleteData === true),
+    containerPull: async (m) => containers.pull(cid(m)),
+    containerTemplates: async () => ({ templates: containers.templates() }),
+    containerPortFree: async (m) => containers.portFree(Number(m.port)),
+    composeFiles: async (m) => ({ files: containers.composeFiles(projectCwd({ cwd: m.cwd })) }),
+    containerCreate: async (m) => {
+      const cwd = m.cwd ? projectCwd({ cwd: m.cwd }) : undefined; // only known project folders, like terminals
+      return containers.create({
+        template: String(m.template ?? ''), name: m.name, hostPort: m.hostPort, keepData: m.keepData === true, reachable: m.reachable === true,
+        image: m.image, containerPort: m.containerPort, dataPath: m.dataPath, env: m.env, composeFile: m.composeFile,
+        ...(cwd ? { cwd, project: basename(cwd) } : {}),
+      }, m.dryRun === true);
+    },
+    containerJob: async (m) => ({ job: containers.job(String(m.jobId ?? '')) }),
+    composeAction: async (m) => containers.compose(String(m.project ?? ''), String(m.action ?? '')),
+    composeInfo: async (m) => containers.composeInfo(String(m.project ?? '')),
+    containerLogs: async (m, _ctx, ws) => {
+      if (!ws) throw new BadRequest('log streams need a phone connection');
+      const streamId = await containers.logs(ws, { containerId: m.containerId ? String(m.containerId) : undefined, project: m.project ? String(m.project) : undefined, tail: Number(m.tail) || undefined },
+        (event) => send(ws, { type: 'event', sessionId: null, seq: 0, event }));
+      return { streamId };
+    },
+    containerLogsStop: async (m) => containers.stopLogs(String(m.streamId ?? '')),
+    dockerStart: async (m) => {
+      const plan = containers.startPlan(deps.os);
+      if (plan.terminal) return { terminal: homeTerm(m, plan.terminal) };
+      const [file, args] = plan.exec!;
+      await new Promise<void>((resolve, reject) => {
+        const c = spawn(file, args, { detached: true, stdio: 'ignore' });
+        c.once('error', (e) => reject(new RcError('internal', `couldn't start Docker: ${e.message}`)));
+        c.once('spawn', () => { c.unref(); resolve(); });
+      });
+      return {};
+    },
+  };
+
   const owner = { name: config.name, role: 'owner' as const };
   const boardHandlers: Record<string, Handler> = {
-    boardList: async (m) => ({ boards: m.all === true ? acrossProjects((cwd) => new Boards(cwd).list()) : boardsOf(m).list() }),
-    boardCreate: async (m) => { const board = boardsOf(m).create(String(m.title ?? '')); changedIn(projectCwd(m))(board.id, board.version); return { board }; },
-    boardDelete: async (m) => { boardsOf(m).delete(String(m.boardId)); changedIn(projectCwd(m))(String(m.boardId)); },
+    boardList: async (m) => ({ boards: m.all === true ? acrossProjects((cwd) => new Boards(cwd).list(), boardProjects) : boardsOf(m).list() }),
+    boardCreate: async (m) => { const cwd = boardCwd(m); const board = new Boards(cwd).create(String(m.title ?? '')); boardFolders.add(cwd); changedIn(cwd)(board.id, board.version); return { board }; },
+    boardDelete: async (m) => { boardsOf(m).delete(String(m.boardId)); changedIn(boardCwd(m))(String(m.boardId)); },
     boardGet: async (m) => boardsOf(m).get(String(m.boardId)),
-    boardApply: async (m) => { const board = boardsOf(m).apply(String(m.boardId), m.ops); changedIn(projectCwd(m))(board.id, board.version); return { board }; },
+    boardApply: async (m) => { const board = boardsOf(m).apply(String(m.boardId), m.ops); changedIn(boardCwd(m))(board.id, board.version); return { board }; },
     boardHistory: async (m) => ({ versions: boardsOf(m).history(String(m.boardId)) }),
-    boardRestore: async (m) => { const board = boardsOf(m).restore(String(m.boardId), Number(m.version)); changedIn(projectCwd(m))(board.id, board.version); return { board }; },
-    commentAdd: async (m) => { const comment = boardsOf(m).addComment(String(m.boardId), { frameId: String(m.frameId), anchor: m.anchor, text: String(m.text ?? ''), author: owner, voice: m.voice === true }); changedIn(projectCwd(m))(String(m.boardId)); return { comment }; },
-    commentReply: async (m) => { const comment = boardsOf(m).reply(String(m.boardId), String(m.commentId), String(m.text ?? ''), owner); changedIn(projectCwd(m))(String(m.boardId)); return { comment }; },
-    commentResolve: async (m) => { const comment = boardsOf(m).resolve(String(m.boardId), String(m.commentId), m.resolved === true); changedIn(projectCwd(m))(String(m.boardId)); return { comment }; },
+    boardRestore: async (m) => { const board = boardsOf(m).restore(String(m.boardId), Number(m.version)); changedIn(boardCwd(m))(board.id, board.version); return { board }; },
+    commentAdd: async (m) => { const comment = boardsOf(m).addComment(String(m.boardId), { frameId: String(m.frameId), anchor: m.anchor, text: String(m.text ?? ''), author: owner, voice: m.voice === true }); changedIn(boardCwd(m))(String(m.boardId)); return { comment }; },
+    commentReply: async (m) => { const comment = boardsOf(m).reply(String(m.boardId), String(m.commentId), String(m.text ?? ''), owner); changedIn(boardCwd(m))(String(m.boardId)); return { comment }; },
+    commentResolve: async (m) => { const comment = boardsOf(m).resolve(String(m.boardId), String(m.commentId), m.resolved === true); changedIn(boardCwd(m))(String(m.boardId)); return { comment }; },
     commentsSend: async (m) => {
-      const cwd = projectCwd(m);
+      const cwd = boardCwd(m);
       const b = new Boards(cwd);
       const boardId = String(m.boardId);
       const frame = b.get(boardId).board.frames.find((f) => f.id === String(m.frameId));
@@ -391,11 +500,11 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
       if (!open.length) throw new BadRequest('there are no open comments on this frame');
       const r = await startDesign(cwd, { request: `Update "${frame.title}" using the review comments.`, kind: 'screen', artifactId: frame.source.artifactId, device: frame.device, cli: m.cli, notes: commentsPrompt(open) });
       const board = b.markSent(boardId, frame.id, r.version);
-      changedIn(projectCwd(m))(boardId, board.version);
+      changedIn(boardCwd(m))(boardId, board.version);
       return { ...r, sent: open.length };
     },
     commentToTask: async (m) => {
-      const cwd = projectCwd(m);
+      const cwd = boardCwd(m);
       const b = new Boards(cwd);
       const boardId = String(m.boardId);
       const { board, comments } = b.get(boardId);
@@ -408,38 +517,38 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
         const url = await ghIssue(cwd, c.text.split('\n')[0]!.slice(0, 120), body);
         comment = b.setTask(boardId, c.id, { kind: 'issue', url });
       } else if (m.kind === 'session') {
-        const s = await sessions.create({ cwd, cli: String(m.cli ?? 'claude'), askBefore: 'risky', prompt: `Design review comment to implement:\n${body}`, title: c.text.slice(0, 60) });
+        const s = await sessions.create({ cwd, cli: String(m.cli ?? 'claude'), askBefore: 'risky', prompt: `Design review comment to implement:\n${body}`, title: c.text.slice(0, 60), boardTools: false });
         comment = b.setTask(boardId, c.id, { kind: 'session', sessionId: s.id });
       } else throw new BadRequest('kind must be issue or session');
-      changedIn(projectCwd(m))(boardId);
+      changedIn(boardCwd(m))(boardId);
       return { comment };
     },
-    frameDecision: async (m) => { const r = boardsOf(m).decide(String(m.boardId), String(m.frameId), m.decision, owner.name, m.note ? String(m.note) : undefined); changedIn(projectCwd(m))(r.board.id, r.board.version); return r; },
+    frameDecision: async (m) => { const r = boardsOf(m).decide(String(m.boardId), String(m.frameId), m.decision, owner.name, m.note ? String(m.note) : undefined); changedIn(boardCwd(m))(r.board.id, r.board.version); return r; },
     boardExport: async (m) => ({ html: boardsOf(m).exportHtml(String(m.boardId)) }),
     boardPage: async () => ({ html: boardPage() }),
-    boardAi: async (m) => boardAi.run(projectCwd(m), String(m.boardId), m),
-    boardBuild: async (m) => boardAi.build(projectCwd(m), String(m.boardId), { cli: m.cli, frameIds: m.frameIds }),
+    boardAi: async (m) => boardAi.run(boardCwd(m), String(m.boardId), m),
+    boardBuild: async (m) => boardAi.build(boardCwd(m), String(m.boardId), { cli: m.cli, frameIds: m.frameIds }),
     boardAiCancel: async (m) => boardAi.cancel(String(m.jobId)),
     boardBuildCancel: async (m) => ({ dropped: boardAi.cancelQueued(String(m.boardId)) }),
     boardApplyTokens: async (m) => {
-      const cwd = projectCwd(m);
+      const cwd = boardCwd(m);
       const tokens = Object.entries(new Boards(cwd).get(String(m.boardId)).board.tokens ?? {});
       if (!tokens.length) throw new BadRequest('save some design tokens first');
-      const s = await sessions.create({ cwd, cli: String(m.cli ?? 'claude'), askBefore: 'risky', title: 'Apply design tokens',
+      const s = await sessions.create({ cwd, cli: String(m.cli ?? 'claude'), askBefore: 'risky', title: 'Apply design tokens', boardTools: false,
         prompt: `Apply these design tokens to this project's styling (its Tailwind config, CSS variables or theme file — whichever it uses). Change existing values; do not restyle anything else.\n${tokens.map(([k, v]) => `- ${k}: ${v}`).join('\n')}` });
       return { sessionId: s.id };
     },
-    boardExportSite: async (m) => ({ html: exportSite(boardPage(), projectCwd(m), String(m.boardId)) }),
+    boardExportSite: async (m) => ({ html: exportSite(boardPage(), boardCwd(m), String(m.boardId)) }),
     boardShare: async (m) => {
-      const cwd = projectCwd(m);
+      const cwd = boardCwd(m);
       const r = await boardShares.create({ cwd, boardId: String(m.boardId), role: m.role, hours: m.hours, passcode: m.passcode, suggest: m.suggest });
       return { shareId: r.shareId, url: r.url, expiresAt: r.expiresAt, ready: r.ready };
     },
     boardUnshare: async (m) => boardShares.revoke(String(m.shareId)),
-    boardShares: async (m) => ({ shares: boardShares.list({ cwd: m.cwd ? projectCwd(m) : undefined, boardId: m.boardId ? String(m.boardId) : undefined }) }),
+    boardShares: async (m) => ({ shares: boardShares.list({ cwd: m.cwd ? boardCwd(m) : undefined, boardId: m.boardId ? String(m.boardId) : undefined }) }),
     suggestions: async (m) => ({ suggestions: boardsOf(m).suggestions(String(m.boardId)) }),
     suggestionDecide: async (m) => {
-      const cwd = projectCwd(m);
+      const cwd = boardCwd(m);
       const board = new Boards(cwd).decideSuggestion(String(m.boardId), String(m.suggestionId), m.accept === true);
       if (board) changedIn(cwd)(board.id, board.version);
       return board ? { board } : {};
@@ -508,11 +617,9 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
       validateAttachments(atts, cwd);
       const title = typeof m.title === 'string' && m.title.trim() ? m.title : undefined;
       const wt = m.worktree ? await createWorktree(cwd, title || String(m.prompt ?? '') || 'session') : undefined;
-      // Memory: notes from the knowledge graph go before the first prompt (not shown in the chat), when turned on.
-      const memory = typeof m.prompt === 'string' ? knowledge.memoryFor(m.prompt, cwd) : '';
       let session;
       try {
-        session = await sessions.create({ cwd: wt?.cwd ?? cwd, cli: String(m.cli ?? 'kiro'), model: m.model, agent: m.agent, askBefore, prompt: m.prompt, title, attachments: atts, worktree: wt, ...(memory ? { context: memory } : {}) });
+        session = await sessions.create({ cwd: wt?.cwd ?? cwd, cli: String(m.cli ?? 'kiro'), model: m.model, agent: m.agent, askBefore, prompt: m.prompt, title, attachments: atts, worktree: wt });
       } catch (e) {
         if (wt) await finishWorktree(wt, 'delete').catch(() => {});
         throw e;
@@ -628,6 +735,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     listScripts: async (m) => listScripts(projectCwd(m)),
     ...boardHandlers,
     ...knowledgeHandlers,
+    ...containerHandlers,
     // ---- scheduler ----
     listSchedules: async () => sched().list(),
     saveSchedule: async (m) => {
@@ -662,11 +770,11 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     updateCheck: async () => updater.check(),
     updateApply: async (m) => updater.apply({ force: m.force === true }),
     // ---- design studio ----
-    designList: async (m) => ({ artifacts: m.all === true ? acrossProjects(listArtifacts) : listArtifacts(projectCwd(m)) }),
+    designList: async (m) => ({ artifacts: m.all === true ? acrossProjects(listArtifacts) : listArtifacts(boardCwd(m)) }),
     designStart: async (m) => startDesign(projectCwd(m), m),
     /** One version's files; a Tailwind CDN tag is swapped for a bundled copy so the phone shows it offline. */
     designGet: async (m) => {
-      const v = readVersion(projectCwd(m), String(m.artifactId), Number(m.version));
+      const v = readVersion(boardCwd(m), String(m.artifactId), Number(m.version));
       if (!needsTailwind(v.files)) return v; // no network wait for designs that don't use the CDN
       return { ...v, files: vendorTailwind(v.files, await tailwindScript({ cacheDir: rcHome(), fetch })) };
     },
@@ -781,7 +889,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
       const h = handlers[msg?.type];
       if (!h) return send(ws, { replyTo: id, ok: false, error: { code: 'bad_request', message: `unknown request ${msg?.type}` } });
       try {
-        const result = (await h(msg, deps)) ?? {};
+        const result = (await h(msg, deps, ws)) ?? {};
         send(ws, { replyTo: id, ok: true, ...result });
       } catch (e: any) {
         send(ws, { replyTo: id, ok: false, error: { code: codeOf(e), message: e?.message ?? String(e), ...(e?.extra ?? {}) } });
@@ -790,6 +898,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     const gone = () => {
       const was = clients.delete(ws);
       clearInterval(pinger); clearTimeout(helloTimer);
+      containers.stopOwner(ws); // its log streams have no one to go to
       if (was) void awake.setClients(clients.size).catch(() => {});
     };
     ws.on('close', gone);
@@ -856,11 +965,15 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
       sessions.off('event', onEvent);
       sessions.off('event', onKnowledgeEvent);
       sessions.setMcp(undefined);
+      sessions.setTitler(undefined);
       knowledge.stop();
+      codeMap.stop();
       for (const [k, f] of Object.entries(shareEvents)) boardShares.off(k, f);
       boardAi.off('done', onAiDone);
       boardAi.off('changed', onAiChanged);
       boardShares.stopAll();
+      containers.off('job', onContainerJob);
+      containers.stopAll();
       terms.off('data', onTermData);
       terms.off('exit', onTermExit);
       clearInterval(sweeper);

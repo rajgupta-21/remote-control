@@ -21,7 +21,8 @@ import java.util.Locale
 /** The documented request bodies (design spec, "Protocol"). */
 object KnowledgeBodies {
     val EMPTY = JsonObject(emptyMap())
-    fun graph(project: String?, notes: Boolean = false) = buildJsonObject { project?.let { put("project", it) }; if (notes) put("notes", true) }
+    fun graph(project: String?, notes: Boolean = false, repos: Boolean = false) =
+        buildJsonObject { project?.let { put("project", it) }; if (notes) put("notes", true); if (repos) put("repos", true) }
     fun createProject(name: String) = buildJsonObject { put("name", name) }
     fun noteId(id: String) = buildJsonObject { put("noteId", id) }
     fun rename(id: String, title: String) = buildJsonObject { put("noteId", id); put("title", title) }
@@ -45,7 +46,7 @@ fun settingsPatch(old: KSettings, new: KSettings): JsonObject {
 }
 
 fun typeLabel(type: String): String = when (type) {
-    KType.CHAT -> "Chat"; KType.CODE -> "Code"; KType.DECISION -> "Decision"; KType.TOPIC -> "Topic"; KType.DESIGN -> "Design"; KType.NOTE -> "Note"
+    KType.CHAT -> "Chat"; KType.CODE -> "Code"; KType.DECISION -> "Decision"; KType.TOPIC -> "Topic"; KType.DESIGN -> "Design"; KType.NOTE -> "Note"; KType.REPO -> "Repo"
     else -> type.replaceFirstChar { it.uppercase() }
 }
 
@@ -135,6 +136,7 @@ fun noteGroups(g: KGraph, note: KNode): List<NoteGroup> {
         KType.CHAT to "Chats",
         KType.TOPIC to "Topics",
         KType.DESIGN to if (chat) "Designs made here" else "Designs",
+        KType.REPO to if (note.type == KType.REPO) "Connected repos" else "Repos",
     )
     val groups = titles.mapNotNull { (t, title) -> linked.filter { it.type == t }.takeIf { it.isNotEmpty() }?.let { NoteGroup(title, it) } }
     val backlinks = g.edges.filter { it.kind == EDGE_LINKS && it.to == note.id && it.from != note.id }.mapNotNull { byId[it.from] }.distinctBy { it.id }
@@ -215,6 +217,9 @@ fun askPrompt(note: KNode, neighbours: List<KNode>): String {
         append("\n\n")
     }
 }
+
+/** The filter chips to show: written notes only with the `notes` feature, repos only with `codeMap`. */
+fun chipTypes(notes: Boolean, repos: Boolean): List<String> = KType.ALL.filter { (it != KType.NOTE || notes) && (it != KType.REPO || repos) }
 
 /** Notes in the proposal the graph doesn't have yet. */
 fun newNodeIds(existing: KGraph, p: KProposal): Set<String> {

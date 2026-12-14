@@ -36,13 +36,32 @@ export const CONFIG_FILE = 'config.json';
 export const SESSIONS_DIRNAME = 'sessions';
 export const LOG_FILE = 'daemon.log';
 export const MAX_RECENT_PROJECTS = 10;
+/** Every folder that has Design boards (see boardfolders.ts), under the daemon's home folder. */
+export const BOARD_FOLDERS_FILE = 'board-folders.json';
 export const EVENT_LOG_MEM_CAP = 5000;
 
 // Sessions
 export const IDLE_TIMEOUT_MS = 60 * 60 * 1000; // owner decision: 1 hour
 export const TITLE_MAX_CHARS = 60;
+/** Claude gets this long to name a new session from its first prompt; a late title isn't worth waiting for. */
+export const TITLE_AI_TIMEOUT_MS = 30_000;
+/** The first prompt is cut to this many characters before it is sent to be named. */
+export const TITLE_PROMPT_MAX = 2_000;
 export const PROMPT_QUEUE_MAX = 5;
 export const ACTIVE_STATES = ['working', 'needs_you'] as const;
+/** Context fill (percent) at which rc asks Claude to compact once its turn has ended. */
+export const CONTEXT_COMPACT_PCT = 80;
+/** Below this the automatic compaction is armed again (at most once per crossing). */
+export const CONTEXT_REARM_PCT = 60;
+/** A CLI tidied its own context (Kiro at 80%, Claude when idle): fill was at least this, and fell by at least DROP_BY points. */
+export const CONTEXT_DROP_FROM = 30;
+export const CONTEXT_DROP_BY = 20;
+/** The hint sent with Claude's /compact. */
+export const COMPACT_HINT = 'Keep what the current task needs: the goal, decisions made, files being changed and open problems. Drop old tool output, finished work and anything no longer used.';
+/** A usage limit without a reset time is tried again after this long. */
+export const LIMIT_UNKNOWN_RESET_MS = 60 * 60 * 1000;
+/** The failed prompt is sent again this long after the limit resets (clocks differ a little). */
+export const LIMIT_RESET_SLACK_MS = 60_000;
 /** ACP tool kinds that change files. */
 export const EDIT_TOOL_KINDS = new Set(['edit', 'delete', 'move']);
 /** ACP tool kinds auto-allowed by "Ask before: Risky actions". */
@@ -105,9 +124,25 @@ export const FEATURE = {
   globalLists: 'globalLists', // designList / boardList with {all: true} list every known project
   knowledge: 'knowledge', // knowledge graph (chats, code, designs, notes) and memory for new sessions
   notes: 'notes', // written notes in the vault: notes* / note* requests, `notes` in knowledgeGraph
+  memoryLine: 'memoryLine', // `memory` session event: what a new session was told about the project
+  contextMeter: 'contextMeter', // SessionSummary.context and the `context_tidied` event
+  failover: 'failover', // `failover` and `limit` session events: usage limits switch CLI or wait for the reset
+  codeMap: 'codeMap', // code_* tools for sessions; `repos` on knowledgeGraph adds repo nodes and repo→repo edges
+  containers: 'containers', // Docker containers and compose projects; containerList reports whether Docker is there
 } as const;
 /** Optional features this daemon offers; the phone shows their UI only when listed. Add a name only once it works. */
-export const FEATURES: string[] = [FEATURE.sendNow, FEATURE.lidTimeout, FEATURE.newSessionTitle, FEATURE.questions, FEATURE.update, FEATURE.schedules, FEATURE.boards, FEATURE.boardShare, FEATURE.boardAi, FEATURE.recap, FEATURE.webhooks, FEATURE.globalLists, FEATURE.knowledge, FEATURE.notes];
+export const FEATURES: string[] = [FEATURE.sendNow, FEATURE.lidTimeout, FEATURE.newSessionTitle, FEATURE.questions, FEATURE.update, FEATURE.schedules, FEATURE.boards, FEATURE.boardShare, FEATURE.boardAi, FEATURE.recap, FEATURE.webhooks, FEATURE.globalLists, FEATURE.knowledge, FEATURE.notes, FEATURE.memoryLine, FEATURE.contextMeter, FEATURE.failover, FEATURE.codeMap, FEATURE.containers];
+
+// Containers (docker CLI)
+export const DOCKER_QUERY_TIMEOUT_MS = 20_000; // ps, inspect, stats, df
+export const DOCKER_ACTION_TIMEOUT_MS = 2 * 60_000; // start, stop, restart, rm (stop waits up to 10 s per container)
+export const DOCKER_JOB_TIMEOUT_MS = 10 * 60_000; // create (image pull), pull, compose actions
+export const DOCKER_JOB_KEEP_MS = 30 * 60_000; // finished jobs stay readable this long
+export const DOCKER_STATE_CACHE_MS = 5_000; // actions re-check "is docker running" at most this often
+export const DOCKER_DF_CACHE_MS = 60_000; // volume sizes (docker system df -v takes about a second)
+export const DOCKER_LOGS_MAX = 4; // log streams at once
+export const DOCKER_LOGS_IDLE_MS = 10 * 60_000; // a stream with no output this long stops
+export const DOCKER_LOGS_FLUSH_MS = 200; // log lines are batched into one event this often
 
 // Designs: Tailwind Play CDN, pinned and bundled into each version so designs render offline on the phone
 export const TAILWIND_URL = 'https://cdn.tailwindcss.com/3.4.17';
@@ -181,6 +216,8 @@ export const BOARD_LINKS_MAX = 500;
 export const BOARD_COMMENTS_MAX = 2_000;
 export const BOARD_COMMENT_MAX = 4_000;
 export const BOARD_TITLE_MAX = 200;
+/** One design added by a session's `design_add` tool: UTF-8 bytes of its HTML. */
+export const DESIGN_HTML_MAX = 2 * 1024 * 1024;
 export const BOARD_NAME_MAX = 60;
 export const BOARD_NODES_MAX = 2_000;
 export const BOARD_IMAGE_MAX = 2 * 1024 * 1024;
@@ -261,3 +298,24 @@ export const KNOWLEDGE_EXPORT_DIR = '_rc';
 export const KNOWLEDGE_PROJECT_MARKER = '.rcproject.json';
 export const KNOWLEDGE_NOTE_SUMMARY = 200;
 export const KNOWLEDGE_TRASH_DAYS = 30;
+
+// Code map (codemap/): a local, deterministic index of a repo's or workspace's code for the AI's code_* tools
+export const CODEMAP_DIRNAME = 'codemap';
+/** Larger files are listed but not parsed. */
+export const CODEMAP_FILE_BYTES = 512 * 1024;
+/** Files per repo the map covers at most (first ones by path). */
+export const CODEMAP_FILES_MAX = 30_000;
+/** Child repos of a workspace the map covers at most. */
+export const CODEMAP_REPOS_MAX = 60;
+/** The indexer yields to the event loop after this much work, so the daemon stays responsive. */
+export const CODEMAP_SLICE_MS = 25;
+/** A query re-indexes changed files itself for at most this long, then leaves the rest to the background. */
+export const CODEMAP_QUERY_BUDGET_MS = 1_500;
+/** Queries check a repo for changes at most this often. */
+export const CODEMAP_CHECK_EVERY_MS = 10_000;
+/** Loaded indexes are dropped from memory after this long unused. */
+export const CODEMAP_CACHE_MS = 10 * 60_000;
+/** Longest answer of a code_* tool, in characters (~1,500 tokens). */
+export const CODEMAP_OUT_MAX = 6_000;
+/** code_index waits this long for a build before answering "still indexing". */
+export const CODEMAP_INDEX_WAIT_MS = 60_000;

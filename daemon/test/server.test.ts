@@ -1,8 +1,8 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import WebSocket from 'ws';
 import { tempHome, fakeAdapter, until, tempDir } from './helpers.ts';
 import { loadConfig } from '../src/config.ts';
@@ -314,7 +314,7 @@ test('hello advertises the new features; setLidTimeout accepts only the offered 
   const { srv, config } = await boot();
   const c = await connect(srv.port);
   const r = await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
-  assert.deepEqual([...r.machine.features].sort(), ['boardAi', 'boardShare', 'boards', 'lidTimeout', 'newSessionTitle', 'questions', 'recap', 'schedules', 'sendNow', 'update', 'webhooks', 'globalLists', 'knowledge', 'notes'].sort());
+  assert.deepEqual([...r.machine.features].sort(), ['boardAi', 'boardShare', 'boards', 'lidTimeout', 'newSessionTitle', 'questions', 'recap', 'schedules', 'sendNow', 'update', 'webhooks', 'globalLists', 'knowledge', 'notes', 'memoryLine', 'contextMeter', 'failover', 'codeMap', 'containers'].sort());
   assert.equal(r.machine.version.package, '0.1.0');
   assert.match(r.machine.version.commit, /^[0-9a-f]{7,40}$/);
   assert.equal((await c.req('setLidTimeout', { minutes: 30 })).ok, true);
@@ -656,7 +656,7 @@ test('notes: requests are refused while off; create project, save, graph, rename
   await srv.close();
 });
 
-test("knowledge memory: a new session's first prompt gets the notes, the chat shows only the prompt", async () => {
+test("project memory: a new session's first prompt gets the notes, the chat shows only the prompt and one memory line", async () => {
   const home = tempHome();
   const T = '2026-12-11T10:00:00.000Z';
   writeStore(join(home, 'knowledge', 'settings.json'), 1, { enabled: true, chats: true, code: true, designs: true, projectNotes: false, update: 'manual', memory: true, vault: { enabled: false, path: '~/rc-knowledge' } });
@@ -674,7 +674,9 @@ test("knowledge memory: a new session's first prompt gets the notes, the chat sh
   const evs = sessions.log(session.id).all().map((e) => e.event);
   assert.deepEqual(evs.filter((e: any) => e.kind === 'user').map((e: any) => e.text), ['Why does LiveService crash on stop?']);
   const reply = evs.filter((e: any) => e.kind === 'acp' && e.update?.sessionUpdate === 'agent_message_chunk').map((e: any) => e.update.content.text).join('');
-  assert.match(reply, /^Notes from earlier work \(from the user's knowledge graph; may be out of date\):\n- Decision: Stop by sending count 0 — LiveService always calls startForeground first\.\n\nWhy does LiveService crash on stop\?$/);
+  assert.match(reply, /^What rc remembers about this project [^\n]*\n- Decision: Stop by sending count 0 — LiveService always calls startForeground first\.\n\nWhy does LiveService crash on stop\?$/);
+  assert.deepEqual(evs.filter((e: any) => e.kind === 'memory'), [{ kind: 'memory', count: 1, items: [{ title: 'Stop by sending count 0 — LiveService always calls startForeground first.', from: 'decision' }] }]);
+  assert.ok(evs.findIndex((e: any) => e.kind === 'memory') < evs.findIndex((e: any) => e.kind === 'user'), 'the line sits at the top of the chat');
   // later prompts get nothing extra
   await sessions.prompt(session.id, 'echo again');
   assert.equal(sessions.get(session.id)?.state, 'done');
@@ -682,13 +684,24 @@ test("knowledge memory: a new session's first prompt gets the notes, the chat sh
   await srv.close();
 });
 
-test('note tools: /mcp needs the session secret; sessions get servers on this port once the knowledge graph is on', async () => {
+test('rc tools: /mcp needs the session secret; code and board tools always, note tools once the knowledge graph is on', async () => {
   const { srv, config, sessions } = await boot();
   const c = await connect(srv.port);
   await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
   const mcp = (sessions as any).mcp;
   const cwd = tempDir('rc-srv-mcp-');
-  assert.deepEqual(mcp.serverFor('x', cwd), [], 'off: no tools');
+  const list = async (e: any) => (await fetch(e.url, {
+    method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: e.headers[0].value },
+  })).text();
+  const [codeOnly] = mcp.serverFor('x', cwd, { boardTools: false });
+  const codeTools = await list(codeOnly);
+  assert.match(codeTools, /code_overview/, 'off and no board tools: the code map tools still');
+  assert.doesNotMatch(codeTools, /design_add|note_create/);
+  const [offEntry] = mcp.serverFor('x', cwd);
+  const offTools = await list(offEntry);
+  assert.match(offTools, /design_add/);
+  assert.doesNotMatch(offTools, /note_create/);
   await c.req('knowledgeSetSettings', { patch: { enabled: true } });
   const [entry] = mcp.serverFor('x', cwd);
   assert.equal(entry.url, `http://127.0.0.1:${srv.port}/mcp`);
@@ -700,7 +713,41 @@ test('note tools: /mcp needs the session secret; sessions get servers on this po
   assert.equal((await post('Bearer ' + 'a'.repeat(64))).status, 401);
   const ok = await post(entry.headers[0].value);
   assert.equal(ok.status, 200);
-  assert.match(await ok.text(), /note_create/);
+  const onTools = await ok.text();
+  assert.match(onTools, /note_create/);
+  assert.match(onTools, /board_create/);
+  c.ws.terminate();
+  await srv.close();
+});
+
+test('code map: a session start indexes its folder; knowledgeGraph {repos} adds repo nodes and repo edges; the session is told about the map', async () => {
+  const cmHome = realpathSync(tempDir('rc-srv-home-'));
+  const ws = join(cmHome, 'shop');
+  const mk = (name: string, files: Record<string, string>) => {
+    const d = join(ws, name);
+    for (const [rel, body] of Object.entries(files)) { mkdirSync(dirname(join(d, rel)), { recursive: true }); writeFileSync(join(d, rel), body); }
+    execFileSync('git', ['init', '-q'], { cwd: d });
+    return d;
+  };
+  const lib = mk('lib', { 'package.json': '{"name":"@shop/lib"}', 'src/index.ts': 'export const one = 1;\n' });
+  const app = mk('app', { 'package.json': '{"name":"app","dependencies":{"@shop/lib":"1"}}', 'src/main.ts': "import { one } from '@shop/lib';\nexport const two = one + 1;\n" });
+  const { srv, config, sessions } = await boot({ codeMap: { home: cmHome, dir: join(cmHome, '.rc-codemap') } });
+  config.recentProjects = [ws];
+  const c = await connect(srv.port);
+  const h = await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
+  assert.ok(h.machine.features.includes('codeMap'));
+  const mem = (sessions as any).memory;
+  assert.doesNotMatch(mem({ cwd: ws, cli: 'claude', prompt: 'x', tools: true }).text, /code map/, 'not indexed yet: nothing said');
+  await until(() => existsSync(join(cmHome, '.rc-codemap', 'workspaces.json')) && readdirSync(join(cmHome, '.rc-codemap')).length === 3, 10_000);
+  await new Promise((r) => setTimeout(r, 200));
+  assert.match(mem({ cwd: ws, cli: 'claude', prompt: 'x', tools: true }).text, /This project has an rc code map \(2 repos\)/);
+  assert.doesNotMatch(mem({ cwd: ws, cli: 'kiro', prompt: 'x', tools: false }).text, /code map/, 'no tools, no pointer to them');
+  await c.req('knowledgeSetSettings', { patch: { enabled: true } });
+  assert.equal((await c.req('knowledgeGraph', {})).nodes.length, 0, 'older apps never get repo nodes');
+  const g = await c.req('knowledgeGraph', { repos: true });
+  assert.deepEqual(g.nodes.map((n: any) => [n.type, n.label, n.project]).sort(), [['repo', 'app', 'shop'], ['repo', 'lib', 'shop']]);
+  assert.deepEqual(g.edges, [{ from: `repo:${app}`, to: `repo:${lib}`, kind: 'depends' }]);
+  assert.equal((await c.req('knowledgeGraph', { repos: true, project: 'other' })).nodes.length, 0);
   c.ws.terminate();
   await srv.close();
 });
@@ -720,4 +767,24 @@ test('note tools: wrong /mcp secrets from one IP lock it out like the other rout
   assert.equal((await post(entry.headers[0].value, '198.51.100.5')).status, 200);
   c.ws.terminate();
   await srv.close();
+});
+
+test('boards stay listed and openable after their folder drops out of recent projects', async () => {
+  const { srv, config } = await boot();
+  const proj = tempDir('rc-board-proj-');
+  config.recentProjects = [proj];
+  const c = await connect(srv.port);
+  await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
+  const { board } = await c.req('boardCreate', { cwd: proj, title: 'Kept' });
+  config.recentProjects = [];
+  const boards = (await c.req('boardList', { all: true })).boards;
+  assert.deepEqual(boards.map((x: any) => x.title), ['Kept']);
+  assert.equal(boards[0].cwd, realpathSync(proj));
+  const got = await c.req('boardGet', { cwd: proj, boardId: board.id });
+  assert.equal(got.ok, true);
+  assert.equal(got.board.title, 'Kept');
+  // only board requests gain the folder: terminals still need a known project
+  const term = await c.req('termOpen', { cwd: proj, cols: 80, rows: 24 });
+  assert.equal(term.ok, false);
+  c.ws.terminate();
 });

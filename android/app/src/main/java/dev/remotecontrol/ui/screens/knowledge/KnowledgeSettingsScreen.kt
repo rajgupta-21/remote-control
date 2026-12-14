@@ -87,9 +87,10 @@ fun KnowledgeSettingsScreen(state: AppState, onBack: () -> Unit, source: Knowled
     var editVault by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val notesOn = state.machine?.has(Feature.NOTES) == true
+    val reposOn = state.machine?.has(Feature.CODE_MAP) == true
 
     suspend fun refreshGraph() {
-        val g = runCatching { source.graph(notes = notesOn) }.getOrNull() ?: return
+        val g = runCatching { source.graph(notes = notesOn, repos = reposOn) }.getOrNull() ?: return
         graph = g; mid?.let { KnowledgeCache.putGraph(it, g) }
     }
     LaunchedEffect(mid, online, reloads) {

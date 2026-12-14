@@ -92,6 +92,13 @@ fun SessionScreen(
         return
     }
     val sum = s.summary
+    // A usage limit moved this task to another CLI while the chat was open: follow it there.
+    val lastFailover = s.timeline.lastOrNull { it is Item.Failover } as? Item.Failover
+    val failoverAtOpen = remember(id) { lastFailover?.id }
+    LaunchedEffect(lastFailover?.id) {
+        if (lastFailover != null && lastFailover.id != failoverAtOpen && s.caughtUp && state.sessions.containsKey(lastFailover.sessionId)) onSwitch(lastFailover.sessionId)
+    }
+    val contextMeter = state.machine?.has(dev.remotecontrol.model.Feature.CONTEXT_METER) == true
     var tab by rememberSaveable(id) { mutableStateOf(Store.lastTab[id] ?: "chat") }
     androidx.compose.runtime.SideEffect { Store.lastTab[id] = tab }
     var switching by remember { mutableStateOf(false) }
@@ -200,6 +207,7 @@ fun SessionScreen(
         header = {
             Column {
                 TopBar(sum.title, subtitle = sessionSubtitle(sum, state.machine?.clis.orEmpty()), onBack = onBack, onTitleClick = { switching = true }) {
+                    if (contextMeter) s.context?.let { c -> ContextMeter(c.fraction) }
                     if (canAddToGraph) IconBtn(R.drawable.ic_graph, "Add chat to knowledge graph", { addingToGraph = true },
                         Modifier.testTag("add-to-graph"), tint = if (addingToGraph) Rc.accent else Rc.soft)
                     IconBtn(R.drawable.ic_search, "Search", { onSearch(id) })
@@ -228,7 +236,7 @@ fun SessionScreen(
                     chips = {
                         options.models?.let { p -> Chip(p.choices.firstOrNull { it.id == (sum.model ?: p.current) }?.name ?: "Model", icon = R.drawable.ic_spark, dropdown = true) { picking = "model" to p } }
                         options.agents?.let { p -> Chip(p.choices.firstOrNull { it.id == (sum.agent ?: p.current) }?.name ?: "Mode", icon = R.drawable.ic_lock, dropdown = true) { picking = "agent" to p } }
-                        s.context?.let { c ->
+                        if (!contextMeter) s.context?.let { c ->
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                 ContextRing(c.fraction)
                                 Text("${(c.fraction * 100).toInt()}% context", style = RcType.tiny11.copy(color = Rc.faint))
@@ -245,7 +253,7 @@ fun SessionScreen(
         Box(Modifier.fillMaxSize()) {
             when (tab) {
                 "chat" -> ChatTab(s, sendNow = if (state.machine?.has(dev.remotecontrol.model.Feature.SEND_NOW) == true) { q -> Store.launch { Store.sendNow(id, q) } } else null, onOpenAgent = { agentAt = it }, listState = chatList,
-                    onOpenPath = openPath, onReviewChanges = { tab = "changes" })
+                    onOpenPath = openPath, onReviewChanges = { tab = "changes" }, onOpenSession = onSwitch)
                 "changes" -> ChangesTab(
                     s, onAsk = { text -> draft = text; tab = "chat" }, onOpen = { diffAt = it },
                     onSendReview = { text -> tab = "chat"; Store.launch { Store.prompt(id, text); Store.clearComments(id) } },

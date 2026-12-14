@@ -42,6 +42,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.remotecontrol.R
+import dev.remotecontrol.knowledge.chipTypes
 import dev.remotecontrol.knowledge.KnowledgeCache
 import dev.remotecontrol.knowledge.KnowledgeSource
 import dev.remotecontrol.knowledge.StoreKnowledge
@@ -121,6 +122,8 @@ fun KnowledgeScreen(
     var reloads by remember { mutableIntStateOf(0) }
     // Written notes need the `notes` feature: an older daemon gets no notes UI at all.
     val notesOn = state.machine?.has(Feature.NOTES) == true
+    // Repos of mapped projects need the `codeMap` feature; an older daemon never sends them anyway.
+    val reposOn = state.machine?.has(Feature.CODE_MAP) == true
     var noteProjects by remember(mid) { mutableStateOf<List<NotesProject>>(emptyList()) }
     var newProject by remember { mutableStateOf(false) }
     LaunchedEffect(mid, online, reloads) {
@@ -128,7 +131,7 @@ fun KnowledgeScreen(
         try {
             val s = source.settings()
             settings = s; KnowledgeCache.put(mid, s)
-            if (s.enabled) { val g = source.graph(notes = notesOn); graph = g; KnowledgeCache.putGraph(mid, g) }
+            if (s.enabled) { val g = source.graph(notes = notesOn, repos = reposOn); graph = g; KnowledgeCache.putGraph(mid, g) }
             if (s.enabled && notesOn) noteProjects = runCatching { source.projects() }.getOrDefault(noteProjects)
             load = KLoad.Ready
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
@@ -161,7 +164,7 @@ fun KnowledgeScreen(
                 onChanged = { open ->
                     // the note changed on the computer: fetch the graph again so the next screen is current
                     try {
-                        val fresh = source.graph(notes = notesOn)
+                        val fresh = source.graph(notes = notesOn, repos = reposOn)
                         graph = fresh; mid?.let { KnowledgeCache.putGraph(it, fresh) }
                     } catch (e: CancellationException) { throw e } catch (e: Exception) { reloads++ }
                     noteProjects = try { source.projects() } catch (e: CancellationException) { throw e } catch (e: Exception) { noteProjects }
@@ -226,7 +229,7 @@ fun KnowledgeScreen(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Rc.gutter).padding(bottom = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    KType.ALL.filter { it != KType.NOTE || notesOn }.forEach { t ->
+                    chipTypes(notesOn, reposOn).forEach { t ->
                         TypeChip(t, t in types) { types = if (t in types) types - t else types + t }
                     }
                 }

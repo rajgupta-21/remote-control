@@ -56,7 +56,11 @@ fun ChatTab(s: SessionUi, modifier: Modifier = Modifier, sendNow: ((queueId: Str
     onReviewChanges: () -> Unit = {},
     /** Hoist this to keep the scroll position when the chat leaves the screen (for example while a sub-agent is open). */
     listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
+    /** Tapping "…continued with Kiro" opens the session that took the task over. */
+    onOpenSession: (sessionId: String) -> Unit = {},
 ) {
+    var memoryOpen by remember { mutableStateOf<List<dev.remotecontrol.model.MemoryEntry>?>(null) }
+    memoryOpen?.let { MemorySheet(it) { memoryOpen = null } }
     /** Queued items the user pushed with "Send now", until the daemon starts them. */
     var pushed by remember { mutableStateOf(emptySet<String>()) }
     val list = listState
@@ -123,6 +127,9 @@ fun ChatTab(s: SessionUi, modifier: Modifier = Modifier, sendNow: ((queueId: Str
                 is Item.PlanItem -> PlanBlock(item.entries)
                 is Item.Notice -> SelectionContainer { Text(item.text, style = RcType.small11_5.copy(color = if (item.error) Rc.coral else Rc.soft)) }
                 is Item.TurnSummary -> TurnSummaryCard(item, onReviewChanges)
+                is Item.Memory -> AiLine(memoryLine(item.items.size), onClick = { memoryOpen = item.items }, tag = "memory-line")
+                is Item.Limit -> AiLine(limitLine(item.resetsAt))
+                is Item.Failover -> AiLine(failoverLine(item.from, item.to), onClick = { onOpenSession(item.sessionId) }, tag = "failover-line")
             }
         }
         item(key = "working") {
