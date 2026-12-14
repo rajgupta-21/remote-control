@@ -314,7 +314,7 @@ test('hello advertises the new features; setLidTimeout accepts only the offered 
   const { srv, config } = await boot();
   const c = await connect(srv.port);
   const r = await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
-  assert.deepEqual([...r.machine.features].sort(), ['boardAi', 'boardShare', 'boards', 'lidTimeout', 'newSessionTitle', 'questions', 'recap', 'schedules', 'sendNow', 'update', 'webhooks', 'globalLists', 'knowledge'].sort());
+  assert.deepEqual([...r.machine.features].sort(), ['boardAi', 'boardShare', 'boards', 'lidTimeout', 'newSessionTitle', 'questions', 'recap', 'schedules', 'sendNow', 'update', 'webhooks', 'globalLists', 'knowledge', 'notes'].sort());
   assert.equal(r.machine.version.package, '0.1.0');
   assert.match(r.machine.version.commit, /^[0-9a-f]{7,40}$/);
   assert.equal((await c.req('setLidTimeout', { minutes: 30 })).ok, true);
@@ -609,6 +609,49 @@ test('knowledge: settings round trip, add-session refused while off, graph and j
   assert.equal((await c.req('knowledgeDiscard', { jobId: add.jobId })).error.code, 'conflict');
   assert.equal((await c.req('knowledgeDelete')).ok, true);
   assert.equal((await c.req('knowledgeGraph')).nodes.length, 0);
+  c.ws.terminate();
+  await srv.close();
+});
+
+test('notes: requests are refused while off; create project, save, graph, rename, read, delete round trip', async () => {
+  const { srv, config } = await boot();
+  const c = await connect(srv.port);
+  const h = await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
+  assert.ok(h.machine.features.includes('notes'));
+  const off = 'Turn on the knowledge graph in Settings first';
+  for (const [type, body] of [['notesProjects', {}], ['notesCreateProject', { name: 'X' }], ['noteRead', { noteId: 'written:X/a.md' }], ['noteSave', { project: 'X', title: 'a', body: '' }],
+    ['noteRename', { noteId: 'written:X/a.md', title: 'b' }], ['noteDelete', { noteId: 'written:X/a.md' }], ['noteKeep', { nodeId: 'decision:x', project: 'X' }], ['noteDraft', { project: 'X', title: 'a', body: '', prompt: 'p' }]] as const) {
+    const r = await c.req(type, body);
+    assert.equal(r.error.code, 'bad_request', type);
+    assert.equal(r.error.message, off, type);
+  }
+  await c.req('knowledgeSetSettings', { patch: { enabled: true } });
+  assert.deepEqual((await c.req('notesCreateProject', { name: 'Diary' })).name, 'Diary');
+  assert.equal((await c.req('notesCreateProject', { name: 'diary' })).error.code, 'bad_request');
+  const projects = (await c.req('notesProjects')).projects;
+  assert.deepEqual(projects.find((p: any) => p.name === 'Diary'), { name: 'Diary', personal: true, notes: 0 });
+  const saved = await c.req('noteSave', { project: 'Diary', title: 'Kotlin', body: 'See [[Flows]]' });
+  assert.equal(saved.id, 'written:Diary/Kotlin.md');
+  assert.equal(saved.conflict, false);
+  assert.equal((await c.req('noteSave', { project: 'Diary', title: 'Kotlin', body: 'again' })).error.code, 'bad_request');
+  const again = await c.req('noteSave', { project: 'Diary', title: 'Kotlin', body: 'See [[Flows]] twice', noteId: saved.id, baseHash: 'stale' });
+  assert.equal(again.id, saved.id);
+  assert.equal(again.conflict, true, 'a stale base saves anyway and reports the conflict');
+  const plain = await c.req('knowledgeGraph', {});
+  assert.equal(plain.nodes.length, 0, 'no note nodes unless asked for');
+  const g = await c.req('knowledgeGraph', { notes: true });
+  assert.ok(g.nodes.some((n: any) => n.id === saved.id && n.personal === true));
+  assert.ok(g.edges.some((e: any) => e.kind === 'links'));
+  const renamed = await c.req('noteRename', { noteId: saved.id, title: 'Coroutines' });
+  assert.deepEqual(renamed, { ...renamed, id: 'written:Diary/Coroutines.md', relinked: 0 });
+  const read = await c.req('noteRead', { noteId: renamed.id });
+  assert.equal(read.title, 'Coroutines');
+  assert.match(read.body, /See \[\[Flows\]\]/);
+  assert.equal(read.personal, true);
+  assert.equal(typeof read.mtime, 'number');
+  assert.equal((await c.req('noteDelete', { noteId: renamed.id })).ok, true);
+  assert.equal((await c.req('noteRead', { noteId: renamed.id })).error.code, 'bad_request');
+  assert.equal((await c.req('noteKeep', { nodeId: 'topic:none', project: 'Diary' })).error.code, 'bad_request');
   c.ws.terminate();
   await srv.close();
 });

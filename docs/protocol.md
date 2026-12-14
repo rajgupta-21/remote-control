@@ -160,6 +160,7 @@ All `path` fields in file/diff requests are relative to the session cwd; anythin
 | `recap` | `recap` (below) |
 | `webhooks` | the webhook schedule rule (below) |
 | `knowledge` | the knowledge graph and memory for new sessions (below) |
+| `notes` | written notes in the vault: the `notes*` / `note*` requests and `notes` in `knowledgeGraph` (below) |
 
 ## Terminals
 
@@ -342,9 +343,9 @@ A schedule rule `{kind: "webhook"}` runs the schedule when something (CI, GitHub
 The daemon keeps one graph for all projects in `~/.remote-control/knowledge/` (`graph.json`, `settings.json`, `state.json`); the phone only draws it. Nothing runs until `enabled` is true, and Claude is only asked about a chat when `enabled` and `chats` are both true. Work runs as jobs, one at a time (FIFO), off the request path.
 
 ```ts
-KNode = {id, type: "chat"|"code"|"decision"|"topic"|"design", label, summary?, project?, cwd?, path?, symbols?: string[] /* code, ≤ 40 */,
-         sessionId?, artifactId?, boardId?, createdAt, updatedAt}
-KEdge = {from, to, kind: "touched"|"decided"|"about"|"imports"|"made"|"contains"|"related"}   // undirected for drawing; no duplicate pair + kind
+KNode = {id, type: "chat"|"code"|"decision"|"topic"|"design"|"note", label, summary?, project?, cwd?, path?, symbols?: string[] /* code, ≤ 40 */,
+         sessionId?, artifactId?, boardId?, personal?: true /* note */, ghost?: true /* note */, createdAt, updatedAt}
+KEdge = {from, to, kind: "touched"|"decided"|"about"|"imports"|"made"|"contains"|"related"|"links" /* notes only */}   // undirected for drawing; no duplicate pair + kind
 KSettings = {enabled /* false */, chats /* true */, code /* true */, designs /* true */, projectNotes /* false */,
              update: "manual"|"after_chat"|"daily" /* "manual" */, memory /* false */, vault: {enabled /* false */, path /* "~/rc-knowledge" */}}
 ```
@@ -355,13 +356,13 @@ Node ids are deterministic, so adding the same thing twice updates one node: `ch
 |---|---|---|
 | `knowledgeSettings` | — | `settings: KSettings` |
 | `knowledgeSetSettings` | patch: Partial\<KSettings> (`vault` may be partial too) | `settings: KSettings`. Wrong types, an unknown `update`, or a vault path that is not inside the home folder (`~/…` or a full path, also checked after following symlinks) → `bad_request`. Turning the vault on writes it at once. |
-| `knowledgeGraph` | project? (a project name, `basename(cwd)`) | `{nodes: KNode[], edges: KEdge[], builtAt?}` — with `project`: that project's nodes plus the topics and decisions linked to them |
+| `knowledgeGraph` | project? (a project name, `basename(cwd)`), notes? (boolean) | `{nodes: KNode[], edges: KEdge[], builtAt?}` — with `project`: that project's nodes plus the topics and decisions linked to them. With `notes: true` (feature `notes`) the user's written notes (`note` nodes, id `written:<path>`), ghosts for unresolved `[[links]]` (`ghost: true`) and `links` edges are merged in, plus other projects' notes joined to the project's nodes; without it there are no `note` nodes or `links` edges. |
 | `knowledgeAddSession` | sessionId (live or ended rc session id, or a saved id), commit? | `{jobId}`. Off → `bad_request` "Turn on the knowledge graph in Settings first"; unknown session → `not_found`. With `commit: true` the job adds its notes itself. |
 | `knowledgeJob` | jobId | `{state: "running"\|"ready"\|"committed"\|"discarded"\|"failed", steps: {label, state: "done"\|"running"\|"skipped"\|"failed", detail?}[], proposal?: {nodes, edges, newNodes, newEdges, updatedNodes}, error?}`; unknown or expired → `not_found` |
 | `knowledgeCommit` | jobId | `{newNodes, newEdges, updatedNodes}` — merges a `ready` proposal (and rewrites the vault when on); any other state → `conflict` |
 | `knowledgeDiscard` | jobId | `{}` — drops a queued, running or ready job; a committed one → `conflict`; unknown → `{}` |
 | `knowledgeRebuild` | — | `{jobId}` — designs and boards of every known project, project notes (when on), then the newest 60 chats (live, rc logs and saved), each added as it is read (auto-commit; the graph is merged into, not wiped). `proposal` then has empty `nodes`/`edges` and the total counts. Off → `bad_request`. |
-| `knowledgeDelete` | — | `{}` — removes the graph (settings and vault files stay) |
+| `knowledgeDelete` | — | `{}` — removes the graph (settings, vault files and written notes stay) |
 
 Steps of a chat job, in order: `Read N messages`, `Parsed N code files (AST)` (`skipped` when code is off), `Found N ideas` or `Skipped ideas: <why>` (`skipped` when off, `failed` when Claude failed — the job still succeeds with the chat and code notes), `Linking to your N existing notes`. Rebuild steps: designs, project notes, then `Reading N chats` with `detail: "i of N"`. Poll `knowledgeJob` about once a second; finished jobs (and proposals waiting for commit) are kept 30 minutes.
 
@@ -371,4 +372,23 @@ Steps of a chat job, in order: `Read N messages`, `Parsed N code files (AST)` (`
 - Project notes: `CLAUDE.md`, `README.md`, `docs/**/*.md` (≤ 50 per project), linked to code and topics they mention.
 - `update: "after_chat"`: a session idle 2 minutes after its turn ended is added (auto-commit), at most once per session per 15 minutes. `"daily"`: checked hourly; the first check starts the clock, then every 24 h the chats updated since the last run are added (`lastDailyAt` persists).
 - Memory: with `memory` on, `newSession`'s prompt gets up to 8 matching notes (word overlap with label and summary, same project counts double, decisions first; ≤ 2,000 characters) sent to the agent before the prompt as `Notes from earlier work (from the user's knowledge graph; may be out of date):` lines. The chat (the `user` event and the title) shows only the prompt. First prompt of new sessions only; never on resume or later turns. No AI call.
-- Vault: with `vault.enabled`, every commit writes `<path>/<Type>s/<label>.md` (`Chats`, `Codes`, `Decisions`, `Topics`, `Designs`) with YAML front matter (`type`, `project`, `updated`, `id`), the summary and a `## Links` list of `[[name]]`. `.rc-knowledge-manifest.json` lists the files rc wrote: only those are updated or removed; a name taken by the user's own file gets a ` (2)` suffix.
+- Vault: with `vault.enabled`, every commit writes `<path>/_rc/<Type>s/<label>.md` (`Chats`, `Codes`, `Decisions`, `Topics`, `Designs`) with YAML front matter (`type`, `project`, `updated`, `id`), the summary and a `## Links` list of `[[name]]`. `<path>/_rc/.rc-knowledge-manifest.json` lists the files rc wrote (a manifest left in the vault root by the first version is read once: the files it lists are deleted, then it): only those are updated or removed; a name taken by the user's own file gets a ` (2)` suffix.
+
+### Written notes (feature `notes`)
+
+The user's own Markdown notes live in the vault folder (`vault.path`, default `~/rc-knowledge`): `<vault>/<project>/**/*.md`. They work whenever `enabled` is true, whether or not `vault.enabled` is on (that switch now only controls the export of rc's own nodes, which is written to `<vault>/_rc/`). Notes are read from disk on each request and merged into the graph when asked for; `knowledgeRebuild` and `knowledgeDelete` never touch them. Every request below is refused with `bad_request` "Turn on the knowledge graph in Settings first" while `enabled` is false. Names and ids are checked to stay inside `<vault>/<project>/`.
+
+The note's id goes in the field `noteId`, not `id`: the request frame's own `id` is how the reply is matched, and a body field called `id` would replace it. Replies still use `id`.
+
+| type | fields | ok result |
+|---|---|---|
+| `notesProjects` | — | `{projects: {name, personal, notes: number}[]}` — vault folders plus the names of known code projects, sorted by name |
+| `notesCreateProject` | name | `{name}` — a new personal project (folder with `.rcproject.json` `{"personal": true}`); a name that exists (any case) or is not a plain folder name → `bad_request` |
+| `noteRead` | noteId (`written:<project>/<path>.md`) | `{id, title, project, body, mtime, hash, personal}` (`mtime` in ms, `hash` is SHA-256 of the file text); a missing note → `bad_request` |
+| `noteSave` | project, title, body, noteId?, baseMtime?, baseHash? | `{id, mtime, hash, conflict}`. Without `noteId` it creates `<project>/<title>.md` (the title passes through `safeName`; a title already used in that project, any case → `bad_request`; the project folder is created if needed). With `noteId` it overwrites that file; if `baseHash` (or else `baseMtime`) no longer matches the file, the version on disk is first copied to `<vault>/.rc-trash/<project>/<title> <yyyyMMdd-HHmmss>.md` and `conflict` is `true`. |
+| `noteRename` | noteId, title | `{id, relinked}` — moves the file and rewrites `[[Old]]`, `[[Old\|alias]]` links in the same project (`relinked` counts them); a taken title → `bad_request`, nothing changed |
+| `noteDelete` | noteId | `{}` — moves the note to `.rc-trash/` (pruned after 30 days at daemon start) |
+| `noteKeep` | nodeId (an extracted decision or topic), project? | `{id}` — makes a written note titled with the node's label; the body is its summary and a `## Links` list of `- [[neighbour]]`. A decision uses its own project; a topic needs `project`, else `bad_request` "Choose a project for this note". |
+| `noteDraft` | project, title, body, prompt | `{body}` — Claude (no tools, 90 s limit) rewrites the note using the current text and the 10 best matching notes; nothing is saved. No Claude → `bad_request` "Claude Code is not available on this computer". |
+
+Memory for new sessions also scores written notes as `- Note: <title> — <summary>` lines (personal notes are never added automatically).

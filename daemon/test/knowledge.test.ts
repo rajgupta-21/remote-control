@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { tempHome, tempDir } from './helpers.ts';
 import {
@@ -470,4 +470,112 @@ test('daily: the first check starts the clock, a day later new chats are added',
   assert.ok(jobId);
   await k.idle();
   assert.equal(k.job(jobId!).state, 'committed');
+});
+
+// ---- written notes in the Knowledge class ----
+
+function seedNotes(k: Knowledge, fx: { home: string; cwd: string }) {
+  const vault = join(fx.home, 'rc-knowledge');
+  const project = basename(fx.cwd);
+  mkdirSync(join(vault, project), { recursive: true });
+  mkdirSync(join(vault, 'Diary'), { recursive: true });
+  writeFileSync(join(vault, 'Diary', '.rcproject.json'), '{"personal": true}');
+  writeFileSync(join(vault, project, 'Stop rules.md'), 'Always stop the LiveService by sending count 0. See [[Missing page]].');
+  writeFileSync(join(vault, 'Diary', 'Secret.md'), 'LiveService stop thoughts that are private');
+  return { vault, project };
+}
+
+test('notes: graph(…, false) has no note nodes, graph(…, true) has them; rebuild and deleteGraph keep the files', async () => {
+  const fx = fixture();
+  const k = fx.make();
+  k.setSettings({ enabled: true });
+  const { vault, project } = seedNotes(k, fx);
+  const file = join(vault, project, 'Stop rules.md');
+  assert.equal(k.graph(undefined, false).nodes.filter((n) => n.type === 'note').length, 0);
+  assert.equal(k.graph().nodes.filter((n) => n.type === 'note').length, 0);
+  const g = k.graph(undefined, true);
+  assert.ok(g.nodes.some((n) => n.id === `written:${project}/Stop rules.md`));
+  assert.ok(g.nodes.some((n) => n.ghost), 'the unresolved link is a ghost');
+  assert.ok(g.edges.some((e) => e.kind === 'links'));
+  k.rebuild();
+  await k.idle();
+  k.deleteGraph();
+  assert.ok(existsSync(file), 'notes are never touched by rebuild or delete');
+  assert.ok(k.graph(undefined, true).nodes.some((n) => n.type === 'note'));
+});
+
+test('notes: the vault export lands in _rc and an old root manifest is cleaned up', async () => {
+  const fx = fixture();
+  const k = fx.make();
+  const vault = join(fx.home, 'rc-knowledge');
+  mkdirSync(join(vault, 'Chats'), { recursive: true });
+  writeFileSync(join(vault, 'Chats', 'old.md'), 'old export');
+  writeFileSync(join(vault, 'Keep.md'), 'not listed');
+  writeFileSync(join(vault, KNOWLEDGE_VAULT_MANIFEST), JSON.stringify({ writtenBy: 'rc', files: ['Chats/old.md', '../escape.md'] }));
+  writeFileSync(join(fx.home, 'escape.md'), 'outside the vault');
+  k.setSettings({ enabled: true, vault: { enabled: true } });
+  const id = await k.addSession('rc-1');
+  await k.idle();
+  k.commit(id);
+  const chat = readdirSync(join(vault, '_rc', 'Chats'));
+  assert.equal(chat.length, 1, 'export lands under _rc/Chats');
+  assert.ok(!existsSync(join(vault, 'Chats')), 'the old folder is gone once empty');
+  assert.ok(!existsSync(join(vault, KNOWLEDGE_VAULT_MANIFEST)), 'old manifest removed');
+  assert.ok(existsSync(join(vault, 'Keep.md')));
+  assert.ok(existsSync(join(fx.home, 'escape.md')), 'a tampered manifest cannot reach outside the vault');
+  assert.ok(existsSync(join(vault, '_rc', KNOWLEDGE_VAULT_MANIFEST)));
+  // written notes never end up in the export
+  mkdirSync(join(vault, 'P'), { recursive: true });
+  writeFileSync(join(vault, 'P', 'Mine.md'), 'x');
+  k.graph(undefined, true);
+  k.setSettings({ vault: { path: '~/rc-knowledge' } });
+  assert.ok(!existsSync(join(vault, '_rc', 'Notes')));
+});
+
+test('notes: memoryFor includes a matching note as "Note:" and never a personal one', () => {
+  const fx = fixture();
+  const k = fx.make();
+  k.setSettings({ enabled: true, memory: true });
+  seedNotes(k, fx);
+  const m = k.memoryFor('stop the LiveService with count', fx.cwd);
+  assert.match(m, /- Note: Stop rules — Always stop the LiveService by sending count 0\./);
+  assert.ok(!/Secret|private/.test(m));
+  assert.equal(memoryBlock({ nodes: [], edges: [] }, 'LiveService thoughts', '/x', [node('written:D/S.md', 'note', 'S', { summary: 'LiveService thoughts', personal: true })]), '');
+});
+
+test('notes: the AI cannot change a personal project; searchNotes reads it; keep, draft and disabled', async () => {
+  const fx = fixture();
+  const k = fx.make();
+  assert.equal(k.notesVault(), null);
+  assert.throws(() => k.notes.projects(), /Turn on the knowledge graph in Settings first/);
+  k.setSettings({ enabled: true });
+  const { vault, project } = seedNotes(k, fx);
+  assert.equal(k.notesVault(), vault);
+  assert.throws(() => k.notes.save({ project: 'Diary', title: 'New', body: 'x' }, 'ai'), /personal notes project/);
+  assert.throws(() => k.notes.save({ project: 'Diary', title: 'Secret', body: 'x', id: 'written:Diary/Secret.md' }, 'ai'), /personal notes project/);
+  assert.throws(() => k.notes.rename('written:Diary/Secret.md', 'Other', 'ai'), /personal notes project/);
+  assert.throws(() => k.notes.delete('written:Diary/Secret.md', 'ai'), /personal notes project/);
+  assert.ok(existsSync(join(vault, 'Diary', 'Secret.md')));
+  assert.equal(k.notes.save({ project, title: 'By user', body: 'hello' }).id, `written:${project}/By user.md`);
+  assert.deepEqual(k.searchNotes('private thoughts', undefined, 5).map((h) => h.id), ['written:Diary/Secret.md']);
+  assert.equal(k.searchNotes('', undefined).length, 0);
+  // keep: a decision uses its project; a topic needs one
+  const id = await k.addSession('rc-1');
+  await k.idle();
+  k.commit(id);
+  const g = k.graph();
+  const dec = g.nodes.find((n) => n.type === 'decision')!;
+  const top = g.nodes.find((n) => n.type === 'topic')!;
+  const kept = k.notes.keep(dec.id);
+  assert.equal(kept.id.startsWith(`written:${dec.project}/`), true);
+  assert.throws(() => k.notes.keep(top.id), /Choose a project for this note/);
+  assert.throws(() => k.notes.keep(top.id, 'Diary', 'ai'), /personal notes project/);
+  const t = k.notes.keep(top.id, project);
+  assert.match(k.notes.read(t.id).body, /^.*\n\n## Links\n\n- \[\[.+\]\]/s);
+  // draft
+  const hits: string[] = [];
+  const kd = fx.make({ ai: async (p: string) => { hits.push(p); return '  Drafted text \n'; } });
+  assert.deepEqual(await kd.notes.draft({ project, title: 'Stop rules', body: 'old body', prompt: 'make it shorter' }), { body: 'Drafted text' });
+  assert.match(hits[0]!, /Project: .*\n\nTitle: Stop rules[\s\S]*old body[\s\S]*make it shorter[\s\S]*Stop rules \(/);
+  await assert.rejects(fx.make({ ai: null }).notes.draft({ project, title: 't', body: '', prompt: 'p' }), /Claude Code is not available on this computer/);
 });

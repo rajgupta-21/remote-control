@@ -339,13 +339,28 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
   const knowledgeHandlers: Record<string, Handler> = {
     knowledgeSettings: async () => ({ settings: knowledge.settings() }),
     knowledgeSetSettings: async (m) => ({ settings: knowledge.setSettings(m.patch) }),
-    knowledgeGraph: async (m) => knowledge.graph(typeof m.project === 'string' && m.project ? m.project : undefined),
+    knowledgeGraph: async (m) => knowledge.graph(typeof m.project === 'string' && m.project ? m.project : undefined, m.notes === true),
     knowledgeAddSession: async (m) => ({ jobId: await knowledge.addSession(String(m.sessionId ?? ''), m.commit === true) }),
     knowledgeJob: async (m) => knowledge.job(String(m.jobId ?? '')),
     knowledgeCommit: async (m) => knowledge.commit(String(m.jobId ?? '')),
     knowledgeDiscard: async (m) => { knowledge.discard(String(m.jobId ?? '')); },
     knowledgeRebuild: async () => ({ jobId: knowledge.rebuild() }),
     knowledgeDelete: async () => { knowledge.deleteGraph(); },
+    // written notes (feature `notes`); every one is refused while the knowledge graph is off, and the phone always acts as the user
+    notesProjects: async () => knowledge.notes.projects(),
+    notesCreateProject: async (m) => knowledge.notes.createProject(String(m.name ?? '')),
+    // the note's id travels as `noteId`: a body field called `id` would replace the request's own `id` (the reply is matched by it)
+    noteRead: async (m) => knowledge.notes.read(String(m.noteId ?? '')),
+    noteSave: async (m) => knowledge.notes.save({
+      project: String(m.project ?? ''), title: String(m.title ?? ''), body: m.body as string,
+      ...(typeof m.noteId === 'string' && m.noteId ? { id: m.noteId } : {}),
+      ...(typeof m.baseMtime === 'number' ? { baseMtime: m.baseMtime } : {}),
+      ...(typeof m.baseHash === 'string' ? { baseHash: m.baseHash } : {}),
+    }, 'user'),
+    noteRename: async (m) => knowledge.notes.rename(String(m.noteId ?? ''), String(m.title ?? ''), 'user'),
+    noteDelete: async (m) => knowledge.notes.delete(String(m.noteId ?? ''), 'user'),
+    noteKeep: async (m) => knowledge.notes.keep(String(m.nodeId ?? ''), typeof m.project === 'string' && m.project ? m.project : undefined, 'user'),
+    noteDraft: async (m) => knowledge.notes.draft({ project: String(m.project ?? ''), title: String(m.title ?? ''), body: String(m.body ?? ''), prompt: String(m.prompt ?? '') }),
   };
 
   const owner = { name: config.name, role: 'owner' as const };
