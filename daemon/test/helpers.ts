@@ -29,7 +29,7 @@ export function tempDir(prefix: string): string {
 
 /** Every prefix passed to tempDir() in daemon/test (a test checks this list against the sources). Never includes `rc-update-`. */
 export const TEMP_PREFIXES = [
-  'rc-acp-', 'rc-ai-', 'rc-all-a-', 'rc-all-b-', 'rc-att-', 'rc-bare-', 'rc-board-', 'rc-board-proj-', 'rc-clone-', 'rc-cwd-', 'rc-empty-',
+  'rc-acp-', 'rc-ai-', 'rc-cm-home-', 'rc-all-a-', 'rc-all-b-', 'rc-att-', 'rc-bare-', 'rc-board-', 'rc-board-proj-', 'rc-clone-', 'rc-cwd-', 'rc-empty-',
   'rc-files-', 'rc-fw-', 'rc-git-', 'rc-grep-busy-', 'rc-hook-proj-', 'rc-hyg-', 'rc-kc-', 'rc-kh-', 'rc-khome-', 'rc-kproj-', 'rc-link-',
   'rc-log-', 'rc-logs-', 'rc-mem-home-', 'rc-mem-proj-', 'rc-mcp-cwd-', 'rc-mcp-git-', 'rc-mcp-home-', 'rc-nogit-', 'rc-none-', 'rc-notes-', 'rc-out-', 'rc-personal-',
   'rc-pkg-', 'rc-pol-', 'rc-proj-', 'rc-real-', 'rc-repo-', 'rc-s-', 'rc-sched-proj-', 'rc-search-', 'rc-sess-', 'rc-share-', 'rc-srv-',

@@ -14,6 +14,8 @@ import { z } from 'zod';
 
 import { DESIGN_HTML_MAX, KNOWLEDGE_NOTE_BYTES, LOCALHOST } from './constants/index.ts';
 import { registerBoardTools, type BoardToolDeps } from './boardmcp.ts';
+import type { CodeMap } from './codemap/index.ts';
+import { registerCodeTools } from './codemap/tools.ts';
 import type { Knowledge } from './knowledge.ts';
 import { isPersonal, parseNote } from './knowledgenotes.ts';
 import { projectDir } from './knowledgenotewrite.ts';
@@ -66,21 +68,24 @@ export class NotesMcp {
   private readonly callers = new Map<string, Caller>();
 
   private readonly boards: BoardToolDeps | undefined;
+  private readonly code: CodeMap | undefined;
 
-  constructor(k: Knowledge, port: () => number, boards?: BoardToolDeps) {
+  constructor(k: Knowledge, port: () => number, boards?: BoardToolDeps, code?: CodeMap) {
     this.k = k;
     this.port = port;
     this.boards = boards;
+    this.code = code;
   }
 
   /**
    * The `mcpServers` entries for a session's ACP `session/new` / `session/load`. The note tools appear only while the
-   * knowledge graph is on, the board tools unless [o.boardTools] is false (rc's own design sessions); none → no server.
+   * knowledge graph is on, the board tools unless [o.boardTools] is false (rc's own design sessions), the code map
+   * tools always (they're local and free, like Grep); none → no server.
    */
   serverFor(sessionKey: string, cwd: string, o: { boardTools?: boolean } = {}): object[] {
     this.forget(sessionKey);
     const boardTools = o.boardTools !== false && !!this.boards;
-    if (!this.k.enabled && !boardTools) return []; // no tools at all: an MCP server without tools can't even list them
+    if (!this.k.enabled && !boardTools && !this.code) return []; // no tools at all: an MCP server without tools can't even list them
     const secret = randomBytes(32).toString('hex');
     const home = boardHome(cwd);
     this.callers.set(secret, { key: sessionKey, project: basename(home), cwd, home, boardTools });
@@ -220,6 +225,7 @@ export class NotesMcp {
       }));
     }
     if (caller.boardTools && this.boards) registerBoardTools(s, { home: caller.home, sessionKey: caller.key }, this.boards);
+    if (this.code) registerCodeTools(s, { cwd: caller.cwd }, this.code);
 
     return s;
   }

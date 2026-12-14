@@ -285,3 +285,24 @@ export const KNOWLEDGE_EXPORT_DIR = '_rc';
 export const KNOWLEDGE_PROJECT_MARKER = '.rcproject.json';
 export const KNOWLEDGE_NOTE_SUMMARY = 200;
 export const KNOWLEDGE_TRASH_DAYS = 30;
+
+// Code map (codemap/): a local, deterministic index of a repo's or workspace's code for the AI's code_* tools
+export const CODEMAP_DIRNAME = 'codemap';
+/** Larger files are listed but not parsed. */
+export const CODEMAP_FILE_BYTES = 512 * 1024;
+/** Files per repo the map covers at most (first ones by path). */
+export const CODEMAP_FILES_MAX = 30_000;
+/** Child repos of a workspace the map covers at most. */
+export const CODEMAP_REPOS_MAX = 60;
+/** The indexer yields to the event loop after this much work, so the daemon stays responsive. */
+export const CODEMAP_SLICE_MS = 25;
+/** A query re-indexes changed files itself for at most this long, then leaves the rest to the background. */
+export const CODEMAP_QUERY_BUDGET_MS = 1_500;
+/** Queries check a repo for changes at most this often. */
+export const CODEMAP_CHECK_EVERY_MS = 10_000;
+/** Loaded indexes are dropped from memory after this long unused. */
+export const CODEMAP_CACHE_MS = 10 * 60_000;
+/** Longest answer of a code_* tool, in characters (~1,500 tokens). */
+export const CODEMAP_OUT_MAX = 6_000;
+/** code_index waits this long for a build before answering "still indexing". */
+export const CODEMAP_INDEX_WAIT_MS = 60_000;
