@@ -16,7 +16,7 @@ import {
   compactTranscript, extractionPrompt, findClaudeFile, messageCount, parseExtraction, readLogEvents, scanLogs, transcriptFromClaude, transcriptFromEvents,
   type Extraction, type LogInfo, type Transcript,
 } from './knowledgechat.ts';
-import { filterWithNotes, mergeNotes, NoteScanner, type WrittenNote } from './knowledgenotes.ts';
+import { filterWithNotes, isPersonal, mergeNotes, NoteScanner, type WrittenNote } from './knowledgenotes.ts';
 import {
   assertWritable, createProject, deleteNote, listProjects, noteFile, pruneTrash, readNote, renameNote, saveNote,
 } from './knowledgenotewrite.ts';
@@ -552,6 +552,18 @@ export class Knowledge {
   notesVault(): string | null {
     if (!this.s.enabled) return null;
     try { return vaultDir(this.s.vault.path, this.home); } catch { return null; }
+  }
+
+  /** Real paths of the personal project folders in the vault; empty while the graph is off or the folder is missing. */
+  personalDirs(): string[] {
+    const v = this.notesVault();
+    if (!v) return [];
+    try {
+      const root = realpathSync(v);
+      return readdirSync(root, { withFileTypes: true })
+        .filter((e) => (e.isDirectory() || e.isSymbolicLink()) && !e.name.startsWith('.') && isPersonal(root, e.name))
+        .map((e) => realpathSync(join(root, e.name)));
+    } catch { return []; }
   }
 
   /** The notes folder for a request that writes: refused while off, created when missing. */

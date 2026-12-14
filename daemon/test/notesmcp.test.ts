@@ -258,3 +258,16 @@ test('sessionProject: basename, except rc worktrees map back to the main repo', 
   mkdirSync(plain);
   assert.equal(sessionProject(plain), 'not-git');
 });
+
+test('personalDirs: real paths of personal folders only; empty while off or without a vault', async () => {
+  const t = await setup(false);
+  assert.deepEqual(t.k.personalDirs(), []);
+  t.k.setSettings({ enabled: true });
+  assert.deepEqual(t.k.personalDirs(), []);
+  put(t.vault, 'Me/.rcproject.json', '{"personal": true}');
+  put(t.vault, 'app/.rcproject.json', '{"personal": false}');
+  put(t.vault, 'Plain/a.md', 'x');
+  assert.deepEqual(t.k.personalDirs(), [join(realpathSync(t.vault), 'Me')]);
+  t.k.setSettings({ enabled: false });
+  assert.deepEqual(t.k.personalDirs(), []);
+});

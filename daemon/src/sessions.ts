@@ -5,7 +5,7 @@ import { basename, isAbsolute, normalize, relative, sep } from 'node:path';
 import { AcpAgent, type ElicitationAnswer } from './acp.ts';
 import { parseQuestion, toContent, type Question } from './questions.ts';
 import { EventLog } from './eventlog.ts';
-import { decide, ruleFor } from './policy.ts';
+import { decide, ruleFor, touchesPersonal } from './policy.ts';
 import * as git from './git.ts';
 import { BadRequest, ConflictError, NotFound, Unsupported } from './errors.ts';
 import type {
@@ -54,7 +54,7 @@ type Sess = {
   prior: Set<string>;
   rules: string[];
   pending: Map<string, { req: PermissionRequest; respond: (o: string | null) => void; toolKind: string; toolTitle: string }>;
-  tools: Map<string, { kind: string; paths: string[] }>;
+  tools: Map<string, { kind: string; paths: string[]; abs?: string[] }>;
   idleTimer?: NodeJS.Timeout;
   turn: boolean;
   /** Follow-ups sent while a turn was running; started one by one when it ends. */
@@ -89,6 +89,7 @@ export class SessionManager extends EventEmitter {
   private active = false;
   private queueSeq = 0;
   private mcp: SessionMcp | undefined;
+  private personalDirs: () => string[] = () => [];
 
   constructor(o: { adapters: CliAdapter[]; dir: string; idleMs?: number; endedTtlMs?: number }) {
     super();
@@ -101,6 +102,11 @@ export class SessionManager extends EventEmitter {
   /** Extra tool servers (rc's note tools) for new, resumed and revived sessions; undefined turns them off. */
   setMcp(mcp: SessionMcp | undefined): void {
     this.mcp = mcp;
+  }
+
+  /** Where the personal notes folders are (real paths); file edits inside them are refused before any policy runs. */
+  setPersonalDirs(fn: () => string[]): void {
+    this.personalDirs = fn;
   }
 
   /** The servers for an agent that can reach http MCP servers (Claude yes; others only if they say so), else none. */
@@ -521,12 +527,13 @@ export class SessionManager extends EventEmitter {
     this.append(s, { kind: 'acp', update });
     const t = update.sessionUpdate;
     if (t === 'tool_call' || t === 'tool_call_update') {
-      const prev = s.tools.get(update.toolCallId) ?? { kind: 'other', paths: [] };
+      const prev: { kind: string; paths: string[]; abs?: string[] } = s.tools.get(update.toolCallId) ?? { kind: 'other', paths: [] };
       const kind = update.kind ?? prev.kind;
       const paths = (update.locations ?? []).map((l: any) => this.rel(s, l.path)).filter(Boolean) as string[];
       const diffPaths = (update.content ?? []).filter((c: any) => c?.type === 'diff').map((c: any) => this.rel(s, c.path)).filter(Boolean) as string[];
       const all = [...new Set([...prev.paths, ...paths, ...diffPaths])];
-      s.tools.set(update.toolCallId, { kind, paths: all });
+      const abs = [...new Set([...(prev.abs ?? []), ...(update.locations ?? []).map((l: any) => l?.path).filter((p: unknown) => typeof p === 'string')])] as string[];
+      s.tools.set(update.toolCallId, { kind, paths: all, abs });
       if (EDIT_KINDS.has(kind)) all.forEach((p) => s.touched.add(p));
       if (EDIT_KINDS.has(kind) && update.status === 'completed') {
         s.refreshing = s.refreshing.then(() => this.refreshChanges(s));
@@ -568,6 +575,17 @@ export class SessionManager extends EventEmitter {
     const raw: any = req.toolCall.rawInput;
     const detail = typeof raw?.command === 'string' ? raw.command : typeof raw?.path === 'string' ? raw.path : undefined;
     const toolTitle = String(detail ?? req.toolCall.title ?? '');
+    let blocked = false;
+    try {
+      const locs = [...(req.toolCall.locations ?? []).map((l: any) => l?.path), ...(s.tools.get(req.toolCall.toolCallId)?.abs ?? [])].filter((p): p is string => typeof p === 'string');
+      blocked = touchesPersonal(toolKind, raw, locs, this.personalDirs(), s.summary.cwd);
+    } catch { /* an unreadable path must not break the permission flow */ }
+    if (blocked) {
+      const opt = req.options.find((o) => o.kind === 'reject_once') ?? req.options.find((o) => o.kind.startsWith('reject'));
+      respond(opt?.optionId ?? null);
+      this.append(s, { kind: 'permission_resolved', requestId: randomUUID(), optionId: opt?.optionId ?? null, by: 'policy', reason: 'Blocked: personal notes are read-only for the AI' });
+      return;
+    }
     if (decide(s.summary.askBefore, toolKind, toolTitle, s.rules) === 'allow') {
       const opt = req.options.find((o) => o.kind === 'allow_once') ?? req.options.find((o) => o.kind.startsWith('allow'));
       respond(opt?.optionId ?? null);

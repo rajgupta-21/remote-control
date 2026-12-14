@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { realpathSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { SessionManager, ConflictError, relInside } from '../src/sessions.ts';
+import { mkdirSync } from 'node:fs';
 import { fakeAdapter, until, tempDir } from './helpers.ts';
 
 const managers: SessionManager[] = [];
@@ -425,4 +426,32 @@ test('note tools: servers from setMcp go to agents that support http MCP, keyed 
     delete process.env.FAKE_MCP;
   }
   m.end(plain.id);
+});
+
+test('personal notes: an AI write is rejected before the policy runs, even with askBefore nothing', async () => {
+  const { m, events, cwd } = setup();
+  const personal = join(realpathSync(tempDir('rc-personal-')), 'My learning');
+  mkdirSync(personal);
+  m.setPersonalDirs(() => [personal]);
+  const s = await m.create({ cwd, cli: 'fake', askBefore: 'nothing', prompt: `run echo hi > ${personal}/x.md` });
+  await until(() => events.some((e) => e.event.kind === 'turn_end'));
+  assert.ok(!states(events).includes('needs_you'));
+  const resolved = events.find((e) => e.event.kind === 'permission_resolved')!.event;
+  assert.equal(resolved.by, 'policy');
+  assert.equal(resolved.optionId, 'deny');
+  assert.equal(resolved.reason, 'Blocked: personal notes are read-only for the AI');
+  const text = events.filter((e) => e.event.kind === 'acp').map((e) => e.event.update.content?.text);
+  assert.ok(text.includes('chose:deny'));
+  m.end(s.id);
+});
+
+test('personal notes: a command that does not touch them still follows the policy', async () => {
+  const { m, events, cwd } = setup();
+  m.setPersonalDirs(() => [join(cwd, 'nowhere')]);
+  const s = await m.create({ cwd, cli: 'fake', askBefore: 'nothing', prompt: 'run echo hi > out.txt' });
+  await until(() => events.some((e) => e.event.kind === 'turn_end'));
+  const resolved = events.find((e) => e.event.kind === 'permission_resolved')!.event;
+  assert.equal(resolved.optionId, 'allow');
+  assert.equal(resolved.reason, undefined);
+  m.end(s.id);
 });

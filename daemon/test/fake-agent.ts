@@ -79,7 +79,7 @@ const app = agent({ name: 'fake' })
       const cmd = text.slice(4);
       const res = await client.request(methods.client.session.requestPermission, {
         sessionId: params.sessionId,
-        toolCall: { toolCallId: 't-run', title: cmd, kind: 'execute', status: 'pending' },
+        toolCall: { toolCallId: 't-run', title: cmd, kind: 'execute', status: 'pending', rawInput: { command: cmd } },
         options: [
           { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
           { optionId: 'always', name: 'Always allow', kind: 'allow_always' },

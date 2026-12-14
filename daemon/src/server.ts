@@ -341,6 +341,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
   let httpPort = 0;
   const notesMcp = new NotesMcp(knowledge, () => httpPort);
   sessions.setMcp(notesMcp);
+  sessions.setPersonalDirs(() => knowledge.personalDirs());
   const knowledgeHandlers: Record<string, Handler> = {
     knowledgeSettings: async () => ({ settings: knowledge.settings() }),
     knowledgeSetSettings: async (m) => ({ settings: knowledge.setSettings(m.patch) }),
