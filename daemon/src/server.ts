@@ -1,4 +1,5 @@
 import { createServer, type Server } from 'node:http';
+import { spawn } from 'node:child_process';
 import { timingSafeEqual } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
 import { basename, join, resolve as resolvePath, sep as pathSep } from 'node:path';
@@ -57,6 +58,7 @@ import { sessionHost } from './schedulehost.ts';
 import { PreviewManager, cloudflaredTunnel, waitForDns, publicResolve, tcpListening } from './preview.ts';
 import { findCloudflared } from './tunnel.ts';
 import { rcHome } from './config.ts';
+import { Containers, realRun, realStream, type ContainerJob, type DockerRun, type DockerStream } from './containers.ts';
 import { whichBin } from './tunnel.ts';
 import type { CliAdapter, CliInfo, Config, Machine, Notice, OsKind, TunnelStatus } from './types/index.ts';
 import { AuthGuard, clientIp } from './authguard.ts';
@@ -95,8 +97,11 @@ export type ServerDeps = {
   knowledge?: Partial<KnowledgeDeps>;
   /** Overrides for the code map (tests: temp folders). */
   codeMap?: CodeMapDeps;
+  /** The docker CLI (tests: fakes; never real docker). */
+  docker?: { run: DockerRun; stream: DockerStream; portFree?: (port: number) => Promise<boolean> };
 };
-export type Handler = (msg: any, ctx: ServerDeps) => Promise<object | void>;
+/** [ws] is the phone that sent the request (log streams belong to it). */
+export type Handler = (msg: any, ctx: ServerDeps, ws?: WebSocket) => Promise<object | void>;
 
 function codeOf(e: any): string {
   if (e instanceof RcError) return e.code;
@@ -422,6 +427,57 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     noteDraft: async (m) => knowledge.notes.draft({ project: String(m.project ?? ''), title: String(m.title ?? ''), body: String(m.body ?? ''), prompt: String(m.prompt ?? '') }),
   };
 
+  // ---- containers ----
+  const containers = new Containers({ run: deps.docker?.run ?? realRun, stream: deps.docker?.stream ?? realStream, home: rcHome, ...(deps.docker?.portFree ? { portFree: deps.docker.portFree } : {}) });
+  const onContainerJob = (job: ContainerJob) => toPhones('container_job', { job });
+  containers.on('job', onContainerJob);
+  const cid = (m: any) => String(m.containerId ?? '');
+  /** An rc terminal in the home folder (container shells and "Start Docker" aren't tied to a project). */
+  const homeTerm = (m: any, cmd: string) => terms.open({ cwd: homedir(), cmd, cols: Number(m.cols) || 80, rows: Number(m.rows) || 24 });
+  const containerHandlers: Record<string, Handler> = {
+    containerList: async () => containers.list(),
+    containerAction: async (m) => containers.action(cid(m), String(m.action ?? '')),
+    containerInspect: async (m) => ({ info: await containers.withSizes(await containers.inspect(cid(m))) }),
+    containerReveal: async (m) => ({ value: await containers.reveal(cid(m), String(m.name ?? '')) }),
+    containerConnection: async (m) => ({ url: await containers.connection(cid(m)) }),
+    containerStats: async (m) => ({ stats: await containers.stats(cid(m)) }),
+    containerShell: async (m) => ({ terminal: homeTerm(m, await containers.shellCommand(cid(m), m.connect === true)) }),
+    containerRemove: async (m) => containers.remove(cid(m), String(m.confirm ?? ''), m.deleteData === true),
+    containerPull: async (m) => containers.pull(cid(m)),
+    containerTemplates: async () => ({ templates: containers.templates() }),
+    containerPortFree: async (m) => containers.portFree(Number(m.port)),
+    composeFiles: async (m) => ({ files: containers.composeFiles(projectCwd({ cwd: m.cwd })) }),
+    containerCreate: async (m) => {
+      const cwd = m.cwd ? projectCwd({ cwd: m.cwd }) : undefined; // only known project folders, like terminals
+      return containers.create({
+        template: String(m.template ?? ''), name: m.name, hostPort: m.hostPort, keepData: m.keepData === true, reachable: m.reachable === true,
+        image: m.image, containerPort: m.containerPort, dataPath: m.dataPath, env: m.env, composeFile: m.composeFile,
+        ...(cwd ? { cwd, project: basename(cwd) } : {}),
+      }, m.dryRun === true);
+    },
+    containerJob: async (m) => ({ job: containers.job(String(m.jobId ?? '')) }),
+    composeAction: async (m) => containers.compose(String(m.project ?? ''), String(m.action ?? '')),
+    composeInfo: async (m) => containers.composeInfo(String(m.project ?? '')),
+    containerLogs: async (m, _ctx, ws) => {
+      if (!ws) throw new BadRequest('log streams need a phone connection');
+      const streamId = await containers.logs(ws, { containerId: m.containerId ? String(m.containerId) : undefined, project: m.project ? String(m.project) : undefined, tail: Number(m.tail) || undefined },
+        (event) => send(ws, { type: 'event', sessionId: null, seq: 0, event }));
+      return { streamId };
+    },
+    containerLogsStop: async (m) => containers.stopLogs(String(m.streamId ?? '')),
+    dockerStart: async (m) => {
+      const plan = containers.startPlan(deps.os);
+      if (plan.terminal) return { terminal: homeTerm(m, plan.terminal) };
+      const [file, args] = plan.exec!;
+      await new Promise<void>((resolve, reject) => {
+        const c = spawn(file, args, { detached: true, stdio: 'ignore' });
+        c.once('error', (e) => reject(new RcError('internal', `couldn't start Docker: ${e.message}`)));
+        c.once('spawn', () => { c.unref(); resolve(); });
+      });
+      return {};
+    },
+  };
+
   const owner = { name: config.name, role: 'owner' as const };
   const boardHandlers: Record<string, Handler> = {
     boardList: async (m) => ({ boards: m.all === true ? acrossProjects((cwd) => new Boards(cwd).list(), boardProjects) : boardsOf(m).list() }),
@@ -679,6 +735,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     listScripts: async (m) => listScripts(projectCwd(m)),
     ...boardHandlers,
     ...knowledgeHandlers,
+    ...containerHandlers,
     // ---- scheduler ----
     listSchedules: async () => sched().list(),
     saveSchedule: async (m) => {
@@ -832,7 +889,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
       const h = handlers[msg?.type];
       if (!h) return send(ws, { replyTo: id, ok: false, error: { code: 'bad_request', message: `unknown request ${msg?.type}` } });
       try {
-        const result = (await h(msg, deps)) ?? {};
+        const result = (await h(msg, deps, ws)) ?? {};
         send(ws, { replyTo: id, ok: true, ...result });
       } catch (e: any) {
         send(ws, { replyTo: id, ok: false, error: { code: codeOf(e), message: e?.message ?? String(e), ...(e?.extra ?? {}) } });
@@ -841,6 +898,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     const gone = () => {
       const was = clients.delete(ws);
       clearInterval(pinger); clearTimeout(helloTimer);
+      containers.stopOwner(ws); // its log streams have no one to go to
       if (was) void awake.setClients(clients.size).catch(() => {});
     };
     ws.on('close', gone);
@@ -914,6 +972,8 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
       boardAi.off('done', onAiDone);
       boardAi.off('changed', onAiChanged);
       boardShares.stopAll();
+      containers.off('job', onContainerJob);
+      containers.stopAll();
       terms.off('data', onTermData);
       terms.off('exit', onTermExit);
       clearInterval(sweeper);

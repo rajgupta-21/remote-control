@@ -101,6 +101,8 @@ object Feature {
     const val FAILOVER = "failover"
     /** Code map: repo nodes and repo→repo edges in the Knowledge graph (`repos` flag on `knowledgeGraph`). */
     const val CODE_MAP = "codeMap"
+    /** Docker containers and compose projects: Home's Containers section and the Containers page (`container*` requests). */
+    const val CONTAINERS = "containers"
 }
 
 /** Topics of the machine-level `notice` event; each one becomes a phone notification. */
@@ -309,6 +311,12 @@ sealed interface Event {
     @Serializable data class Limit(val cli: String = "", val resetsAt: String = "", val estimated: Boolean = false) : Event
     /** Out of usage: the task continues in [sessionId] with the [to] CLI ([Feature.FAILOVER]). */
     @Serializable data class Failover(val from: String = "", val to: String = "", val sessionId: String = "", val resetsAt: String? = null) : Event
+    /** A container job started, made progress or ended ([Feature.CONTAINERS]); to every phone. */
+    @Serializable data class ContainerJobEv(val job: ContainerJob) : Event
+    /** New lines of a log stream this phone opened ([Feature.CONTAINERS]). */
+    @Serializable data class ContainerLogs(val streamId: String, val lines: List<LogLine> = emptyList()) : Event
+    /** A log stream is over. [reason]: stopped · exited · idle · error. */
+    @Serializable data class ContainerLogsEnd(val streamId: String, val reason: String = "stopped", val message: String? = null) : Event
     @Serializable data class Unknown(val kind: String = "") : Event
 }
 
@@ -361,6 +369,9 @@ object EventSerializer : JsonContentPolymorphicSerializer<Event>(Event::class) {
             "limit" -> Event.Limit.serializer()
             "failover" -> Event.Failover.serializer()
             in BOARD_EVENT_KINDS -> BoardEventSerializer
+            "container_job" -> Event.ContainerJobEv.serializer()
+            "container_logs" -> Event.ContainerLogs.serializer()
+            "container_logs_end" -> Event.ContainerLogsEnd.serializer()
             else -> Event.Unknown.serializer()
         }
 }

@@ -167,6 +167,7 @@ All `path` fields in file/diff requests are relative to the session cwd; anythin
 | `webhooks` | the webhook schedule rule (below) |
 | `knowledge` | the knowledge graph and memory for new sessions (below) |
 | `notes` | written notes in the vault: the `notes*` / `note*` requests and `notes` in `knowledgeGraph` (below) |
+| `containers` | Docker containers and compose projects (below); always listed — `containerList` says whether Docker is installed and running |
 | `memoryLine` | `memory` events: every new session gets project memory (below) |
 | `contextMeter` | `SessionSummary.context` and `context_tidied` events: rc compacts Claude's context by itself (below) |
 | `failover` | `failover` and `limit` events, `SessionSummary.limit`: a usage limit switches CLI or waits for the reset (below) |
@@ -446,3 +447,60 @@ A local, deterministic index of the code in the folders where sessions run, so t
 **Steering.** When the session's folder has a code map and the session can reach rc's tools, one line is added to its project memory (Claude: the system prompt append; other CLIs: the hidden first-prompt context): "This project has an rc code map (N repos). Use code_overview / code_find / code_symbol / code_file / code_endpoints first …; fall back to Grep/Read when the map has no answer or says it is unsure." The tool descriptions say the same.
 
 **Phone.** `knowledgeGraph {repos: true}` adds, for every known project folder with a map (and only `project`'s with `project`), one `repo` node per indexed repo — `id: "repo:<real path>"`, `label` the folder name, `summary` "purpose · stack · N files, M endpoints", `project` the workspace's (or repo's) folder name, `cwd`/`path` the repo — and `depends`/`calls`/`deploys` edges between them, plus `contains` from a repo to the `code` nodes inside it. They are computed per request: never stored in `graph.json` or exported to the vault. Symbols stay out of the phone graph.
+
+## Containers (feature `containers`)
+
+The daemon drives the `docker` CLI (JSON output, no shell, no polling of its own): the phone asks `containerList` when Home or
+the Containers page shows and every ~5 s while the page is open. Actions reply with the fresh list.
+
+```
+DockerState    { state: "ok"|"not_running"|"not_installed", version?: string /* server version, state ok */, message?: string, compose: bool /* compose plugin present */ }
+Container      { id /* 12 hex */, name, image, state: "running"|"restarting"|"paused"|"exited"|"created"|"dead"|"removing",
+                 status /* docker's text, e.g. "Up 10 days (healthy)" */, health?: "healthy"|"unhealthy"|"starting", exitCode?: int,
+                 restarts: int, ports: Port[], createdAt, startedAt?, finishedAt? /* ISO; absent when never */,
+                 project?: string /* compose project */, service?: string, rcProject?: string /* label rc.project */, rcMade: bool,
+                 kind?: "postgres"|"redis"|"mysql"|"mongo" /* recognised database image: Connect and connection strings */ }
+Port           { ip: string /* "127.0.0.1", "0.0.0.0", "::" */, hostPort: int, containerPort: int, proto: "tcp"|"udp" }
+ComposeProject { name, status /* docker's, e.g. "running(2), exited(1)" */, configFiles: string[], workingDir?: string, running: int, total: int }
+ContainerJob   { jobId, kind: "create"|"pull"|"compose", title, state: "running"|"done"|"failed", line?: string /* last progress line */,
+                 message?: string /* result or error, readable */, containerId?: string, project?: string, startedAt, endedAt? }
+```
+
+`Container.project`/`service` come from the compose labels; a project's services are the containers with that `project`.
+
+| type | fields | ok result |
+|---|---|---|
+| `containerList` | — | `{docker: DockerState, containers: Container[], projects: ComposeProject[]}` — running first, then by last start/finish, newest first. Docker not ok → empty lists (never an error) |
+| `containerAction` | containerId (name or id), action: `start`\|`stop`\|`restart` | same as `containerList` |
+| `containerInspect` | containerId | `{info: ContainerInfo}` |
+| `containerReveal` | containerId, name (env var name) | `{value}` — one masked env value |
+| `containerConnection` | containerId | `{url}` — e.g. `postgresql://app:<pw>@127.0.0.1:5432/app`; not a recognised database or no published port → `bad_request` |
+| `containerStats` | containerId | `{stats: {cpu: number /* % of one CPU */, memBytes, memLimitBytes, netInBytes, netOutBytes, volumeBytes?: number}}` — `volumeBytes` sums the container's volumes (from `docker system df -v`, cached 60 s) |
+| `containerShell` | containerId, connect?: bool, cols, rows | `{terminal: TermInfo}` — an rc terminal in the home folder running `docker exec -it <id> sh -c '…bash or sh…'`; `connect: true` runs the database client instead (`psql`, `redis-cli`, `mysql`, `mongosh`, credentials read inside the container). Open it with the terminal screen; counts towards the 8-terminal limit |
+| `containerRemove` | containerId, confirm (must equal the container's name), deleteData?: bool | `{volumesRemoved: string[], volumesKept: {name, reason}[], ...containerList}` — `docker rm -f`; with `deleteData` also `docker volume rm` of each volume it mounted (one still used elsewhere is reported in `volumesKept`). Wrong `confirm` → `bad_request` |
+| `containerPull` | containerId | `{jobId}` — pulls the container's image (job kind `pull`); the result says whether a newer image arrived. The container is not re-created |
+| `containerTemplates` | — | `{templates: {id: "postgres"\|"redis"\|"mysql"\|"mongo"\|"custom"\|"compose", label, image?, port?: int, dataPath?, password: bool}[]}` |
+| `containerPortFree` | port | `{free: bool, suggestion?: int}` — free = nothing listens on it and no container publishes it; `suggestion` is the next free port when taken |
+| `composeFiles` | cwd (a known project folder) | `{files: string[]}` — compose files in it (paths relative to `cwd`, up to 2 folders deep) |
+| `containerCreate` | template, name, hostPort, cwd? (known project folder → label `rc.project`), keepData: bool, reachable: bool, image? + containerPort? + dataPath? + env?: {name, value}[] (custom), composeFile? (compose: relative to `cwd`), dryRun?: bool | `{jobId}`, or with `dryRun` `{command: string}` (the `docker run` command; env shown as `-e NAME=value` with secrets as `••••••` — the real run passes env in a temporary `--env-file`). Name taken → `conflict`; bad fields → `bad_request`. Compose needs `cwd` + `composeFile`, ignores the other fields and runs `docker compose -f <file> up -d` |
+| `containerJob` | jobId | `{job: ContainerJob}`; unknown or expired (30 min after it ended) → `not_found` |
+| `composeAction` | project, action: `up`\|`down`\|`restart`\|`pull` | `{jobId}` (job kind `compose`). `down` never removes volumes |
+| `composeInfo` | project | `{project: ComposeProject, problems: {service, containerId, state, restarts, exitCode?, lines: string[] /* ≤ 3 */}[]}` — services that are restarting, unhealthy or exited non-zero, with their error-looking log lines |
+| `containerLogs` | containerId \| project, tail? (default 200 / 100, max 1000) | `{streamId}` — starts a log stream; at most 4 at once → `conflict` |
+| `containerLogsStop` | streamId | — |
+| `dockerStart` | cols?, rows? | `{terminal?: TermInfo}` — Linux: an rc terminal running `sudo systemctl start docker` (type the password there); macOS: `open -a Docker`; Windows (and WSL with Docker Desktop): starts Docker Desktop. Ask `containerList` again after a few seconds |
+
+```
+ContainerInfo { ...Container, cmd?: string, restartPolicy: string /* "no", "unless-stopped", … */,
+                mounts: {type: "volume"|"bind"|"tmpfs", name?: string, source?: string, destination, sizeBytes?: number}[],
+                env: {name, value?: string, masked: bool}[] /* masked = name contains PASSWORD, SECRET, TOKEN or KEY; value then absent */ }
+```
+
+Events (sessionId null, `seq: 0`):
+- `container_job {job: ContainerJob}` — to every phone, on start, on progress (at most every 500 ms) and at the end.
+- `container_logs {streamId, lines: {t?: string /* ISO time from docker */, src?: string /* compose service */, text, err?: true /* stderr */}[]}` — only to the phone that opened the stream, batched.
+- `container_logs_end {streamId, reason: "stopped"|"exited"|"idle"|"error", message?}` — the stream is over. It stops on `containerLogsStop`, when that phone disconnects, when docker exits (container removed), and after 10 minutes without output (`idle`).
+
+Errors: Docker not installed or not running → `unsupported` with a readable message; docker itself failing → `cli_error` with docker's first error line; unknown container → `not_found`. Every name, id, image, port and env name is checked against a strict pattern (`bad_request`); env values are passed in a temporary `--env-file` (mode 0600 in the rc folder, deleted right after), never on the command line. New containers carry labels `rc.made=1` and `rc.project=<folder name>`, restart `unless-stopped`, publish on `127.0.0.1` unless `reachable`, and with `keepData` mount the named volume `<name>-data` at the template's data path.
+
+Templates: `postgres` (postgres:17, 5432, `/var/lib/postgresql/data`, `POSTGRES_USER=app`, `POSTGRES_DB=app`, `POSTGRES_PASSWORD`), `redis` (redis:7, 6379, `/data`, no password), `mysql` (mysql:8, 3306, `/var/lib/mysql`, `MYSQL_ROOT_PASSWORD`, `MYSQL_DATABASE=app`), `mongo` (mongo:8, 27017, `/data/db`, `MONGO_INITDB_ROOT_USERNAME=app`, `MONGO_INITDB_ROOT_PASSWORD`). Passwords are generated by the daemon (18 random bytes, base64url).

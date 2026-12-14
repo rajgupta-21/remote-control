@@ -64,7 +64,8 @@ private fun applyEvent(u: SessionUi, ev: Event, seq: Long, now: Long): SessionUi
     is Event.ContextTidied -> u.copy(timeline = u.timeline + Item.Notice("ct$seq", TIDIED_LINE, error = false))
     is Event.Limit -> u.copy(timeline = u.timeline + Item.Limit("l$seq", ev.cli, ev.resetsAt), activeToolId = null)
     is Event.Failover -> u.copy(timeline = u.timeline + Item.Failover("f$seq", ev.from, ev.to, ev.sessionId), activeToolId = null)
-    is Event.MachineEv, is Event.Term, is Event.TermExit, is Event.PreviewNet, is Event.Notice, is Event.UpdateProgress, is Event.ScheduleRunEv, is Event.BoardEv, is Event.Unknown -> u
+    is Event.MachineEv, is Event.Term, is Event.TermExit, is Event.PreviewNet, is Event.Notice, is Event.UpdateProgress, is Event.ScheduleRunEv, is Event.BoardEv,
+    is Event.ContainerJobEv, is Event.ContainerLogs, is Event.ContainerLogsEnd, is Event.Unknown -> u
 }
 
 private fun JsonObject.str(k: String): String? = (this[k] as? JsonPrimitive)?.contentOrNull
