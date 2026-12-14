@@ -26,12 +26,13 @@ import {
 
 // ---- types (the protocol contract) ----
 
-export type KType = 'chat' | 'code' | 'decision' | 'topic' | 'design';
+export type KType = 'chat' | 'code' | 'decision' | 'topic' | 'design' | 'note';
 export type KNode = {
   id: string; type: KType; label: string; summary?: string; project?: string; cwd?: string; path?: string; symbols?: string[];
   sessionId?: string; artifactId?: string; boardId?: string; createdAt: string; updatedAt: string;
+  personal?: boolean; ghost?: boolean;
 };
-export type EdgeKind = 'touched' | 'decided' | 'about' | 'imports' | 'made' | 'contains' | 'related';
+export type EdgeKind = 'touched' | 'decided' | 'about' | 'imports' | 'made' | 'contains' | 'related' | 'links';
 export type KEdge = { from: string; to: string; kind: EdgeKind };
 export type KGraph = { nodes: KNode[]; edges: KEdge[]; builtAt?: string };
 export type KSettings = {

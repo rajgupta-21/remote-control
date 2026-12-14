@@ -254,3 +254,9 @@ export const KNOWLEDGE_DAILY_CHECK_MS = 3_600_000;
 export const KNOWLEDGE_MEMORY_NOTES = 8;
 export const KNOWLEDGE_MEMORY_MAX = 2_000;
 export const KNOWLEDGE_VAULT_MANIFEST = '.rc-knowledge-manifest.json';
+/** Written notes: folders and files in the vault that rc owns, and how notes are summarised and trashed. */
+export const KNOWLEDGE_TRASH_DIR = '.rc-trash';
+export const KNOWLEDGE_EXPORT_DIR = '_rc';
+export const KNOWLEDGE_PROJECT_MARKER = '.rcproject.json';
+export const KNOWLEDGE_NOTE_SUMMARY = 200;
+export const KNOWLEDGE_TRASH_DAYS = 30;
