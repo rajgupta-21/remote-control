@@ -16,6 +16,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
+/** The chat line for a `context_tidied` event. */
+const val TIDIED_LINE = "Tidied up memory — kept what this task needs"
+
 /** Pure: applies one daemon event frame to the app state. */
 fun reduce(s: AppState, f: EventFrame, now: Long = System.currentTimeMillis()): AppState {
     val ev = f.event
@@ -32,6 +35,8 @@ fun reduce(s: AppState, f: EventFrame, now: Long = System.currentTimeMillis()): 
 private fun applyEvent(u: SessionUi, ev: Event, seq: Long, now: Long): SessionUi = when (ev) {
     is Event.State -> u.copy(
         summary = ev.summary,
+        // Live fill comes from the acp events; the summary's copy covers a phone that joined after them.
+        context = u.context ?: ev.summary.context?.let { c -> if (c.used != null && c.size != null) ContextUse(c.used, c.size) else ContextUse(pct = c.pct.toFloat()) },
         pending = ev.summary.allPending.ifEmpty { u.pending.takeIf { ev.state == SessionState.needs_you } ?: emptyList() },
         queued = ev.summary.queued,
         activeToolId = u.activeToolId.takeIf { ev.state == SessionState.working || ev.state == SessionState.needs_you },
@@ -55,6 +60,10 @@ private fun applyEvent(u: SessionUi, ev: Event, seq: Long, now: Long): SessionUi
     is Event.TurnEnd -> u.copy(activeToolId = null, timeline = u.timeline + listOfNotNull(turnSummary(u, ev.stopReason, "ts$seq")))
     is Event.Changes -> u.copy(changes = ev.files)
     is Event.Error -> u.copy(timeline = u.timeline + Item.Notice("e$seq", ev.message, error = true), lastError = ev.message, activeToolId = null)
+    is Event.Memory -> if (ev.items.isEmpty() || u.timeline.any { it is Item.Memory }) u else u.copy(timeline = u.timeline + Item.Memory("m$seq", ev.items))
+    is Event.ContextTidied -> u.copy(timeline = u.timeline + Item.Notice("ct$seq", TIDIED_LINE, error = false))
+    is Event.Limit -> u.copy(timeline = u.timeline + Item.Limit("l$seq", ev.cli, ev.resetsAt), activeToolId = null)
+    is Event.Failover -> u.copy(timeline = u.timeline + Item.Failover("f$seq", ev.from, ev.to, ev.sessionId), activeToolId = null)
     is Event.MachineEv, is Event.Term, is Event.TermExit, is Event.PreviewNet, is Event.Notice, is Event.UpdateProgress, is Event.ScheduleRunEv, is Event.BoardEv, is Event.Unknown -> u
 }
 
@@ -116,6 +125,9 @@ private fun applyAcp(u: SessionUi, up: JsonObject, seq: Long, now: Long): Sessio
                 costUsd = cost ?: u.costUsd,
             )
         }
+        // Kiro reports its context fill as a percent (no token counts).
+        "session_info_update" -> up["_meta"].obj()?.get("kiro").obj()?.get("contextUsage").obj()?.str("usagePercentage")?.toFloatOrNull()
+            ?.let { u.copy(context = ContextUse(pct = it)) } ?: u
         "available_commands_update" -> u.copy(
             commands = up["availableCommands"].arr()?.mapNotNull { c ->
                 val o = c.obj() ?: return@mapNotNull null

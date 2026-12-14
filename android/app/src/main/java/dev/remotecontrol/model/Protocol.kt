@@ -93,6 +93,12 @@ object Feature {
     const val KNOWLEDGE = "knowledge"
     /** Written notes in the knowledge graph (`notes*` / `note*` requests, `notes` flag on `knowledgeGraph`). */
     const val NOTES = "notes"
+    /** `memory` events: the "Remembered N things about this project" line at the top of a chat. */
+    const val MEMORY_LINE = "memoryLine"
+    /** `SessionSummary.context` and `context_tidied` events: the context ring in the session's top bar. */
+    const val CONTEXT_METER = "contextMeter"
+    /** `failover` / `limit` events: a usage limit moves the task to the other CLI, or waits for the reset. */
+    const val FAILOVER = "failover"
 }
 
 /** Topics of the machine-level `notice` event; each one becomes a phone notification. */
@@ -145,10 +151,19 @@ data class SessionSummary(
     val questions: List<Question> = emptyList(),
     /** Set when a schedule started this session ([Feature.SCHEDULES]). */
     val schedule: ScheduleTag? = null,
+    /** Context fill as the CLI last reported it ([Feature.CONTEXT_METER]); Kiro reports a percent only. */
+    val context: SummaryContext? = null,
+    /** Set while the session waits for a usage limit to reset ([Feature.FAILOVER]). */
+    val limit: LimitWait? = null,
 ) {
     /** Every approval waiting, oldest first (falls back to the single field older daemons send). */
     val allPending: List<PermissionRequest> get() = pending ?: listOfNotNull(pendingPermission)
 }
+
+@Serializable data class SummaryContext(val pct: Int = 0, val used: Long? = null, val size: Long? = null)
+@Serializable data class LimitWait(val cli: String = "", val resetsAt: String = "")
+/** One thing a new session was told about its project; [from]: note · decision · claude · kiro. */
+@Serializable data class MemoryEntry(val title: String = "", val from: String = "note")
 
 /** What a user bubble shows for an attachment (never the image data). */
 @Serializable
@@ -284,6 +299,14 @@ sealed interface Event {
      * object because the app only forwards it to the board page (and refreshes the Boards list).
      */
     @Serializable(with = BoardEventSerializer::class) data class BoardEv(val kind: String, val raw: JsonObject) : Event
+    /** What a new session was told about its project ([Feature.MEMORY_LINE]). */
+    @Serializable data class Memory(val count: Int = 0, val items: List<MemoryEntry> = emptyList()) : Event
+    /** The context was compacted: by rc ([by] "rc") or by the CLI itself ([Feature.CONTEXT_METER]). */
+    @Serializable data class ContextTidied(val by: String? = null) : Event
+    /** Out of usage and no other CLI to take over: the prompt is sent again after [resetsAt] ([Feature.FAILOVER]). */
+    @Serializable data class Limit(val cli: String = "", val resetsAt: String = "", val estimated: Boolean = false) : Event
+    /** Out of usage: the task continues in [sessionId] with the [to] CLI ([Feature.FAILOVER]). */
+    @Serializable data class Failover(val from: String = "", val to: String = "", val sessionId: String = "", val resetsAt: String? = null) : Event
     @Serializable data class Unknown(val kind: String = "") : Event
 }
 
@@ -331,6 +354,10 @@ object EventSerializer : JsonContentPolymorphicSerializer<Event>(Event::class) {
             "notice" -> Event.Notice.serializer()
             "update_progress" -> Event.UpdateProgress.serializer()
             "schedule_run" -> Event.ScheduleRunEv.serializer()
+            "memory" -> Event.Memory.serializer()
+            "context_tidied" -> Event.ContextTidied.serializer()
+            "limit" -> Event.Limit.serializer()
+            "failover" -> Event.Failover.serializer()
             in BOARD_EVENT_KINDS -> BoardEventSerializer
             else -> Event.Unknown.serializer()
         }
