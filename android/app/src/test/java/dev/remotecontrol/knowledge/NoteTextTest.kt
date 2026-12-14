@@ -83,4 +83,25 @@ class NoteTextTest {
         assertEquals("```\n[[x]]\n```\n[y](rcnote:y)", wikiToMarkdown("```\n[[x]]\n```\n[[y]]"))
         assertEquals("```\n[[x]]", wikiToMarkdown("```\n[[x]]")) // unclosed fence runs to the end
     }
+
+    @Test fun stripFrontMatterDropsOnlyALeadingBlock() {
+        assertEquals("Body\n", stripFrontMatter("---\ncreated: 2026-12-01\nupdated: 2026-12-02\n---\nBody\n"))
+        assertEquals("Body", stripFrontMatter("---\r\ncreated: x\r\n---\r\nBody"))
+        assertEquals("", stripFrontMatter("---\ntags: [a]\n---"))
+        assertEquals("Intro\n---\nx\n---\n", stripFrontMatter("Intro\n---\nx\n---\n"))
+        assertEquals("\n---\na: b\n---\nBody", stripFrontMatter("\n---\na: b\n---\nBody"))
+        assertEquals("---\nno end\nBody", stripFrontMatter("---\nno end\nBody"))
+        assertEquals("plain", stripFrontMatter("plain"))
+    }
+
+    @Test fun resolveNoteLinkFallsBackToDecisionsThenPrefersSameProject() {
+        val dec = KNode("decision:1", dev.remotecontrol.model.KType.DECISION, "Use WAL", null, "b")
+        val dec2 = KNode("decision:2", dev.remotecontrol.model.KType.DECISION, "use wal", null, "a")
+        val g = dev.remotecontrol.model.KGraph(listOf(dec, dec2))
+        assertEquals("decision:2", resolveNoteLink(g, "Use WAL", "a")!!.id)
+        assertEquals("decision:1", resolveNoteLink(g, "Use WAL", "b")!!.id)
+        // a note with the same title still wins over a decision
+        val n = note("written:c/Use WAL.md", "Use WAL", "c")
+        assertEquals(n.id, resolveNoteLink(dev.remotecontrol.model.KGraph(listOf(dec, n)), "Use WAL", "b")!!.id)
+    }
 }

@@ -90,8 +90,19 @@ private fun convertLinks(text: String): String = LINK_WITH_ALIAS.replace(text) {
 fun noteLinkTarget(url: String): String? =
     if (url.startsWith(NOTE_LINK_SCHEME)) runCatching { java.net.URLDecoder.decode(url.removePrefix(NOTE_LINK_SCHEME), "UTF-8") }.getOrNull() else null
 
-/** The note a `[[target]]` in a note of [project] means: that project's note first (ghosts included), then any note with that title. */
+private val FRONT_MATTER = Regex("^---[ \\t]*\\r?\\n[\\s\\S]*?\\r?\\n---[ \\t]*(?:\\r?\\n|$)")
+
+/** [text] without a leading `---` front matter block (the daemon's notes start with created/updated); unchanged when there is none. */
+fun stripFrontMatter(text: String): String = FRONT_MATTER.find(text)?.let { text.substring(it.range.last + 1) } ?: text
+
+/**
+ * The node a `[[target]]` in a note of [project] means: that project's note first (ghosts included), then any note
+ * with that title, then any other node (a decision, topic, ...) with that label, same project first.
+ */
 fun resolveNoteLink(g: KGraph, target: String, project: String?): KNode? {
-    val hits = g.nodes.filter { it.type == dev.remotecontrol.model.KType.NOTE && it.label.equals(target.trim(), ignoreCase = true) }
-    return hits.firstOrNull { it.project == project } ?: hits.firstOrNull()
+    val label = target.trim()
+    val hits = g.nodes.filter { it.label.equals(label, ignoreCase = true) }
+    val notes = hits.filter { it.type == dev.remotecontrol.model.KType.NOTE }
+    return notes.firstOrNull { it.project == project } ?: notes.firstOrNull()
+        ?: hits.firstOrNull { it.project == project } ?: hits.firstOrNull()
 }

@@ -88,9 +88,13 @@ class RequestKnowledge(
         RcJson.decodeFromJsonElement(NoteIdReply.serializer(), request("noteKeep", KnowledgeBodies.keepNote(nodeId, project), null)).id
     /** The AI writes the body: as slow as an extraction. */
     override suspend fun draftNote(project: String, title: String, body: String, prompt: String) =
-        RcJson.decodeFromJsonElement(NoteDraftReply.serializer(), request("noteDraft", KnowledgeBodies.draft(project, title, body, prompt), GRAPH_TIMEOUT_MS)).body
+        RcJson.decodeFromJsonElement(NoteDraftReply.serializer(), request("noteDraft", KnowledgeBodies.draft(project, title, body, prompt), DRAFT_TIMEOUT_MS)).body
 
-    companion object { const val GRAPH_TIMEOUT_MS = 60_000L }
+    companion object {
+        const val GRAPH_TIMEOUT_MS = 60_000L
+        /** The daemon gives the AI 90 s to draft; wait a little longer than that. */
+        const val DRAFT_TIMEOUT_MS = 95_000L
+    }
 }
 
 val StoreKnowledge: KnowledgeSource by lazy { RequestKnowledge { t, b, ms -> Store.request(t, b, ms) } }

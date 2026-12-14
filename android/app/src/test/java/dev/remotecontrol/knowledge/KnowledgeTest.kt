@@ -250,8 +250,10 @@ class KnowledgeTest {
 
     @Test fun requestKnowledgeSendsNoteRequests() = runBlocking {
         val sent = mutableListOf<Pair<String, JsonObject>>()
-        val src = RequestKnowledge { t, b, _ ->
+        val timeouts = mutableMapOf<String, Long?>()
+        val src = RequestKnowledge { t, b, ms ->
             sent += t to b
+            timeouts[t] = ms
             when (t) {
                 "notesProjects" -> buildJsonObject { put("projects", buildJsonArray { add(buildJsonObject { put("name", "rc"); put("personal", true); put("notes", 3) }) }) }
                 "notesCreateProject" -> buildJsonObject { put("name", "My learning") }
@@ -272,6 +274,9 @@ class KnowledgeTest {
         assertEquals("written:rc/K.md", src.keepNote("topic:x"))
         assertEquals("drafted", src.draftNote("rc", "A", "", "write"))
         src.graph("rc", notes = true)
+        assertEquals(RequestKnowledge.DRAFT_TIMEOUT_MS, timeouts["noteDraft"])
+        assertTrue("draft waits longer than the daemon's 90 s", RequestKnowledge.DRAFT_TIMEOUT_MS > 90_000L)
+        assertEquals(RequestKnowledge.GRAPH_TIMEOUT_MS, timeouts["knowledgeGraph"])
         assertEquals(
             listOf("notesProjects", "notesCreateProject", "noteRead", "noteSave", "noteRename", "noteDelete", "noteKeep", "noteDraft", "knowledgeGraph"),
             sent.map { it.first },

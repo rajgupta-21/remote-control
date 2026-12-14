@@ -49,6 +49,7 @@ import dev.remotecontrol.knowledge.StoreKnowledge
 import dev.remotecontrol.knowledge.noteActions
 import dev.remotecontrol.knowledge.resolveNoteLink
 import dev.remotecontrol.knowledge.safeTitle
+import dev.remotecontrol.knowledge.stripFrontMatter
 import dev.remotecontrol.knowledge.wikiToMarkdown
 import dev.remotecontrol.md.LocalNoteOpener
 import dev.remotecontrol.md.MarkdownView
@@ -159,9 +160,12 @@ fun NoteScreen(
             NoteAction.Edit -> onEdit(project, note.id, null)
             NoteAction.CreateThis -> onEdit(project, null, note.label)
             NoteAction.Rename, NoteAction.Delete -> sheet = a
-            NoteAction.KeepAsMine ->
-                if (note.type == KType.TOPIC && scopeProject == null) sheet = a
-                else run { onChanged(source.keepNote(note.id, if (note.type == KType.TOPIC) scopeProject else null)) }
+            NoteAction.KeepAsMine -> {
+                // a topic, or a decision with no project, needs one: the scope's, else the user picks
+                val needsProject = note.type == KType.TOPIC || (note.type == KType.DECISION && note.project == null)
+                if (needsProject && scopeProject == null) sheet = a
+                else run { onChanged(source.keepNote(note.id, if (needsProject) scopeProject else null)) }
+            }
         }
     }
     RcScreen(
@@ -221,7 +225,8 @@ fun NoteScreen(
                     style = RcType.body13.copy(color = Rc.soft), modifier = Modifier.testTag("note-ghost"),
                 )
                 written != null -> CompositionLocalProvider(LocalNoteOpener provides { t -> resolveNoteLink(g, t, note.project)?.let { onOpenNote(it.id) } }) {
-                    if (written.body.isNotBlank()) Box(Modifier.testTag("note-body")) { MarkdownView(wikiToMarkdown(written.body), color = Rc.soft) }
+                    val shown = remember(written.body) { stripFrontMatter(written.body) }
+                    if (shown.isNotBlank()) Box(Modifier.testTag("note-body")) { MarkdownView(wikiToMarkdown(shown), color = Rc.soft) }
                     else Text("This note is empty.", style = RcType.body13.copy(color = Rc.faint))
                 }
                 else -> note.summary?.takeIf { it.isNotBlank() }?.let { s -> Summary(s, g, onOpenNote) }

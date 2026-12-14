@@ -1,5 +1,6 @@
 package dev.remotecontrol.ui.screens.knowledge
 
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -55,6 +56,13 @@ class NoteActionsScreenTest {
     private fun openMenu(item: String) {
         rule.onNodeWithTag("note-more").performClick()
         rule.onNodeWithTag("note-menu-$item").performClick()
+    }
+
+    @Test fun frontMatterIsNotShownOnTheNoteScreen() {
+        src.noteDoc = NoteDoc(a.id, "Alpha", "rc", "---\ncreated: 2026-12-01T00:00:00.000Z\nupdated: 2026-12-02T00:00:00.000Z\n---\nHello **world**", 5, "h")
+        show(a)
+        waitForText("Hello")
+        rule.onAllNodesWithText("created:", substring = true, useUnmergedTree = true).assertCountEquals(0)
     }
 
     @Test fun writtenNoteShowsItsBodyAndGroups() {
@@ -141,6 +149,25 @@ class NoteActionsScreenTest {
         rule.onNodeWithTag("note-keep-diary").performClick()
         rule.waitUntil(3_000) { changed.isNotEmpty() }
         assertEquals(listOf("topic:fg" to "diary"), src.kept)
+    }
+
+    @Test fun aDecisionWithoutAProjectAsksWhichProject() {
+        val dec = KNode("decision:d", KType.DECISION, "Use WAL", null, null)
+        show(dec, scope = null, projects = listOf(NotesProject("diary", personal = true)))
+        rule.onNodeWithTag("note-action-KeepAsMine").performClick()
+        rule.onNodeWithText("Keep in which project?").assertIsDisplayed()
+        assertTrue(src.kept.isEmpty())
+        rule.onNodeWithTag("note-keep-diary").performClick()
+        rule.waitUntil(3_000) { changed.isNotEmpty() }
+        assertEquals(listOf("decision:d" to "diary"), src.kept)
+    }
+
+    @Test fun aDecisionWithAProjectNeedsNoPicker() {
+        val dec = KNode("decision:d", KType.DECISION, "Use WAL", null, "rc")
+        show(dec, scope = null)
+        rule.onNodeWithTag("note-action-KeepAsMine").performClick()
+        rule.waitUntil(3_000) { changed.isNotEmpty() }
+        assertEquals(listOf<Pair<String, String?>>("decision:d" to null), src.kept)
     }
 
     @Test fun noNoteActionsWithoutTheFeature() {
