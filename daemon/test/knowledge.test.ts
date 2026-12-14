@@ -527,9 +527,28 @@ test('notes: the vault export lands in _rc and an old root manifest is cleaned u
   // written notes never end up in the export
   mkdirSync(join(vault, 'P'), { recursive: true });
   writeFileSync(join(vault, 'P', 'Mine.md'), 'x');
-  k.graph(undefined, true);
-  k.setSettings({ vault: { path: '~/rc-knowledge' } });
+  k.setSettings({ vault: { enabled: false } });
+  k.setSettings({ vault: { enabled: true } }); // a real export
+  assert.ok(existsSync(join(vault, '_rc', KNOWLEDGE_VAULT_MANIFEST)));
   assert.ok(!existsSync(join(vault, '_rc', 'Notes')));
+  assert.ok(!readdirSync(join(vault, '_rc')).includes('P'));
+});
+
+test('notes: start() removes an old root export even with the export off, and its files never show as notes', () => {
+  const fx = fixture();
+  const vault = join(fx.home, 'rc-knowledge');
+  fx.make().setSettings({ enabled: true });
+  mkdirSync(join(vault, 'Chats'), { recursive: true });
+  writeFileSync(join(vault, 'Chats', 'old.md'), 'old export');
+  writeFileSync(join(vault, KNOWLEDGE_VAULT_MANIFEST), JSON.stringify({ writtenBy: 'rc', files: ['Chats/old.md'] }));
+  const k = fx.make();
+  assert.ok(k.graph(undefined, true).nodes.some((n) => n.label === 'old'), 'before cleanup it would look like a note');
+  k.start();
+  k.stop();
+  assert.ok(!existsSync(join(vault, 'Chats', 'old.md')));
+  assert.ok(!existsSync(join(vault, KNOWLEDGE_VAULT_MANIFEST)));
+  assert.ok(!k.graph(undefined, true).nodes.some((n) => n.label === 'old'));
+  assert.deepEqual(k.searchNotes('old export'), []);
 });
 
 test('notes: memoryFor includes a matching note as "Note:" and never a personal one', () => {

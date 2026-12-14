@@ -649,12 +649,7 @@ export class Knowledge {
         `The user's request: ${o.prompt}`,
         hits.length ? `Related notes:\n${hits.map((h) => `- ${h.title} (${h.project}): ${h.snippet}`).join('\n')}` : '',
       ].filter(Boolean).join('\n\n');
-      const ms = this.d.aiTimeoutMs ?? KNOWLEDGE_AI_TIMEOUT_MS;
-      const text = await new Promise<string>((resolve, reject) => {
-        const t = setTimeout(() => reject(new BadRequest(`Claude took too long (over ${Math.round(ms / 1000)} s)`)), ms);
-        t.unref?.();
-        this.d.ai!(prompt, v).then((r) => { clearTimeout(t); resolve(r); }, (e) => { clearTimeout(t); reject(e); });
-      });
+      const text = await this.d.ai(prompt, v); // the injected ai has its own time limit
       return { body: text.trim() };
     },
   };
@@ -957,7 +952,7 @@ export class Knowledge {
   /** Starts the daily check (once an hour: has a day passed since the last daily update?). */
   start(): void {
     if (this.dailyTimer) return;
-    try { const v = this.notesVault(); if (v) pruneTrash(v, new Date(this.now())); } catch (e) { this.log(`trash not cleaned: ${(e as Error).message}`); }
+    try { const v = this.notesVault(); if (v) { this.removeOldExport(v); pruneTrash(v, new Date(this.now())); } } catch (e) { this.log(`vault not cleaned: ${(e as Error).message}`); }
     this.dailyTimer = setInterval(() => this.dailyTick(), this.d.dailyCheckMs ?? KNOWLEDGE_DAILY_CHECK_MS);
     this.dailyTimer.unref?.();
   }
