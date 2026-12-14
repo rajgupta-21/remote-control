@@ -402,3 +402,27 @@ test('waking an idled-out session does not duplicate the history the agent repla
     delete process.env.FAKE_REPLAY;
   }
 });
+
+test('note tools: servers from setMcp go to agents that support http MCP, keyed by the rc session id; ending forgets it', async () => {
+  const said = (events: { id: string; event: any }[], id: string) => events.filter((e) => e.id === id && e.event.kind === 'acp' && e.event.update?.sessionUpdate === 'agent_message_chunk').map((e) => e.event.update.content.text);
+  const { m, events, cwd } = setup();
+  const asked: string[][] = [];
+  const forgot: string[] = [];
+  m.setMcp({ serverFor: (key, dir) => { asked.push([key, dir]); return [{ type: 'http', name: 'rc-notes', url: 'http://x/mcp', headers: [] }]; }, forget: (key) => forgot.push(key) });
+  const plain = await m.create({ cwd, cli: 'fake', askBefore: 'risky', prompt: 'mcp' });
+  await until(() => said(events, plain.id).length === 1);
+  assert.deepEqual(said(events, plain.id), ['[]'], 'no http MCP support → no servers');
+  assert.deepEqual(asked, []);
+  process.env.FAKE_MCP = '1';
+  try {
+    const s = await m.create({ cwd, cli: 'fake', askBefore: 'risky', prompt: 'mcp' });
+    await until(() => said(events, s.id).length === 1);
+    assert.deepEqual(said(events, s.id), ['["rc-notes"]']);
+    assert.deepEqual(asked, [[s.id, cwd]]);
+    m.end(s.id);
+    assert.ok(forgot.includes(s.id));
+  } finally {
+    delete process.env.FAKE_MCP;
+  }
+  m.end(plain.id);
+});

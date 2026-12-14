@@ -13,22 +13,25 @@ import { Readable, Writable } from 'node:stream';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const sessions = new Map<string, { cwd: string; cancel?: () => void }>();
+const sessions = new Map<string, { cwd: string; mcp: any[]; cancel?: () => void }>();
 let n = 0;
 
 const app = agent({ name: 'fake' })
   .onRequest(methods.agent.initialize, () => ({
     protocolVersion: 1,
-    agentCapabilities: { loadSession: process.env.FAKE_LOAD === '1', promptCapabilities: { image: process.env.FAKE_IMAGE === '1' } },
+    agentCapabilities: {
+      loadSession: process.env.FAKE_LOAD === '1', promptCapabilities: { image: process.env.FAKE_IMAGE === '1' },
+      ...(process.env.FAKE_MCP === '1' ? { mcpCapabilities: { http: true } } : {}),
+    },
     agentInfo: { name: 'fake', version: '0.0.1' },
   }))
   .onRequest(methods.agent.session.new, ({ params }) => {
     const sessionId = `s${++n}`;
-    sessions.set(sessionId, { cwd: params.cwd });
+    sessions.set(sessionId, { cwd: params.cwd, mcp: params.mcpServers ?? [] });
     return { sessionId };
   })
   .onRequest(methods.agent.session.load, async ({ params, client }) => {
-    sessions.set(params.sessionId, { cwd: params.cwd });
+    sessions.set(params.sessionId, { cwd: params.cwd, mcp: params.mcpServers ?? [] });
     // Like real agents (ACP session/load), FAKE_REPLAY=1 replays the earlier conversation before answering.
     if (process.env.FAKE_REPLAY === '1') {
       const up = (update: any) => client.notify(methods.client.session.update, { sessionId: params.sessionId, update });
@@ -85,6 +88,10 @@ const app = agent({ name: 'fake' })
       });
       const o = res.outcome as any;
       await say(o.outcome === 'selected' ? `chose:${o.optionId}` : 'chose:cancelled');
+      return { stopReason: 'end_turn' };
+    }
+    if (text === 'mcp') {
+      await say(JSON.stringify(s.mcp.map((m: any) => m.name)));
       return { stopReason: 'end_turn' };
     }
     if (text.startsWith('blocks')) {

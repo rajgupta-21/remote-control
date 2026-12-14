@@ -42,6 +42,7 @@ import { boardPage, ghIssue } from './boardweb.ts';
 import { BoardShares } from './boardshare.ts';
 import { BoardAi, exportSite } from './boardai.ts';
 import { Knowledge, type KnowledgeDeps } from './knowledge.ts';
+import { MCP_PATH, NotesMcp } from './notesmcp.ts';
 import { oneShot } from './adapters/oneshot.ts';
 import { tmpdir } from 'node:os';
 import { Updater, healthCheck, restartable, runIn, type UpdateProgress } from './update.ts';
@@ -336,6 +337,10 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
   const onKnowledgeEvent = (sid: string, _seq: number, ev: any) => knowledge.onSessionEvent(sid, ev);
   sessions.on('event', onKnowledgeEvent);
   knowledge.start();
+  // Note tools for sessions, served at /mcp on this port (known once listening; sessions start only after that).
+  let httpPort = 0;
+  const notesMcp = new NotesMcp(knowledge, () => httpPort);
+  sessions.setMcp(notesMcp);
   const knowledgeHandlers: Record<string, Handler> = {
     knowledgeSettings: async () => ({ settings: knowledge.settings() }),
     knowledgeSetSettings: async (m) => ({ settings: knowledge.setSettings(m.patch) }),
@@ -815,6 +820,9 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     if (req.method === 'GET' && req.url === '/healthz') return void res.writeHead(200, { 'content-type': 'text/plain' }).end('ok');
     const hm = req.method === 'POST' ? /^\/hook\/([0-9a-f-]{36})$/.exec(new URL(req.url ?? '/', 'http://x').pathname) : null;
     if (hm) return hook(req, res, hm[1]!);
+    if (new URL(req.url ?? '/', 'http://x').pathname === MCP_PATH) {
+      return void notesMcp.handle(req, res).catch(() => { if (!res.headersSent) res.writeHead(500).end(); });
+    }
     res.writeHead(404).end();
   });
   const wss = new WebSocketServer({ noServer: true, maxPayload: WS_MAX_PAYLOAD });
@@ -829,6 +837,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     http.listen(config.port, LOCALHOST, () => resolve());
   });
   const port = (http.address() as any).port;
+  httpPort = port;
 
   return {
     port,
@@ -839,6 +848,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     async close() {
       sessions.off('event', onEvent);
       sessions.off('event', onKnowledgeEvent);
+      sessions.setMcp(undefined);
       knowledge.stop();
       for (const [k, f] of Object.entries(shareEvents)) boardShares.off(k, f);
       boardAi.off('done', onAiDone);

@@ -590,6 +590,51 @@ export class Knowledge {
     return scored.slice(0, Math.max(0, limit)).map(({ n }) => ({ title: n.title, project: n.project, id: n.id, snippet: clip(n.summary || n.body.trim(), 200) }));
   }
 
+  /** Written notes plus extracted decisions, topics, designs and chats (label and summary), best first: the AI's `notes_search`. */
+  searchForAi(query: string, project?: string, limit = 20): { title: string; project?: string; type: KType; snippet: string }[] {
+    if (!this.notesVault()) return [];
+    const want = words(String(query ?? ''));
+    if (!want.size) return [];
+    const score = (text: string, p?: string) => {
+      const have = words(text);
+      let overlap = 0;
+      for (const w of want) if (have.has(w)) overlap++;
+      return overlap * (project && p === project ? 2 : 1);
+    };
+    const hits: { title: string; project?: string; type: KType; snippet: string; score: number; at: string }[] = [];
+    for (const n of this.scanner.scan()) {
+      const s = score(`${n.title} ${n.title} ${n.body}`, n.project);
+      if (s) hits.push({ title: n.title, project: n.project, type: 'note', snippet: clip(n.summary || n.body.trim(), 200), score: s, at: n.updatedAt });
+    }
+    for (const n of this.graphNow().nodes) {
+      if (n.type === 'code' || n.type === 'note') continue;
+      const s = score(`${n.label} ${n.label} ${n.summary ?? ''}`, n.project);
+      if (s) hits.push({ title: n.label, ...(n.project ? { project: n.project } : {}), type: n.type, snippet: clip(n.summary ?? '', 200), score: s, at: n.updatedAt });
+    }
+    hits.sort((a, b) => b.score - a.score || (a.type === 'note' ? 0 : 1) - (b.type === 'note' ? 0 : 1) || b.at.localeCompare(a.at));
+    return hits.slice(0, Math.max(0, limit)).map(({ score: _s, at: _a, ...h }) => h);
+  }
+
+  /** The written note called [title] (any case), resolved like a link: in the first of [prefer] that has one, else in any project. Null when none. */
+  findNote(title: string, prefer: (string | undefined)[] = []): { id: string; title: string; project: string; personal: boolean } | null {
+    if (!this.notesVault()) return null;
+    const want = String(title ?? '').trim().toLowerCase();
+    if (!want) return null;
+    const found = this.scanner.scan().filter((n) => n.title.toLowerCase() === want);
+    const n = prefer.flatMap((p) => (p ? found.filter((x) => x.project === p) : []))[0] ?? found[0];
+    return n ? { id: n.id, title: n.title, project: n.project, personal: n.personal } : null;
+  }
+
+  /** What a written note links to (notes, extracted nodes, missing notes) and the notes that link to it. */
+  noteLinks(id: string): { links: { title: string; project?: string }[]; backlinks: { title: string; project?: string }[] } {
+    const g = this.graph(undefined, true);
+    const byId = new Map(g.nodes.map((n) => [n.id, n]));
+    const view = (nid: string) => { const n = byId.get(nid); return n ? { title: n.label, ...(n.project ? { project: n.project } : {}) } : null; };
+    const links = g.edges.filter((e) => e.kind === 'links' && e.from === id).map((e) => view(e.to)).filter((x) => x !== null);
+    const backlinks = g.edges.filter((e) => e.kind === 'links' && e.to === id).map((e) => view(e.from)).filter((x) => x !== null);
+    return { links, backlinks };
+  }
+
   /** Written notes. [by] is who asks: the AI may not change a personal project (checked before every change). */
   readonly notes = {
     projects: () => {

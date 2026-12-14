@@ -681,3 +681,24 @@ test("knowledge memory: a new session's first prompt gets the notes, the chat sh
   c.ws.terminate();
   await srv.close();
 });
+
+test('note tools: /mcp needs the session secret; sessions get servers on this port once the knowledge graph is on', async () => {
+  const { srv, config, sessions } = await boot();
+  const c = await connect(srv.port);
+  await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
+  const mcp = (sessions as any).mcp;
+  const cwd = tempDir('rc-srv-mcp-');
+  assert.deepEqual(mcp.serverFor('x', cwd), [], 'off: no tools');
+  await c.req('knowledgeSetSettings', { patch: { enabled: true } });
+  const [entry] = mcp.serverFor('x', cwd);
+  assert.equal(entry.url, `http://127.0.0.1:${srv.port}/mcp`);
+  const post = (auth?: string) => fetch(entry.url, {
+    method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(auth ? { authorization: auth } : {}) },
+  });
+  assert.equal((await post()).status, 401);
+  assert.equal((await post('Bearer ' + 'a'.repeat(64))).status, 401);
+  const ok = await post(entry.headers[0].value);
+  assert.equal(ok.status, 200);
+  assert.match(await ok.text(), /note_create/);
+});

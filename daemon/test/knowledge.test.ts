@@ -598,3 +598,40 @@ test('notes: the AI cannot change a personal project; searchNotes reads it; keep
   assert.match(hits[0]!, /Project: .*\n\nTitle: Stop rules[\s\S]*old body[\s\S]*make it shorter[\s\S]*Stop rules \(/);
   await assert.rejects(fx.make({ ai: null }).notes.draft({ project, title: 't', body: '', prompt: 'p' }), /Claude Code is not available on this computer/);
 });
+
+test('notes: findNote matches the title in any case, preferring the given projects in order, else any project', () => {
+  const fx = fixture();
+  const k = fx.make();
+  assert.equal(k.findNote('Setup', ['A']), null, 'off: nothing');
+  k.setSettings({ enabled: true });
+  const vault = join(fx.home, 'rc-knowledge');
+  for (const [p, t] of [['A', 'Setup'], ['B', 'setup'], ['B', 'Only B']]) {
+    mkdirSync(join(vault, p), { recursive: true });
+    writeFileSync(join(vault, p, `${t}.md`), t);
+  }
+  writeFileSync(join(vault, 'B', '.rcproject.json'), '{"personal": true}');
+  assert.equal(k.findNote('SETUP', ['A'])?.id, 'written:A/Setup.md');
+  assert.equal(k.findNote('setup', ['B', 'A'])?.id, 'written:B/setup.md');
+  assert.equal(k.findNote('setup', [undefined, 'B'])?.id, 'written:B/setup.md');
+  assert.deepEqual(k.findNote('only b', ['A']), { id: 'written:B/Only B.md', title: 'Only B', project: 'B', personal: true });
+  assert.equal(k.findNote('missing', ['A']), null);
+  assert.deepEqual(k.noteLinks('written:A/Setup.md'), { links: [], backlinks: [] });
+});
+
+test('notes: searchForAi finds written notes and extracted decisions and topics, notes first on a tie; off → []', async () => {
+  const fx = fixture();
+  const k = fx.make();
+  assert.deepEqual(k.searchForAi('LiveService'), []);
+  k.setSettings({ enabled: true });
+  const { project } = seedNotes(k, fx);
+  const id = await k.addSession('rc-1');
+  await k.idle();
+  k.commit(id);
+  const hits = k.searchForAi('LiveService', project);
+  assert.deepEqual(hits[0], { title: 'Stop rules', project, type: 'note', snippet: 'Always stop the LiveService by sending count 0. See Missing page.' });
+  assert.ok(hits.some((h) => h.type === 'decision'));
+  assert.ok(hits.some((h) => h.title === 'Secret' && h.project === 'Diary'), 'personal notes are searchable');
+  assert.ok(k.searchForAi('live service').some((h) => h.type === 'topic' && h.title === 'Live service'));
+  assert.ok(!k.searchForAi('live').some((h) => h.type === 'code'));
+  assert.equal(k.searchForAi('LiveService', undefined, 1).length, 1);
+});

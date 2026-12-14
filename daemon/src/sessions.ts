@@ -69,6 +69,9 @@ type Sess = {
   context?: string;
 };
 
+/** rc's note tools for sessions (see notesmcp.ts): one server entry per session, keyed by the rc session id. */
+export type SessionMcp = { serverFor(sessionKey: string, cwd: string): object[]; forget(sessionKey: string): void };
+
 type QueuedPrompt = { id: string; text: string; attachments?: Attachment[] };
 
 /** A typed name: whitespace collapsed, trimmed, capped; empty → undefined. */
@@ -85,6 +88,7 @@ export class SessionManager extends EventEmitter {
   private readonly sessions = new Map<string, Sess>();
   private active = false;
   private queueSeq = 0;
+  private mcp: SessionMcp | undefined;
 
   constructor(o: { adapters: CliAdapter[]; dir: string; idleMs?: number; endedTtlMs?: number }) {
     super();
@@ -92,6 +96,17 @@ export class SessionManager extends EventEmitter {
     this.dir = o.dir;
     this.idleMs = o.idleMs ?? IDLE_TIMEOUT_MS;
     this.endedTtlMs = o.endedTtlMs ?? ENDED_SESSION_TTL_MS;
+  }
+
+  /** Extra tool servers (rc's note tools) for new, resumed and revived sessions; undefined turns them off. */
+  setMcp(mcp: SessionMcp | undefined): void {
+    this.mcp = mcp;
+  }
+
+  /** The servers for an agent that can reach http MCP servers (Claude yes; others only if they say so), else none. */
+  private mcpServers(agent: AcpAgent, key: string, cwd: string): object[] {
+    if (!this.mcp || agent.caps.raw?.agentCapabilities?.mcpCapabilities?.http !== true) return [];
+    try { return this.mcp.serverFor(key, cwd); } catch { return []; }
   }
 
   list(): SessionSummary[] {
@@ -118,14 +133,15 @@ export class SessionManager extends EventEmitter {
     const adapter = this.adapters.find((a) => a.id === o.cli);
     if (!adapter) throw new NotFound(`unknown cli ${o.cli}`);
     const agent = await AcpAgent.start(adapter.spawn({ cwd: o.cwd, model: o.model, agent: o.agent }));
+    const id = randomUUID();
     let acpId: string;
     try {
-      acpId = await agent.newSession(o.cwd);
+      acpId = await agent.newSession(o.cwd, this.mcpServers(agent, id, o.cwd));
     } catch (e) {
       agent.kill();
+      this.mcp?.forget(id);
       throw e;
     }
-    const id = randomUUID();
     const now = new Date().toISOString();
     const s: Sess = {
       summary: {
@@ -184,15 +200,16 @@ export class SessionManager extends EventEmitter {
       const replay: any[] = [];
       const onReplay = (sid: string, update: any) => { if (sid === savedId) replay.push(update); };
       agent.on('update', onReplay);
+      const id = randomUUID();
       try {
-        await agent.loadSession(savedId, hit.cwd);
+        await agent.loadSession(savedId, hit.cwd, this.mcpServers(agent, id, hit.cwd));
       } catch (e) {
         agent.kill();
+        this.mcp?.forget(id);
         throw e instanceof Unsupported ? e : new Unsupported(String((e as Error).message));
       } finally {
         agent.off('update', onReplay);
       }
-      const id = randomUUID();
       const now = new Date().toISOString();
       const s: Sess = {
         summary: {
@@ -434,6 +451,7 @@ export class SessionManager extends EventEmitter {
     this.append(s, { kind: 'state', state, summary: this.view(s) });
     clearTimeout(s.idleTimer);
     if (state === 'ended') {
+      this.mcp?.forget(s.summary.id);
       // free memory; the event log stays on disk for usage stats
       const t = setTimeout(() => { if (s.summary.state === 'ended') this.sessions.delete(s.summary.id); }, this.endedTtlMs);
       t.unref();
@@ -462,7 +480,7 @@ export class SessionManager extends EventEmitter {
   private async revive(s: Sess): Promise<void> {
     const agent = await AcpAgent.start(s.adapter.spawn({ cwd: s.summary.cwd, model: s.summary.model, agent: s.summary.agent }));
     try {
-      await agent.loadSession(s.acpId, s.summary.cwd);
+      await agent.loadSession(s.acpId, s.summary.cwd, this.mcpServers(agent, s.summary.id, s.summary.cwd));
     } catch (e) {
       agent.kill();
       this.setState(s, 'ended');
