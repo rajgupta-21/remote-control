@@ -690,11 +690,13 @@ export class Containers extends EventEmitter {
     const tail = (def: number) => String(Math.min(Math.max(Number(o.tail) || def, 1), 1000));
     let args: string[];
     let compose = false;
+    const services = new Map<string, string>(); // compose prefixes lines with the container name when container_name is set
     if (o.containerId) {
       const x = await this.raw(o.containerId);
       args = ['logs', '-f', '--tail', tail(200), '-t', String(x.Id).slice(0, 12)];
     } else if (o.project) {
       await this.project(o.project);
+      for (const c of (await this.list()).containers) if (c.project === o.project && c.service) services.set(c.name.replace(/-\d+$/, ''), c.service);
       args = ['compose', '-p', o.project, 'logs', '-f', '--tail', tail(100), '--no-color', '-t'];
       compose = true;
     } else throw new BadRequest('give containerId or project');
@@ -706,6 +708,7 @@ export class Containers extends EventEmitter {
         if (s.ended) return;
         s.lastOutput = this.d.now();
         const l = parseLogLine(line, compose);
+        if (l.src && services.has(l.src)) l.src = services.get(l.src);
         s.buf.push(err ? { ...l, err: true } : l);
         if (s.buf.length >= 200) this.flush(s);
         else s.timer ??= setTimeout(() => this.flush(s), this.d.flushMs);

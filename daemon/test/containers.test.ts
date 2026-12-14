@@ -433,7 +433,9 @@ test('log streams: batched events to their owner, stop, exit, idle, owner gone, 
 
   const id2 = await c.logs('phoneA', { project: 'storefront', tail: 5000 }, send);
   assert.deepEqual(streams[1]!.args, ['compose', '-p', 'storefront', 'logs', '-f', '--tail', '1000', '--no-color', '-t']);
+  streams[1]!.onLine('storefront-redis-1  | 2026-12-14T17:21:04Z Fatal error', false);
   streams[1]!.onExit(0);
+  assert.deepEqual(got.at(-2).lines, [{ src: 'redis', t: '2026-12-14T17:21:04Z', text: 'Fatal error' }], 'container_name prefixes map to the service; pending lines flush before the end');
   assert.deepEqual(got.at(-1), { kind: 'container_logs_end', streamId: id2, reason: 'exited' });
 
   const ids: string[] = [];
