@@ -170,6 +170,7 @@ All `path` fields in file/diff requests are relative to the session cwd; anythin
 | `memoryLine` | `memory` events: every new session gets project memory (below) |
 | `contextMeter` | `SessionSummary.context` and `context_tidied` events: rc compacts Claude's context by itself (below) |
 | `failover` | `failover` and `limit` events, `SessionSummary.limit`: a usage limit switches CLI or waits for the reset (below) |
+| `codeMap` | the code map: `code_*` tools for sessions, and `repos` in `knowledgeGraph` adds repo nodes and repo→repo edges (below) |
 
 ## The AI handles it (features `memoryLine`, `contextMeter`, `failover`)
 
@@ -364,9 +365,9 @@ A schedule rule `{kind: "webhook"}` runs the schedule when something (CI, GitHub
 The daemon keeps one graph for all projects in `~/.remote-control/knowledge/` (`graph.json`, `settings.json`, `state.json`); the phone only draws it. Nothing runs until `enabled` is true, and Claude is only asked about a chat when `enabled` and `chats` are both true. Work runs as jobs, one at a time (FIFO), off the request path.
 
 ```ts
-KNode = {id, type: "chat"|"code"|"decision"|"topic"|"design"|"note", label, summary?, project?, cwd?, path?, symbols?: string[] /* code, ≤ 40 */,
+KNode = {id, type: "chat"|"code"|"decision"|"topic"|"design"|"note"|"repo" /* repo: feature codeMap, only with repos: true */, label, summary?, project?, cwd?, path?, symbols?: string[] /* code, ≤ 40 */,
          sessionId?, artifactId?, boardId?, personal?: true /* note */, ghost?: true /* note */, createdAt, updatedAt}
-KEdge = {from, to, kind: "touched"|"decided"|"about"|"imports"|"made"|"contains"|"related"|"links" /* notes only */}   // undirected for drawing; no duplicate pair + kind
+KEdge = {from, to, kind: "touched"|"decided"|"about"|"imports"|"made"|"contains"|"related"|"links" /* notes only */|"depends"|"calls"|"deploys" /* repos only */}   // undirected for drawing; no duplicate pair + kind
 KSettings = {enabled /* false */, chats /* true */, code /* true */, designs /* true */, projectNotes /* false */,
              update: "manual"|"after_chat"|"daily" /* "manual" */, memory /* false */, vault: {enabled /* false */, path /* "~/rc-knowledge" */}}
 ```
@@ -377,7 +378,7 @@ Node ids are deterministic, so adding the same thing twice updates one node: `ch
 |---|---|---|
 | `knowledgeSettings` | — | `settings: KSettings` |
 | `knowledgeSetSettings` | patch: Partial\<KSettings> (`vault` may be partial too) | `settings: KSettings`. Wrong types, an unknown `update`, or a vault path that is not inside the home folder (`~/…` or a full path, also checked after following symlinks) → `bad_request`. Turning the vault on writes it at once. |
-| `knowledgeGraph` | project? (a project name, `basename(cwd)`), notes? (boolean) | `{nodes: KNode[], edges: KEdge[], builtAt?}` — with `project`: that project's nodes plus the topics and decisions linked to them. With `notes: true` (feature `notes`) the user's written notes (`note` nodes, id `written:<path>`), ghosts for unresolved `[[links]]` (`ghost: true`) and `links` edges are merged in, plus other projects' notes joined to the project's nodes; without it there are no `note` nodes or `links` edges. |
+| `knowledgeGraph` | project? (a project name, `basename(cwd)`), notes? (boolean), repos? (boolean) | `{nodes: KNode[], edges: KEdge[], builtAt?}` — with `project`: that project's nodes plus the topics and decisions linked to them. With `notes: true` (feature `notes`) the user's written notes (`note` nodes, id `written:<path>`), ghosts for unresolved `[[links]]` (`ghost: true`) and `links` edges are merged in, plus other projects' notes joined to the project's nodes; without it there are no `note` nodes or `links` edges. With `repos: true` (feature `codeMap`) every mapped repo of the known projects is added as a `repo` node (see "Code map"); without it there are none, so older apps never see the type. |
 | `knowledgeAddSession` | sessionId (live or ended rc session id, or a saved id), commit? | `{jobId}`. Off → `bad_request` "Turn on the knowledge graph in Settings first"; unknown session → `not_found`. With `commit: true` the job adds its notes itself. |
 | `knowledgeJob` | jobId | `{state: "running"\|"ready"\|"committed"\|"discarded"\|"failed", steps: {label, state: "done"\|"running"\|"skipped"\|"failed", detail?}[], proposal?: {nodes, edges, newNodes, newEdges, updatedNodes}, error?}`; unknown or expired → `not_found` |
 | `knowledgeCommit` | jobId | `{newNodes, newEdges, updatedNodes}` — merges a `ready` proposal (and rewrites the vault when on); any other state → `conflict` |
@@ -413,3 +414,35 @@ The note's id goes in the field `noteId`, not `id`: the request frame's own `id`
 | `noteDraft` | project, title, body, prompt | `{body}` — Claude (no tools, 90 s limit) rewrites the note using the current text and the 10 best matching notes; nothing is saved. No Claude → `bad_request` "Claude Code is not available on this computer". |
 
 Memory for new sessions also scores written notes as `- Note: <title> — <summary>` lines (personal notes are never added automatically).
+
+## Code map (feature `codeMap`)
+
+A local, deterministic index of the code in the folders where sessions run, so the AI can find where things are, what calls what and how repos connect without grepping and reading files. No model is asked; the user's folders are only read. It is not tied to the knowledge graph's settings: like Grep, it only reads code that the session can read anyway, and it stays on this computer.
+
+**What is indexed.** A session folder means its git repo, or — for a folder that is not in a repo — every git repo one or two levels below it (a *workspace*; hidden folders, `node_modules` and `.rc-worktrees` skipped; at most 60 repos). A repo inside a workspace that rc has seen (a session or `code_index` ran in the workspace folder) sees its siblings too. Only folders inside the user's home folder (not home itself) are indexed. Per repo: the files from `git ls-files --cached --others --exclude-standard` (tracked plus untracked-not-ignored; at most 30,000), without vendored, generated or build output (`node_modules`, `vendor`, `dist`, `build`, `out`, `coverage`, `.next`, `generated`, …), lock files, binaries and files over 512 KB (listed, not parsed).
+
+- TS/TSX/JS: the TypeScript compiler API (when it loads; otherwise files are listed without symbols). Symbols (classes, interfaces, type aliases, enums, functions, methods, exported consts and object-literal members) with kind, signature, first JSDoc line, line range and exported flag; imports with their bindings, resolved through relative paths, tsconfig `baseUrl`/`paths` and sibling packages (a repo whose `package.json` name matches, through its barrel); references from each symbol to imported or local names (calls and uses, `this.x.m()` through constructor-injected types); NestJS routes (`@Controller` + `@Get/@Post/…`, `setGlobalPrefix`, `@MessagePattern`/`@EventPattern`); Express routes (`router.get/post/…`) with their `router.use('/prefix', other)` mount chain; outgoing HTTP calls (`axios`, `fetch`, `HttpService`, `api.get`, …) with URLs from strings, templates, `+`, `urlJoin` and same-file constants.
+- Python: top-level functions, classes and methods with lines and docstrings, imports, Flask/FastAPI route decorators, `requests`/`httpx` calls.
+- YAML: Kubernetes objects (kind/name, images, hosts named in values, Ingress routes), docker-compose services, ansible plays.
+- Per repo: README first meaningful line, `package.json` name/description/dependencies, stack, entry points, branch and HEAD.
+
+**Resolution and confidence.** References are resolved when asked, across all repos of the scope: *exact* when an import was followed to a declaration; *likely* through constructor injection, a sibling package, or a class whose member wasn't found (inherited); *guess* for HTTP calls matched to a route in another repo by path (suffix match, `:param` wildcards, a bonus when a host, env var or leading path segment names the repo; more than three equally good routes → no match) and for k8s/compose names matched to repos (name, image or abbreviation such as `scdo` for `scd-orchestrator-service`; unique matches only). Repo→repo edges: `depends` (package.json, exact), `calls` (HTTP or k8s/compose env, guess), `deploys` (k8s/compose, guess). Dynamic code, DI tokens and string-built names are invisible to it.
+
+**Storage and freshness.** One compact JSON file per repo: `~/.remote-control/codemap/<first 16 hex of sha1(real path)>/index.json` (plus `root`, the path), and `codemap/workspaces.json`. Updates are incremental: a file is parsed again only when its mtime or size changed; deleted files are dropped; the index format version is part of the schema (a newer extractor rebuilds). Indexes of folders that no longer exist are deleted 30 s after the daemon starts. A query first checks each repo of its scope for changed files (one `git ls-files` + one `lstat` per file, at most every 10 s per repo) and re-indexes them within 1.5 s; what doesn't fit is finished by the background worker and the answer says it is still updating. Building runs in the background, one repo at a time, yielding to the event loop every 25 ms; it never blocks a session start. Loaded indexes are dropped from memory after 10 minutes unused.
+
+**When.** Every session start or resume (its folder; a worktree's own checkout), `knowledgeRebuild` (every known project, in the background, even though the rebuild itself needs the graph on), and `code_index`.
+
+**Tools.** rc's MCP server (`/mcp`, `rc-notes`) gives every session that can reach it these tools, whether or not the knowledge graph is on. `path` arguments are absolute, `~/…` or relative to the session folder (default: the session folder). Answers are short text (≤ 6,000 characters, cut at a line with a note), end with a freshness line (`[Code map: 19 of 19 repos indexed, up to date with the files on disk.]`), and when the map has nothing say "Not in the code map — use Grep/Read."
+
+| tool | arguments | answer |
+|---|---|---|
+| `code_overview` | path? | A workspace: each repo's purpose, stack, files/symbols/endpoints, entry points and branch, then the connections (`A → B (package / HTTP ×n / k8s env) [guess]`; a package used by 4+ repos listed once). One repo (or a session inside one): folders, most imported files, endpoints by path, what it uses from each sibling (top symbols), its HTTP calls out, who uses it and calls it. |
+| `code_find` | query, kind? (`class`, `interface`, `type`, `enum`, `function`, `method`, `const`, `k8s`, `compose`, `playbook`, `endpoint`, `file`, `repo`), repo?, path? | Up to 20 matches, best first: exact name, prefix, every word (camelCase/kebab/snake aware), squashed substring; then weak matches by folder name or doc comment. Exported symbols and the session's repo rank higher, tests lower. Each: kind, name, `path:line`, signature. |
+| `code_symbol` | name? or id? (`path#Name`), path? | Kind, location and line range, signature, doc, the routes it handles, members (classes), a code excerpt when ≤ 15 lines, who uses it (≤ 15, across repos), what it uses, its HTTP calls, each with `[likely]`/`[guess]` when not exact; other symbols with the same name. |
+| `code_file` | file, path? | Outline (symbols with line ranges), routes, HTTP calls (with matched routes), imported files and packages, files that import it. |
+| `code_endpoints` | repo?, query?, path? | Routes per repo with full paths and handlers (≤ 60) and the code in other repos that calls each (≤ 3, guesses). |
+| `code_index` | path | Indexes a repo or workspace folder inside the home folder (waits up to 60 s, the rest continues in the background): `Indexed N repos in <folder>: files, symbols, endpoints (s)`. Outside home, home itself, or no repos → error. |
+
+**Steering.** When the session's folder has a code map and the session can reach rc's tools, one line is added to its project memory (Claude: the system prompt append; other CLIs: the hidden first-prompt context): "This project has an rc code map (N repos). Use code_overview / code_find / code_symbol / code_file / code_endpoints first …; fall back to Grep/Read when the map has no answer or says it is unsure." The tool descriptions say the same.
+
+**Phone.** `knowledgeGraph {repos: true}` adds, for every known project folder with a map (and only `project`'s with `project`), one `repo` node per indexed repo — `id: "repo:<real path>"`, `label` the folder name, `summary` "purpose · stack · N files, M endpoints", `project` the workspace's (or repo's) folder name, `cwd`/`path` the repo — and `depends`/`calls`/`deploys` edges between them, plus `contains` from a repo to the `code` nodes inside it. They are computed per request: never stored in `graph.json` or exported to the vault. Symbols stay out of the phone graph.
