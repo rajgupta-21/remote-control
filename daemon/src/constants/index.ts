@@ -105,9 +105,21 @@ export const FEATURE = {
   globalLists: 'globalLists', // designList / boardList with {all: true} list every known project
   knowledge: 'knowledge', // knowledge graph (chats, code, designs, notes) and memory for new sessions
   notes: 'notes', // written notes in the vault: notes* / note* requests, `notes` in knowledgeGraph
+  containers: 'containers', // Docker containers and compose projects; containerList reports whether Docker is there
 } as const;
 /** Optional features this daemon offers; the phone shows their UI only when listed. Add a name only once it works. */
-export const FEATURES: string[] = [FEATURE.sendNow, FEATURE.lidTimeout, FEATURE.newSessionTitle, FEATURE.questions, FEATURE.update, FEATURE.schedules, FEATURE.boards, FEATURE.boardShare, FEATURE.boardAi, FEATURE.recap, FEATURE.webhooks, FEATURE.globalLists, FEATURE.knowledge, FEATURE.notes];
+export const FEATURES: string[] = [FEATURE.sendNow, FEATURE.lidTimeout, FEATURE.newSessionTitle, FEATURE.questions, FEATURE.update, FEATURE.schedules, FEATURE.boards, FEATURE.boardShare, FEATURE.boardAi, FEATURE.recap, FEATURE.webhooks, FEATURE.globalLists, FEATURE.knowledge, FEATURE.notes, FEATURE.containers];
+
+// Containers (docker CLI)
+export const DOCKER_QUERY_TIMEOUT_MS = 20_000; // ps, inspect, stats, df
+export const DOCKER_ACTION_TIMEOUT_MS = 2 * 60_000; // start, stop, restart, rm (stop waits up to 10 s per container)
+export const DOCKER_JOB_TIMEOUT_MS = 10 * 60_000; // create (image pull), pull, compose actions
+export const DOCKER_JOB_KEEP_MS = 30 * 60_000; // finished jobs stay readable this long
+export const DOCKER_STATE_CACHE_MS = 5_000; // actions re-check "is docker running" at most this often
+export const DOCKER_DF_CACHE_MS = 60_000; // volume sizes (docker system df -v takes about a second)
+export const DOCKER_LOGS_MAX = 4; // log streams at once
+export const DOCKER_LOGS_IDLE_MS = 10 * 60_000; // a stream with no output this long stops
+export const DOCKER_LOGS_FLUSH_MS = 200; // log lines are batched into one event this often
 
 // Designs: Tailwind Play CDN, pinned and bundled into each version so designs render offline on the phone
 export const TAILWIND_URL = 'https://cdn.tailwindcss.com/3.4.17';
