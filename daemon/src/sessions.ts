@@ -17,6 +17,7 @@ import type {
   SessionSummary,
 } from './types/index.ts';
 import { attachmentChips, toContentBlocks, type Attachment } from './attachments.ts';
+import { cleanGeneratedTitle, titlePrompt } from './sessiontitle.ts';
 import { PROMPT_QUEUE_MAX, ACTIVE_STATES, EDIT_TOOL_KINDS as EDIT_KINDS, ENDED_SESSION_TTL_MS, IDLE_TIMEOUT_MS, TITLE_MAX_CHARS } from './constants/index.ts';
 
 export { ConflictError, NotFound };
@@ -67,7 +68,12 @@ type Sess = {
   realCwd: string;
   /** Sent before the first prompt only (knowledge memory); the chat shows the prompt alone. */
   context?: string;
+  /** Set while the title is the automatic one (cut-off prompt or folder name) and Claude may still replace it. */
+  autoTitle?: { tried: boolean };
 };
+
+/** Asks a model for a short title; resolves to its raw answer. */
+export type Titler = (prompt: string) => Promise<string>;
 
 /** rc's note tools for sessions (see notesmcp.ts): one server entry per session, keyed by the rc session id. */
 export type SessionMcp = { serverFor(sessionKey: string, cwd: string): object[]; forget(sessionKey: string): void };
@@ -90,6 +96,7 @@ export class SessionManager extends EventEmitter {
   private queueSeq = 0;
   private mcp: SessionMcp | undefined;
   private personalDirs: () => string[] = () => [];
+  private titler: Titler | undefined;
 
   constructor(o: { adapters: CliAdapter[]; dir: string; idleMs?: number; endedTtlMs?: number }) {
     super();
@@ -107,6 +114,26 @@ export class SessionManager extends EventEmitter {
   /** Where the personal notes folders are (real paths); file edits inside them are refused before any policy runs. */
   setPersonalDirs(fn: () => string[]): void {
     this.personalDirs = fn;
+  }
+
+  /** Names unnamed sessions from their first prompt (once, in the background); undefined keeps the cut-off prompt. */
+  setTitler(fn: Titler | undefined): void {
+    this.titler = fn;
+  }
+
+  /** Replace the automatic title with one written from [text], unless the session was named meanwhile or is gone. */
+  private autoName(s: Sess, text: string): void {
+    if (!s.autoTitle || s.autoTitle.tried || !this.titler || !text.trim()) return;
+    s.autoTitle.tried = true;
+    const id = s.summary.id;
+    this.titler(titlePrompt(text)).then(
+      (out) => {
+        const t = cleanGeneratedTitle(out);
+        if (!t || !s.autoTitle || this.sessions.get(id) !== s) return;
+        this.rename(id, t);
+      },
+      (e) => console.warn(`session title for ${id}: ${(e as Error).message}`),
+    );
   }
 
   /** The servers for an agent that can reach http MCP servers (Claude yes; others only if they say so), else none. */
@@ -186,6 +213,7 @@ export class SessionManager extends EventEmitter {
       refreshing: Promise.resolve(),
       realCwd: realCwd(o.cwd),
       ...(o.context && o.prompt ? { context: o.context } : {}),
+      ...(cleanTitle(o.title) ? {} : { autoTitle: { tried: false } }),
     };
     this.sessions.set(id, s);
     this.attach(s, agent);
@@ -238,6 +266,7 @@ export class SessionManager extends EventEmitter {
   async prompt(id: string, text: string, attachments: Attachment[] = [], fromQueue = false): Promise<void> {
     const s = this.must(id);
     if (s.summary.state === 'ended') throw new Error('session ended');
+    this.autoName(s, text);
     if (s.turn) return this.enqueue(s, { id: `q${++this.queueSeq}`, text, attachments });
     s.turn = true; // claim the turn before any await so a second prompt can't race a revive
     s.keepQueue = false; // a send-now from an earlier turn never applies to this one
@@ -377,6 +406,7 @@ export class SessionManager extends EventEmitter {
     const t = title.replace(/\s+/g, ' ').trim().slice(0, TITLE_MAX_CHARS);
     if (!t) throw new BadRequest('title is empty');
     s.summary.title = t;
+    s.autoTitle = undefined; // named now: a title still being made is dropped
     this.append(s, { kind: 'state', state: s.summary.state, summary: this.view(s) });
     return this.view(s);
   }
