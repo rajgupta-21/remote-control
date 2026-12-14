@@ -71,6 +71,16 @@ class ReducerTest {
         assertTrue(st.s1().pending.isEmpty())
     }
 
+    @Test fun resolvedWithAReasonAddsAMutedLine() {
+        var st = start()
+        st = reduce(st, f(Event.PermissionResolved("r1", null, "rc", reason = "Blocked: personal notes are read-only for the AI")))
+        val n = st.s1().timeline.single() as Item.Notice
+        assertEquals("Blocked: personal notes are read-only for the AI", n.text)
+        assertEquals(false, n.error)
+        st = reduce(st, f(Event.PermissionResolved("r2", "a", "phone")))
+        assertEquals(1, st.s1().timeline.size)
+    }
+
     @Test fun commandsAndChangesAreReplaced() {
         var st = start()
         st = reduce(st, f(acp("""{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"compact","description":"Summarise"},{"name":"model","description":"Pick model"}]}""")))

@@ -108,15 +108,16 @@ export class AcpAgent extends EventEmitter {
     });
   }
 
-  async newSession(cwd: string): Promise<string> {
-    const r: any = await this.guard(this.conn.agent.request(methods.agent.session.new, { cwd, mcpServers: [] }));
+  /** [mcpServers]: extra tool servers for the session (ACP `McpServer` entries), e.g. rc's note tools. */
+  async newSession(cwd: string, mcpServers: object[] = []): Promise<string> {
+    const r: any = await this.guard(this.conn.agent.request(methods.agent.session.new, { cwd, mcpServers } as any));
     this.sessions.set(r.sessionId, { modes: r.modes, configOptions: r.configOptions, models: r.models });
     return r.sessionId;
   }
 
-  async loadSession(sessionId: string, cwd: string): Promise<void> {
+  async loadSession(sessionId: string, cwd: string, mcpServers: object[] = []): Promise<void> {
     if (!this.caps.loadSession) throw new Unsupported('agent cannot load sessions');
-    const r: any = await this.guard(this.conn.agent.request(methods.agent.session.load, { sessionId, cwd, mcpServers: [] }));
+    const r: any = await this.guard(this.conn.agent.request(methods.agent.session.load, { sessionId, cwd, mcpServers } as any));
     this.sessions.set(sessionId, { modes: r?.modes, configOptions: r?.configOptions, models: r?.models });
   }
 

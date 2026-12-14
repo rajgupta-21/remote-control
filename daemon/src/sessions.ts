@@ -5,7 +5,7 @@ import { basename, isAbsolute, normalize, relative, sep } from 'node:path';
 import { AcpAgent, type ElicitationAnswer } from './acp.ts';
 import { parseQuestion, toContent, type Question } from './questions.ts';
 import { EventLog } from './eventlog.ts';
-import { decide, ruleFor } from './policy.ts';
+import { decide, ruleFor, touchesPersonal } from './policy.ts';
 import * as git from './git.ts';
 import { BadRequest, ConflictError, NotFound, Unsupported } from './errors.ts';
 import type {
@@ -54,7 +54,7 @@ type Sess = {
   prior: Set<string>;
   rules: string[];
   pending: Map<string, { req: PermissionRequest; respond: (o: string | null) => void; toolKind: string; toolTitle: string }>;
-  tools: Map<string, { kind: string; paths: string[] }>;
+  tools: Map<string, { kind: string; paths: string[]; abs?: string[] }>;
   idleTimer?: NodeJS.Timeout;
   turn: boolean;
   /** Follow-ups sent while a turn was running; started one by one when it ends. */
@@ -68,6 +68,9 @@ type Sess = {
   /** Sent before the first prompt only (knowledge memory); the chat shows the prompt alone. */
   context?: string;
 };
+
+/** rc's note tools for sessions (see notesmcp.ts): one server entry per session, keyed by the rc session id. */
+export type SessionMcp = { serverFor(sessionKey: string, cwd: string): object[]; forget(sessionKey: string): void };
 
 type QueuedPrompt = { id: string; text: string; attachments?: Attachment[] };
 
@@ -85,6 +88,8 @@ export class SessionManager extends EventEmitter {
   private readonly sessions = new Map<string, Sess>();
   private active = false;
   private queueSeq = 0;
+  private mcp: SessionMcp | undefined;
+  private personalDirs: () => string[] = () => [];
 
   constructor(o: { adapters: CliAdapter[]; dir: string; idleMs?: number; endedTtlMs?: number }) {
     super();
@@ -92,6 +97,22 @@ export class SessionManager extends EventEmitter {
     this.dir = o.dir;
     this.idleMs = o.idleMs ?? IDLE_TIMEOUT_MS;
     this.endedTtlMs = o.endedTtlMs ?? ENDED_SESSION_TTL_MS;
+  }
+
+  /** Extra tool servers (rc's note tools) for new, resumed and revived sessions; undefined turns them off. */
+  setMcp(mcp: SessionMcp | undefined): void {
+    this.mcp = mcp;
+  }
+
+  /** Where the personal notes folders are (real paths); file edits inside them are refused before any policy runs. */
+  setPersonalDirs(fn: () => string[]): void {
+    this.personalDirs = fn;
+  }
+
+  /** The servers for an agent that can reach http MCP servers (Claude yes; others only if they say so), else none. */
+  private mcpServers(agent: AcpAgent, key: string, cwd: string): object[] {
+    if (!this.mcp || agent.caps.raw?.agentCapabilities?.mcpCapabilities?.http !== true) return [];
+    try { return this.mcp.serverFor(key, cwd); } catch { return []; }
   }
 
   list(): SessionSummary[] {
@@ -118,14 +139,15 @@ export class SessionManager extends EventEmitter {
     const adapter = this.adapters.find((a) => a.id === o.cli);
     if (!adapter) throw new NotFound(`unknown cli ${o.cli}`);
     const agent = await AcpAgent.start(adapter.spawn({ cwd: o.cwd, model: o.model, agent: o.agent }));
+    const id = randomUUID();
     let acpId: string;
     try {
-      acpId = await agent.newSession(o.cwd);
+      acpId = await agent.newSession(o.cwd, this.mcpServers(agent, id, o.cwd));
     } catch (e) {
       agent.kill();
+      this.mcp?.forget(id);
       throw e;
     }
-    const id = randomUUID();
     const now = new Date().toISOString();
     const s: Sess = {
       summary: {
@@ -184,15 +206,16 @@ export class SessionManager extends EventEmitter {
       const replay: any[] = [];
       const onReplay = (sid: string, update: any) => { if (sid === savedId) replay.push(update); };
       agent.on('update', onReplay);
+      const id = randomUUID();
       try {
-        await agent.loadSession(savedId, hit.cwd);
+        await agent.loadSession(savedId, hit.cwd, this.mcpServers(agent, id, hit.cwd));
       } catch (e) {
         agent.kill();
+        this.mcp?.forget(id);
         throw e instanceof Unsupported ? e : new Unsupported(String((e as Error).message));
       } finally {
         agent.off('update', onReplay);
       }
-      const id = randomUUID();
       const now = new Date().toISOString();
       const s: Sess = {
         summary: {
@@ -434,6 +457,7 @@ export class SessionManager extends EventEmitter {
     this.append(s, { kind: 'state', state, summary: this.view(s) });
     clearTimeout(s.idleTimer);
     if (state === 'ended') {
+      this.mcp?.forget(s.summary.id);
       // free memory; the event log stays on disk for usage stats
       const t = setTimeout(() => { if (s.summary.state === 'ended') this.sessions.delete(s.summary.id); }, this.endedTtlMs);
       t.unref();
@@ -462,7 +486,7 @@ export class SessionManager extends EventEmitter {
   private async revive(s: Sess): Promise<void> {
     const agent = await AcpAgent.start(s.adapter.spawn({ cwd: s.summary.cwd, model: s.summary.model, agent: s.summary.agent }));
     try {
-      await agent.loadSession(s.acpId, s.summary.cwd);
+      await agent.loadSession(s.acpId, s.summary.cwd, this.mcpServers(agent, s.summary.id, s.summary.cwd));
     } catch (e) {
       agent.kill();
       this.setState(s, 'ended');
@@ -503,12 +527,13 @@ export class SessionManager extends EventEmitter {
     this.append(s, { kind: 'acp', update });
     const t = update.sessionUpdate;
     if (t === 'tool_call' || t === 'tool_call_update') {
-      const prev = s.tools.get(update.toolCallId) ?? { kind: 'other', paths: [] };
+      const prev: { kind: string; paths: string[]; abs?: string[] } = s.tools.get(update.toolCallId) ?? { kind: 'other', paths: [] };
       const kind = update.kind ?? prev.kind;
       const paths = (update.locations ?? []).map((l: any) => this.rel(s, l.path)).filter(Boolean) as string[];
       const diffPaths = (update.content ?? []).filter((c: any) => c?.type === 'diff').map((c: any) => this.rel(s, c.path)).filter(Boolean) as string[];
       const all = [...new Set([...prev.paths, ...paths, ...diffPaths])];
-      s.tools.set(update.toolCallId, { kind, paths: all });
+      const abs = [...new Set([...(prev.abs ?? []), ...(update.locations ?? []).map((l: any) => l?.path).filter((p: unknown) => typeof p === 'string')])] as string[];
+      s.tools.set(update.toolCallId, { kind, paths: all, abs });
       if (EDIT_KINDS.has(kind)) all.forEach((p) => s.touched.add(p));
       if (EDIT_KINDS.has(kind) && update.status === 'completed') {
         s.refreshing = s.refreshing.then(() => this.refreshChanges(s));
@@ -550,6 +575,17 @@ export class SessionManager extends EventEmitter {
     const raw: any = req.toolCall.rawInput;
     const detail = typeof raw?.command === 'string' ? raw.command : typeof raw?.path === 'string' ? raw.path : undefined;
     const toolTitle = String(detail ?? req.toolCall.title ?? '');
+    let blocked = false;
+    try {
+      const locs = [...(req.toolCall.locations ?? []).map((l: any) => l?.path), ...(s.tools.get(req.toolCall.toolCallId)?.abs ?? [])].filter((p): p is string => typeof p === 'string');
+      blocked = touchesPersonal(toolKind, raw, locs, this.personalDirs(), s.summary.cwd);
+    } catch { /* an unreadable path must not break the permission flow */ }
+    if (blocked) {
+      const opt = req.options.find((o) => o.kind === 'reject_once') ?? req.options.find((o) => o.kind.startsWith('reject'));
+      respond(opt?.optionId ?? null);
+      this.append(s, { kind: 'permission_resolved', requestId: randomUUID(), optionId: opt?.optionId ?? null, by: 'policy', reason: 'Blocked: personal notes are read-only for the AI' });
+      return;
+    }
     if (decide(s.summary.askBefore, toolKind, toolTitle, s.rules) === 'allow') {
       const opt = req.options.find((o) => o.kind === 'allow_once') ?? req.options.find((o) => o.kind.startsWith('allow'));
       respond(opt?.optionId ?? null);

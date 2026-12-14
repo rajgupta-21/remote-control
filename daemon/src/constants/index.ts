@@ -104,9 +104,10 @@ export const FEATURE = {
   webhooks: 'webhooks', // signed webhook trigger for schedules
   globalLists: 'globalLists', // designList / boardList with {all: true} list every known project
   knowledge: 'knowledge', // knowledge graph (chats, code, designs, notes) and memory for new sessions
+  notes: 'notes', // written notes in the vault: notes* / note* requests, `notes` in knowledgeGraph
 } as const;
 /** Optional features this daemon offers; the phone shows their UI only when listed. Add a name only once it works. */
-export const FEATURES: string[] = [FEATURE.sendNow, FEATURE.lidTimeout, FEATURE.newSessionTitle, FEATURE.questions, FEATURE.update, FEATURE.schedules, FEATURE.boards, FEATURE.boardShare, FEATURE.boardAi, FEATURE.recap, FEATURE.webhooks, FEATURE.globalLists, FEATURE.knowledge];
+export const FEATURES: string[] = [FEATURE.sendNow, FEATURE.lidTimeout, FEATURE.newSessionTitle, FEATURE.questions, FEATURE.update, FEATURE.schedules, FEATURE.boards, FEATURE.boardShare, FEATURE.boardAi, FEATURE.recap, FEATURE.webhooks, FEATURE.globalLists, FEATURE.knowledge, FEATURE.notes];
 
 // Designs: Tailwind Play CDN, pinned and bundled into each version so designs render offline on the phone
 export const TAILWIND_URL = 'https://cdn.tailwindcss.com/3.4.17';
@@ -254,3 +255,9 @@ export const KNOWLEDGE_DAILY_CHECK_MS = 3_600_000;
 export const KNOWLEDGE_MEMORY_NOTES = 8;
 export const KNOWLEDGE_MEMORY_MAX = 2_000;
 export const KNOWLEDGE_VAULT_MANIFEST = '.rc-knowledge-manifest.json';
+/** Written notes: folders and files in the vault that rc owns, and how notes are summarised and trashed. */
+export const KNOWLEDGE_TRASH_DIR = '.rc-trash';
+export const KNOWLEDGE_EXPORT_DIR = '_rc';
+export const KNOWLEDGE_PROJECT_MARKER = '.rcproject.json';
+export const KNOWLEDGE_NOTE_SUMMARY = 200;
+export const KNOWLEDGE_TRASH_DAYS = 30;

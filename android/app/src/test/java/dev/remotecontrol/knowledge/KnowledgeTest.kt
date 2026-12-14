@@ -9,12 +9,16 @@ import dev.remotecontrol.model.KSettings
 import dev.remotecontrol.model.KType
 import dev.remotecontrol.model.KUpdate
 import dev.remotecontrol.model.KVault
+import dev.remotecontrol.model.NotesProject
 import dev.remotecontrol.model.RcJson
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -122,6 +126,45 @@ class KnowledgeTest {
         assertEquals("chat:1", tg.last().nodes.single().id)
     }
 
+    private fun note(id: String, project: String = "rc", ghost: Boolean = false) =
+        KNode(id, KType.NOTE, id.substringAfterLast('/').removeSuffix(".md"), null, project, ghost = ghost)
+
+    @Test fun noteActionsByKind() {
+        val written = note("written:rc/A.md")
+        val ghost = note("ghost:rc/b", ghost = true)
+        assertEquals(listOf(NoteAction.Edit, NoteAction.Rename, NoteAction.Delete), noteActions(written, true))
+        assertEquals(listOf(NoteAction.CreateThis), noteActions(ghost, true))
+        assertEquals(listOf(NoteAction.KeepAsMine), noteActions(n("decision:x", KType.DECISION), true))
+        assertEquals(listOf(NoteAction.KeepAsMine), noteActions(n("topic:x", KType.TOPIC), true))
+        assertTrue(noteActions(n("chat:x", KType.CHAT), true).isEmpty())
+        assertTrue(noteActions(n("code:x", KType.CODE), true).isEmpty())
+        listOf(written, ghost, n("decision:x", KType.DECISION), n("topic:x", KType.TOPIC)).forEach { assertTrue(noteActions(it, false).isEmpty()) }
+    }
+
+    @Test fun linksFromANoteAreNotesAndBacklinksOnTheOtherSide() {
+        val a = note("written:rc/A.md"); val b = note("written:rc/B.md"); val ghost = note("ghost:rc/c", ghost = true)
+        val graph = KGraph(listOf(a, b, ghost), listOf(KEdge(a.id, b.id, "links"), KEdge(a.id, ghost.id, "links")))
+        val onA = noteGroups(graph, a)
+        assertEquals(listOf("Notes"), onA.map { it.title })
+        assertEquals(listOf(b.id, ghost.id), onA.single().nodes.map { it.id })
+        val onB = noteGroups(graph, b)
+        assertEquals(listOf("Backlinks"), onB.map { it.title })
+        assertEquals(listOf(a.id), onB.single().nodes.map { it.id })
+    }
+
+    @Test fun mutualLinksShowInBothGroups() {
+        val a = note("written:rc/A.md"); val b = note("written:rc/B.md")
+        val graph = KGraph(listOf(a, b), listOf(KEdge(a.id, b.id, "links"), KEdge(b.id, a.id, "links")))
+        assertEquals(listOf("Notes", "Backlinks"), noteGroups(graph, a).map { it.title })
+    }
+
+    @Test fun aNoteLinkedByAnotherEdgeKindIsListedUnderNotes() {
+        val a = note("written:rc/A.md"); val d = n("decision:x", KType.DECISION)
+        val graph = KGraph(listOf(a, d), listOf(KEdge(d.id, a.id, "about")))
+        assertEquals(listOf("Notes"), noteGroups(graph, d).map { it.title })
+        assertEquals(listOf("Decisions"), noteGroups(graph, a).map { it.title })
+    }
+
     @Test fun wikiLinksSplitAndResolve() {
         val s = wikiSegments("Fixed by [[Stop by sending count 0]] and [[Foreground services|services]].")
         assertEquals(listOf("Fixed by ", "Stop by sending count 0", " and ", "Foreground services", "."), s.map { it.text })
@@ -173,5 +216,77 @@ class KnowledgeTest {
         val pv = previewGraph(g, p)
         assertEquals(setOf("chat:3", "topic:fg", "code:Live.kt"), pv.nodes.map { it.id }.toSet())
         assertTrue(pv.edges.any { it.from == "chat:3" })
+    }
+
+    @Test fun notesBodies() {
+        assertEquals("""{"project":"rc","notes":true}""", KnowledgeBodies.graph("rc", notes = true).toString())
+        assertEquals("{}", KnowledgeBodies.graph(null, false).toString())
+        assertEquals(
+            """{"project":"My learning","title":"Coroutines","body":"x"}""",
+            KnowledgeBodies.saveNote("My learning", "Coroutines", "x", id = null, baseMtime = null, baseHash = null).toString(),
+        )
+        assertEquals(
+            """{"project":"p","title":"T","body":"b","noteId":"written:p/T.md","baseMtime":5,"baseHash":"h"}""",
+            KnowledgeBodies.saveNote("p", "T", "b", id = "written:p/T.md", baseMtime = 5, baseHash = "h").toString(),
+        )
+        assertEquals("""{"noteId":"written:p/T.md"}""", KnowledgeBodies.noteId("written:p/T.md").toString())
+        assertEquals("""{"noteId":"written:p/T.md","title":"N"}""", KnowledgeBodies.rename("written:p/T.md", "N").toString())
+        assertEquals("""{"nodeId":"topic:x"}""", KnowledgeBodies.keepNote("topic:x", null).toString())
+        assertEquals("""{"nodeId":"decision:d","project":"rc"}""", KnowledgeBodies.keepNote("decision:d", "rc").toString())
+    }
+
+    @Test fun decodesNoteNodes() {
+        val g = RcJson.decodeFromString(
+            KGraph.serializer(),
+            """{"nodes":[{"id":"written:rc/A.md","type":"note","label":"A","personal":true},{"id":"ghost:rc/b","type":"note","label":"B","ghost":true}],""" +
+                """"edges":[{"from":"written:rc/A.md","to":"ghost:rc/b","kind":"links"}]}""",
+        )
+        assertTrue(g.nodes[0].personal); assertFalse(g.nodes[0].ghost)
+        assertTrue(g.nodes[1].ghost); assertFalse(g.nodes[1].personal)
+        assertEquals("links", g.edges[0].kind)
+        assertEquals("Note", typeLabel(KType.NOTE)); assertEquals("My notes", typePlural(KType.NOTE))
+        assertEquals(KType.NOTE, KType.ALL.last())
+    }
+
+    @Test fun requestKnowledgeSendsNoteRequests() = runBlocking {
+        val sent = mutableListOf<Pair<String, JsonObject>>()
+        val timeouts = mutableMapOf<String, Long?>()
+        val src = RequestKnowledge { t, b, ms ->
+            sent += t to b
+            timeouts[t] = ms
+            when (t) {
+                "notesProjects" -> buildJsonObject { put("projects", buildJsonArray { add(buildJsonObject { put("name", "rc"); put("personal", true); put("notes", 3) }) }) }
+                "notesCreateProject" -> buildJsonObject { put("name", "My learning") }
+                "noteRead" -> buildJsonObject { put("id", "written:rc/A.md"); put("title", "A"); put("project", "rc"); put("body", "hi") }
+                "noteSave" -> buildJsonObject { put("id", "written:rc/A.md"); put("conflict", true) }
+                "noteRename" -> buildJsonObject { put("id", "written:rc/B.md"); put("relinked", 2) }
+                "noteKeep" -> buildJsonObject { put("id", "written:rc/K.md") }
+                "noteDraft" -> buildJsonObject { put("body", "drafted") }
+                else -> JsonObject(emptyMap())
+            }
+        }
+        assertEquals(listOf(NotesProject("rc", true, 3)), src.projects())
+        assertEquals("My learning", src.createProject("My learning"))
+        assertEquals("hi", src.readNote("written:rc/A.md").body)
+        assertTrue(src.saveNote("rc", "A", "x").conflict)
+        assertEquals(2, src.renameNote("written:rc/A.md", "B").relinked)
+        src.deleteNote("written:rc/B.md")
+        assertEquals("written:rc/K.md", src.keepNote("topic:x"))
+        assertEquals("drafted", src.draftNote("rc", "A", "", "write"))
+        src.graph("rc", notes = true)
+        assertEquals(RequestKnowledge.DRAFT_TIMEOUT_MS, timeouts["noteDraft"])
+        assertTrue("draft waits longer than the daemon's 90 s", RequestKnowledge.DRAFT_TIMEOUT_MS > 90_000L)
+        assertEquals(RequestKnowledge.GRAPH_TIMEOUT_MS, timeouts["knowledgeGraph"])
+        assertEquals(
+            listOf("notesProjects", "notesCreateProject", "noteRead", "noteSave", "noteRename", "noteDelete", "noteKeep", "noteDraft", "knowledgeGraph"),
+            sent.map { it.first },
+        )
+        assertEquals("""{"project":"rc","notes":true}""", sent.last().second.toString())
+        // A request frame already has its own top-level `id`; note bodies must not carry one.
+        val noteBodies = sent.filter { it.first in setOf("noteRead", "noteSave", "noteRename", "noteDelete") }
+        assertEquals(4, noteBodies.size)
+        noteBodies.forEach { assertFalse("${it.first} body has top-level id", it.second.containsKey("id")) }
+        assertEquals("written:rc/A.md", sent.first { it.first == "noteRead" }.second["noteId"]?.jsonPrimitive?.content)
+        assertEquals("written:rc/B.md", sent.first { it.first == "noteDelete" }.second["noteId"]?.jsonPrimitive?.content)
     }
 }

@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { EventLog } from '../src/eventlog.ts';
+import { tempDir } from './helpers.ts';
 
-const dir = () => mkdtempSync(join(tmpdir(), 'rc-log-'));
+const dir = () => tempDir('rc-log-');
 
 test('append returns increasing seqs from 1', () => {
   const l = new EventLog('a', dir());

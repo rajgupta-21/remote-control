@@ -2,13 +2,12 @@ import { test } from 'node:test';
 import { DIFF_CAP } from '../src/constants/index.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isRepo, branch, snapshot, changes, diff, commit, restore } from '../src/git.ts';
 
 function repo(): string {
-  const d = mkdtempSync(join(tmpdir(), 'rc-git-'));
+  const d = tempDir('rc-git-');
   const g = (...a: string[]) => execFileSync('git', a, { cwd: d });
   g('init', '-q', '-b', 'main');
   g('config', 'user.email', 't@t'); g('config', 'user.name', 't');
@@ -22,7 +21,7 @@ test('isRepo and branch', async () => {
   const d = repo();
   assert.equal(await isRepo(d), true);
   assert.equal(await branch(d), 'main');
-  assert.equal(await isRepo(mkdtempSync(join(tmpdir(), 'rc-nogit-'))), false);
+  assert.equal(await isRepo(tempDir('rc-nogit-')), false);
 });
 
 test('changes separates session files from the owner\'s prior edits', async () => {
@@ -126,6 +125,7 @@ test('revertHunk refuses when the file changed since the phone looked', async ()
 });
 
 import { blame, fileLog } from '../src/git.ts';
+import { tempDir } from './helpers.ts';
 
 test('blame attributes lines to authors; uncommitted lines say so', async () => {
   const d = repo();

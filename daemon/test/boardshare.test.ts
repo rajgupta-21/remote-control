@@ -1,10 +1,9 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import WebSocket from 'ws';
-import { until } from './helpers.ts';
+import { until, tempDir } from './helpers.ts';
 import { Boards } from '../src/boards.ts';
 import { BoardShares, PAGE_CSP, ROLE_ALLOWS } from '../src/boardshare.ts';
 
@@ -12,7 +11,7 @@ const all = new Set<BoardShares>();
 after(() => { for (const s of all) s.stopAll(); });
 
 function setup() {
-  const cwd = mkdtempSync(join(tmpdir(), 'rc-share-'));
+  const cwd = tempDir('rc-share-');
   const art = join(cwd, '.rc', 'artifacts', 'login-abc123');
   mkdirSync(join(art, 'v1'), { recursive: true });
   writeFileSync(join(art, 'meta.json'), JSON.stringify({ id: 'login-abc123', title: 'Login', kind: 'screen', createdAt: '', updatedAt: '', versions: [1] }));

@@ -1,15 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { toContentBlocks } from '../src/attachments.ts';
+import { tempDir } from './helpers.ts';
 
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex').toString('base64');
 
 function repo(): string {
-  const d = mkdtempSync(join(tmpdir(), 'rc-att-'));
+  const d = tempDir('rc-att-');
   execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: d });
   return d;
 }

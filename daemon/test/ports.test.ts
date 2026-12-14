@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseLsof, parseSs, parseWinNet, guessFramework, DevServerPoller } from '../src/ports.ts';
+import { tempDir } from './helpers.ts';
 
 test('parseLsof dedupes IPv4/IPv6 rows per port', () => {
   const out = `COMMAND     PID  USER   FD   TYPE             DEVICE SIZE/OFF NODE NAME
@@ -29,17 +29,17 @@ test('parseWinNet takes the PowerShell JSON (object or array)', () => {
 });
 
 test('guessFramework reads dependencies', () => {
-  const d = mkdtempSync(join(tmpdir(), 'rc-fw-'));
+  const d = tempDir('rc-fw-');
   writeFileSync(join(d, 'package.json'), JSON.stringify({ dependencies: { next: '15', react: '19' } }));
   assert.equal(guessFramework(d), 'next');
   mkdirSync(join(d, 'web'));
   writeFileSync(join(d, 'web', 'package.json'), JSON.stringify({ devDependencies: { vite: '6' } }));
   assert.equal(guessFramework(join(d, 'web')), 'vite');
-  assert.equal(guessFramework(mkdtempSync(join(tmpdir(), 'rc-none-'))), undefined);
+  assert.equal(guessFramework(tempDir('rc-none-')), undefined);
 });
 
 test('the poller keeps web servers in projects, servers started from our terminals, and dev runtimes that answer HTTP', async () => {
-  const proj = mkdtempSync(join(tmpdir(), 'rc-proj-'));
+  const proj = tempDir('rc-proj-');
   writeFileSync(join(proj, 'package.json'), JSON.stringify({ dependencies: { next: '15' } }));
   const cwds: Record<number, string> = { 1: proj, 2: '/elsewhere', 3: '/Applications', 4: '/tmp/x', 5: proj };
   const parents: Record<number, number> = { 2: 50, 50: 777 };

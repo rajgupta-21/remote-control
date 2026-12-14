@@ -21,6 +21,8 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -47,13 +49,14 @@ import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.min
 
-/** Dot colours: chat = accent, code = mint, decision = amber, topic = violet, design = coral. */
+/** Dot colours: chat = accent, code = mint, decision = amber, topic = violet, design = coral, written note = light blue. */
 fun typeColor(type: String): Color = when (type) {
     KType.CHAT -> Rc.accent
     KType.CODE -> Rc.mint
     KType.DECISION -> Rc.amber
     KType.TOPIC -> Rc.violet
     KType.DESIGN -> Rc.coral
+    KType.NOTE -> Color(0xFF7CC4F5)
     else -> Rc.soft
 }
 
@@ -255,14 +258,21 @@ fun GraphView(
             drawLine(c, Offset(x1, y1), Offset(x2, y2), strokeWidth = (if (on) 1.4f else 1f) * d, alpha = alpha)
         }
         val grow = k.coerceIn(0.7f, 1.6f)
+        val ghostDash = PathEffect.dashPathEffect(floatArrayOf(4f * d, 3f * d))
         for (n in 0 until sim.n) {
             val sx = cam.screenX(sim.x[n]) * d; val sy = cam.screenY(sim.y[n]) * d
             val r = sim.radius(n) * grow * d
             if (sx < -r - 80 * d || sx > w + r + 80 * d || sy < -r - 20 * d || sy > h + r + 40 * d) continue
             val dim = (selOn && !near[n]) || (anyHot && !hotIdx[n] && !selOn)
-            val alpha = if (dim) 0.18f else 1f
+            val node = state.graph.nodes[n]
+            // a ghost is a note someone linked to but nobody wrote yet: faint, with a dashed outline
+            val alpha = (if (dim) 0.18f else 1f) * (if (node.ghost) GHOST_ALPHA else 1f)
             if (n == sel) drawCircle(halo, r + 5 * d, Offset(sx, sy))
-            drawCircle(colours[state.graph.nodes[n].type] ?: other, r, Offset(sx, sy), alpha = alpha)
+            val colour = colours[node.type] ?: other
+            if (node.ghost) {
+                drawCircle(colour, r, Offset(sx, sy), alpha = alpha)
+                drawCircle(colour, r, Offset(sx, sy), alpha = alpha, style = Stroke(1.5f * d, pathEffect = ghostDash))
+            } else drawCircle(colour, r, Offset(sx, sy), alpha = alpha)
             if (labels && showLabel(k, sim.degree[n], selOn && near[n], anyHot && hotIdx[n])) {
                 val key = if (n == sel) -(n + 1) else n
                 val t = labelCache.getOrPut(key) {
@@ -277,6 +287,9 @@ fun GraphView(
         }
     }
 }
+
+/** Ghost notes are drawn at this share of full opacity. */
+private const val GHOST_ALPHA = 0.4f
 
 /** Labels longer than this are cut with an ellipsis so the graph stays readable. */
 private const val LABEL_MAX = 32

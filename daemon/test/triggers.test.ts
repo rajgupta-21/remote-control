@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { realProbe } from '../src/triggers.ts';
+import { tempDir } from './helpers.ts';
 
 test('commit probe changes with a new commit on the branch', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rc-trig-'));
+  const dir = tempDir('rc-trig-');
   const g = (...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: dir, stdio: 'ignore' });
   g('init', '-q', '-b', 'main');
   writeFileSync(join(dir, 'a'), '1'); g('add', '.'); g('commit', '-qm', 'one');
@@ -20,7 +20,7 @@ test('commit probe changes with a new commit on the branch', async () => {
 });
 
 test('files probe changes on edit, add and delete; stays inside the project', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rc-trig-'));
+  const dir = tempDir('rc-trig-');
   mkdirSync(join(dir, 'src'));
   writeFileSync(join(dir, 'src', 'a.ts'), 'a');
   const s1 = await realProbe.files(dir, ['src']);
@@ -32,7 +32,7 @@ test('files probe changes on edit, add and delete; stays inside the project', as
 });
 
 test('test probe reports failing commands with the end of their output', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rc-trig-'));
+  const dir = tempDir('rc-trig-');
   assert.deepEqual(await realProbe.test(dir, 'node -e "process.exit(0)"'), { failing: false, output: '' });
   const r = await realProbe.test(dir, 'node -e "console.log(\'FAIL x\'); process.exit(1)"');
   assert.equal(r.failing, true);

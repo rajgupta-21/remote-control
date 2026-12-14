@@ -1,9 +1,58 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+const made = new Set<string>();
+let exitHooked = false;
+
+/** Deletes every folder tempDir made so far in this process, including ones other tests in the file still use: call it only when nothing created earlier is needed any more. */
+export function cleanupTempDirs(): void {
+  for (const p of made) rmSync(p, { recursive: true, force: true });
+  made.clear();
+}
+
+/**
+ * A fresh folder under the OS temp dir, deleted when the test process exits (or on cleanupTempDirs()).
+ * /tmp is small and often RAM-backed: tests must never leave folders there, so never call mkdtempSync(tmpdir()) directly.
+ */
+export function tempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  made.add(dir);
+  if (!exitHooked) {
+    exitHooked = true;
+    process.on('exit', cleanupTempDirs);
+    // a killed test run (Ctrl+C, timeout) skips 'exit': clean up, then die by the same signal
+    for (const s of ['SIGINT', 'SIGTERM'] as const) process.once(s, () => { cleanupTempDirs(); process.kill(process.pid, s); });
+  }
+  return dir;
+}
+
+/** Every prefix passed to tempDir() in daemon/test (a test checks this list against the sources). Never includes `rc-update-`. */
+export const TEMP_PREFIXES = [
+  'rc-acp-', 'rc-ai-', 'rc-all-a-', 'rc-all-b-', 'rc-att-', 'rc-bare-', 'rc-board-', 'rc-board-proj-', 'rc-clone-', 'rc-cwd-', 'rc-empty-',
+  'rc-files-', 'rc-fw-', 'rc-git-', 'rc-grep-busy-', 'rc-hook-proj-', 'rc-hyg-', 'rc-kc-', 'rc-kh-', 'rc-khome-', 'rc-kproj-', 'rc-link-',
+  'rc-log-', 'rc-logs-', 'rc-mcp-cwd-', 'rc-mcp-git-', 'rc-mcp-home-', 'rc-nogit-', 'rc-none-', 'rc-notes-', 'rc-out-', 'rc-personal-',
+  'rc-pkg-', 'rc-pol-', 'rc-proj-', 'rc-real-', 'rc-repo-', 'rc-s-', 'rc-sched-proj-', 'rc-search-', 'rc-sess-', 'rc-share-', 'rc-srv-',
+  'rc-srv-home-', 'rc-srv-mcp-', 'rc-test-', 'rc-trig-', 'rc-upd-', 'rc-upd-broken-', 'rc-upd-lone-', 'rc-upd-plain-', 'rc-upd-sweep-',
+  'rc-usage-', 'rc-vault-', 'rc-ver-', 'rc-ver-git-', 'rc-write-', 'rc-wt-', 'rc-wts-',
+];
+
+/** Removes leftovers of crashed test runs: folders in [base] starting with a test prefix and untouched for [maxAgeMs]. Never throws. */
+export function sweepStaleTempDirs(base: string = tmpdir(), maxAgeMs = 2 * 60 * 60 * 1000, now = Date.now()): void {
+  try {
+    for (const name of readdirSync(base)) {
+      if (name.startsWith('rc-update-') || !TEMP_PREFIXES.some((p) => name.startsWith(p))) continue;
+      try {
+        const full = join(base, name);
+        if (now - statSync(full).mtimeMs > maxAgeMs) rmSync(full, { recursive: true, force: true });
+      } catch { /* in use or already gone */ }
+    }
+  } catch { /* unreadable base */ }
+}
+sweepStaleTempDirs();
+
 export function tempHome(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'rc-test-'));
+  const dir = tempDir('rc-test-');
   process.env.RC_HOME = dir;
   return dir;
 }

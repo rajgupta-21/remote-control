@@ -21,7 +21,17 @@ import java.util.Locale
 /** The documented request bodies (design spec, "Protocol"). */
 object KnowledgeBodies {
     val EMPTY = JsonObject(emptyMap())
-    fun graph(project: String?) = buildJsonObject { project?.let { put("project", it) } }
+    fun graph(project: String?, notes: Boolean = false) = buildJsonObject { project?.let { put("project", it) }; if (notes) put("notes", true) }
+    fun createProject(name: String) = buildJsonObject { put("name", name) }
+    fun noteId(id: String) = buildJsonObject { put("noteId", id) }
+    fun rename(id: String, title: String) = buildJsonObject { put("noteId", id); put("title", title) }
+    fun saveNote(project: String, title: String, body: String, id: String?, baseMtime: Long?, baseHash: String?) = buildJsonObject {
+        put("project", project); put("title", title); put("body", body)
+        id?.let { put("noteId", it) }; baseMtime?.let { put("baseMtime", it) }; baseHash?.let { put("baseHash", it) }
+    }
+    fun keepNote(nodeId: String, project: String?) = buildJsonObject { put("nodeId", nodeId); project?.let { put("project", it) } }
+    fun draft(project: String, title: String, body: String, prompt: String) =
+        buildJsonObject { put("project", project); put("title", title); put("body", body); put("prompt", prompt) }
     fun setSettings(patch: JsonObject) = buildJsonObject { put("patch", patch) }
     fun addSession(sessionId: String, commit: Boolean = false) = buildJsonObject { put("sessionId", sessionId); if (commit) put("commit", true) }
     fun job(jobId: String) = buildJsonObject { put("jobId", jobId) }
@@ -35,12 +45,12 @@ fun settingsPatch(old: KSettings, new: KSettings): JsonObject {
 }
 
 fun typeLabel(type: String): String = when (type) {
-    KType.CHAT -> "Chat"; KType.CODE -> "Code"; KType.DECISION -> "Decision"; KType.TOPIC -> "Topic"; KType.DESIGN -> "Design"
+    KType.CHAT -> "Chat"; KType.CODE -> "Code"; KType.DECISION -> "Decision"; KType.TOPIC -> "Topic"; KType.DESIGN -> "Design"; KType.NOTE -> "Note"
     else -> type.replaceFirstChar { it.uppercase() }
 }
 
 /** Chip text: "Chats", "Code", "Decisions" … */
-fun typePlural(type: String): String = if (type == KType.CODE) "Code" else typeLabel(type) + "s"
+fun typePlural(type: String): String = if (type == KType.CODE) "Code" else if (type == KType.NOTE) "My notes" else typeLabel(type) + "s"
 
 /**
  * The project scope: that project's notes plus the topics and decisions linked to them (what the daemon's
@@ -96,12 +106,28 @@ fun linksOf(g: KGraph, id: String): List<Pair<KNode, KEdge>> {
 
 data class NoteGroup(val title: String, val nodes: List<KNode>)
 
+/** What the Note screen can do with a note of the user's own, or turn an extracted one into one. */
+enum class NoteAction { Edit, Rename, Delete, KeepAsMine, CreateThis }
+
+/** The Note screen's note actions: written notes are edited, renamed and deleted; a ghost is created; decisions and topics can be kept. */
+fun noteActions(n: KNode, notes: Boolean): List<NoteAction> = when {
+    !notes -> emptyList()
+    n.type == KType.NOTE && n.ghost -> listOf(NoteAction.CreateThis)
+    n.type == KType.NOTE -> listOf(NoteAction.Edit, NoteAction.Rename, NoteAction.Delete)
+    n.type == KType.DECISION || n.type == KType.TOPIC -> listOf(NoteAction.KeepAsMine)
+    else -> emptyList()
+}
+
+const val EDGE_LINKS = "links"
+
 /**
- * The Note screen's connections: linked notes grouped by type (wording depends on what the note is), then
- * "Linked from" — notes that mention this one as `[[label]]` in their summary without being linked to it.
+ * The Note screen's connections: linked notes grouped by type (wording depends on what the note is); written notes
+ * this one links to under "Notes" and the ones linking here under "Backlinks"; then "Linked from" — notes that mention
+ * this one as `[[label]]` in their summary without being linked to it.
  */
 fun noteGroups(g: KGraph, note: KNode): List<NoteGroup> {
     val linked = linksOf(g, note.id).map { it.first }
+    val byId = g.nodes.associateBy { it.id }
     val chat = note.type == KType.CHAT
     val titles = listOf(
         KType.DECISION to if (chat) "Decisions made here" else "Decisions",
@@ -111,10 +137,17 @@ fun noteGroups(g: KGraph, note: KNode): List<NoteGroup> {
         KType.DESIGN to if (chat) "Designs made here" else "Designs",
     )
     val groups = titles.mapNotNull { (t, title) -> linked.filter { it.type == t }.takeIf { it.isNotEmpty() }?.let { NoteGroup(title, it) } }
+    val backlinks = g.edges.filter { it.kind == EDGE_LINKS && it.to == note.id && it.from != note.id }.mapNotNull { byId[it.from] }.distinctBy { it.id }
+    val outgoing = g.edges.filter { it.kind == EDGE_LINKS && it.from == note.id }.map { it.to }.toHashSet()
+    val backOnly = backlinks.map { it.id }.filter { it !in outgoing }.toHashSet()
+    // a note is "Notes" unless it only links here (then it is a backlink)
+    val notes = linked.filter { it.type == KType.NOTE && it.id !in backOnly }
     val other = linked.filter { it.type !in KType.ALL }
     val ids = linked.map { it.id }.toHashSet() + note.id
     val from = g.nodes.filter { it.id !in ids && wikiTargets(it.summary).any { l -> l.equals(note.label, ignoreCase = true) } }
     return groups + listOfNotNull(
+        notes.takeIf { it.isNotEmpty() }?.let { NoteGroup("Notes", it) },
+        backlinks.takeIf { it.isNotEmpty() }?.let { NoteGroup("Backlinks", it) },
         other.takeIf { it.isNotEmpty() }?.let { NoteGroup("Other", it) },
         from.takeIf { it.isNotEmpty() }?.let { NoteGroup("Linked from", it) },
     )

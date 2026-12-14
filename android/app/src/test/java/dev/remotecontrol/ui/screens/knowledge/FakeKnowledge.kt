@@ -8,6 +8,10 @@ import dev.remotecontrol.model.KJob
 import dev.remotecontrol.model.KNode
 import dev.remotecontrol.model.KSettings
 import dev.remotecontrol.model.KType
+import dev.remotecontrol.model.NoteDoc
+import dev.remotecontrol.model.NoteRenameReply
+import dev.remotecontrol.model.NoteSaveReply
+import dev.remotecontrol.model.NotesProject
 import dev.remotecontrol.model.RcJson
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.serialization.json.JsonObject
@@ -26,6 +30,17 @@ class FakeKnowledge(
     var addError: Exception? = null
     var graphGate: CompletableDeferred<Unit>? = null
     var commitReply = KCommitReply(2, 3, 1)
+    /** What `noteRead` answers (null = a doc made from the id), what `noteSave` answers, and what `noteDraft` returns. */
+    var noteDoc: NoteDoc? = null
+    var saveReply: NoteSaveReply? = null
+    var draftReply: String? = null
+    /** Every `noteSave`: project, title, body, id, baseMtime, baseHash. */
+    val saves = mutableListOf<List<Any?>>()
+    var projectList: List<NotesProject> = emptyList()
+    /** What `noteRename` answers (null = the same id, nothing relinked). */
+    var renameReply: NoteRenameReply? = null
+    /** Every `keepNote`: node id and project. */
+    val kept = mutableListOf<Pair<String, String?>>()
 
     override suspend fun settings(): KSettings { calls += "settings"; settingsError?.let { throw it }; return settings }
     override suspend fun setSettings(patch: JsonObject): KSettings {
@@ -35,13 +50,24 @@ class FakeKnowledge(
         settings = RcJson.decodeFromJsonElement(KSettings.serializer(), merged)
         return settings
     }
-    override suspend fun graph(project: String?): KGraph { calls += "graph"; graphGate?.await(); return graph }
+    override suspend fun graph(project: String?, notes: Boolean): KGraph { calls += "graph"; graphGate?.await(); return graph }
     override suspend fun addSession(sessionId: String, commit: Boolean): String { calls += "add:$sessionId"; addError?.let { throw it }; return "j1" }
     override suspend fun job(jobId: String): KJob { calls += "job:$jobId"; return if (jobs.size > 1) jobs.removeAt(0) else jobs.firstOrNull() ?: KJob() }
     override suspend fun commit(jobId: String): KCommitReply { calls += "commit:$jobId"; return commitReply }
     override suspend fun discard(jobId: String) { calls += "discard:$jobId" }
     override suspend fun rebuild(): String { calls += "rebuild"; return "r1" }
     override suspend fun delete() { calls += "delete"; graph = KGraph() }
+    override suspend fun projects(): List<NotesProject> { calls += "projects"; return projectList }
+    override suspend fun createProject(name: String): String { calls += "createProject:$name"; return name }
+    override suspend fun readNote(id: String): NoteDoc { calls += "readNote:$id"; return noteDoc ?: NoteDoc(id, id.substringAfterLast('/').removeSuffix(".md"), id.substringAfter(':').substringBefore('/')) }
+    override suspend fun saveNote(project: String, title: String, body: String, id: String?, baseMtime: Long?, baseHash: String?): NoteSaveReply {
+        calls += "saveNote:$project/$title"; saves += listOf(project, title, body, id, baseMtime, baseHash)
+        return saveReply ?: NoteSaveReply(id ?: "written:$project/$title.md")
+    }
+    override suspend fun renameNote(id: String, title: String): NoteRenameReply { calls += "renameNote:$id:$title"; return renameReply ?: NoteRenameReply(id) }
+    override suspend fun deleteNote(id: String) { calls += "deleteNote:$id" }
+    override suspend fun keepNote(nodeId: String, project: String?): String { calls += "keepNote:$nodeId"; kept += nodeId to project; return "written:${project ?: "rc"}/Kept.md" }
+    override suspend fun draftNote(project: String, title: String, body: String, prompt: String): String { calls += "draftNote:$project/$title"; return draftReply ?: body }
 
     companion object {
         private fun n(id: String, type: String, label: String, project: String? = "rc", summary: String? = null, sessionId: String? = null, cwd: String? = "/p/rc", path: String? = null) =

@@ -1,22 +1,21 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, realpathSync, symlinkSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, realpathSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { SessionManager, ConflictError, relInside } from '../src/sessions.ts';
-import { fakeAdapter, until } from './helpers.ts';
+import { fakeAdapter, until, tempDir } from './helpers.ts';
 
 const managers: SessionManager[] = [];
 after(() => managers.forEach((m) => m.endAll()));
 
 function setup(idleMs?: number) {
-  const m = new SessionManager({ adapters: [fakeAdapter], dir: mkdtempSync(join(tmpdir(), 'rc-sess-')), idleMs });
+  const m = new SessionManager({ adapters: [fakeAdapter], dir: tempDir('rc-sess-'), idleMs });
   managers.push(m);
   const events: { id: string; seq: number; event: any }[] = [];
   m.on('event', (id, seq, event) => events.push({ id, seq, event }));
   const activity: boolean[] = [];
   m.on('activity', (a) => activity.push(a));
-  const cwd = mkdtempSync(join(tmpdir(), 'rc-cwd-'));
+  const cwd = tempDir('rc-cwd-');
   return { m, events, activity, cwd };
 }
 
@@ -142,9 +141,9 @@ test('two prompts racing on an idled-out session revive one agent; the second is
   try {
     let spawns = 0;
     const counting = { ...fakeAdapter, spawn: (o: any) => { spawns++; return fakeAdapter.spawn(o); } };
-    const m = new SessionManager({ adapters: [counting], dir: mkdtempSync(join(tmpdir(), 'rc-sess-')), idleMs: 50 });
+    const m = new SessionManager({ adapters: [counting], dir: tempDir('rc-sess-'), idleMs: 50 });
     managers.push(m);
-    const cwd = mkdtempSync(join(tmpdir(), 'rc-cwd-'));
+    const cwd = tempDir('rc-cwd-');
     const s = await m.create({ cwd, cli: 'fake', askBefore: 'risky', prompt: 'echo a' });
     await until(() => spawns === 1 && m.get(s.id)!.state === 'idle' && !(m as any).sessions.get(s.id).agent);
     const results = await Promise.allSettled([m.prompt(s.id, 'echo b'), m.prompt(s.id, 'echo c')]);
@@ -165,17 +164,17 @@ test('relInside keeps agent paths inside the project', () => {
 });
 
 test('ended sessions are forgotten after the TTL (logs stay on disk)', async () => {
-  const m = new SessionManager({ adapters: [fakeAdapter], dir: mkdtempSync(join(tmpdir(), 'rc-sess-')), endedTtlMs: 50 });
+  const m = new SessionManager({ adapters: [fakeAdapter], dir: tempDir('rc-sess-'), endedTtlMs: 50 });
   managers.push(m);
-  const s = await m.create({ cwd: mkdtempSync(join(tmpdir(), 'rc-cwd-')), cli: 'fake', askBefore: 'risky' });
+  const s = await m.create({ cwd: tempDir('rc-cwd-'), cli: 'fake', askBefore: 'risky' });
   m.end(s.id);
   await until(() => m.get(s.id) === undefined);
   assert.deepEqual(m.list(), []);
 });
 
 test('relInside accepts real paths when the project was opened through a symlink', () => {
-  const real = mkdtempSync(join(tmpdir(), 'rc-real-'));
-  const link = real + '-link';
+  const real = tempDir('rc-real-');
+  const link = join(tempDir('rc-link-'), 'link');
   symlinkSync(real, link);
   assert.equal(relInside(link, join(realpathSync(real), 'notes.txt'), realpathSync(link)), 'notes.txt');
   assert.equal(relInside(link, join(link, 'a.txt'), realpathSync(link)), 'a.txt');
@@ -358,9 +357,9 @@ test('resume shows the earlier conversation the agent replays on load; old edits
   process.env.FAKE_LOAD = '1';
   process.env.FAKE_REPLAY = '1';
   try {
-    const cwd = mkdtempSync(join(tmpdir(), 'rc-cwd-'));
+    const cwd = tempDir('rc-cwd-');
     const saving = { ...fakeAdapter, listSaved: async () => [{ id: 'old-1', cwd, title: 'Fix login', updatedAt: '' }] };
-    const m = new SessionManager({ adapters: [saving], dir: mkdtempSync(join(tmpdir(), 'rc-sess-')) });
+    const m = new SessionManager({ adapters: [saving], dir: tempDir('rc-sess-') });
     managers.push(m);
     const s = await m.resume('old-1');
     const evs = m.log(s.id).since(0).map((e) => e.event);
@@ -389,9 +388,9 @@ test('waking an idled-out session does not duplicate the history the agent repla
   process.env.FAKE_LOAD = '1';
   process.env.FAKE_REPLAY = '1';
   try {
-    const m = new SessionManager({ adapters: [fakeAdapter], dir: mkdtempSync(join(tmpdir(), 'rc-sess-')), idleMs: 50 });
+    const m = new SessionManager({ adapters: [fakeAdapter], dir: tempDir('rc-sess-'), idleMs: 50 });
     managers.push(m);
-    const cwd = mkdtempSync(join(tmpdir(), 'rc-cwd-'));
+    const cwd = tempDir('rc-cwd-');
     const s = await m.create({ cwd, cli: 'fake', askBefore: 'risky', prompt: 'echo a' });
     await until(() => m.get(s.id)!.state === 'idle' && !(m as any).sessions.get(s.id).agent);
     await m.prompt(s.id, 'echo b');
@@ -402,4 +401,56 @@ test('waking an idled-out session does not duplicate the history the agent repla
     delete process.env.FAKE_LOAD;
     delete process.env.FAKE_REPLAY;
   }
+});
+
+test('note tools: servers from setMcp go to agents that support http MCP, keyed by the rc session id; ending forgets it', async () => {
+  const said = (events: { id: string; event: any }[], id: string) => events.filter((e) => e.id === id && e.event.kind === 'acp' && e.event.update?.sessionUpdate === 'agent_message_chunk').map((e) => e.event.update.content.text);
+  const { m, events, cwd } = setup();
+  const asked: string[][] = [];
+  const forgot: string[] = [];
+  m.setMcp({ serverFor: (key, dir) => { asked.push([key, dir]); return [{ type: 'http', name: 'rc-notes', url: 'http://x/mcp', headers: [] }]; }, forget: (key) => forgot.push(key) });
+  const plain = await m.create({ cwd, cli: 'fake', askBefore: 'risky', prompt: 'mcp' });
+  await until(() => said(events, plain.id).length === 1);
+  assert.deepEqual(said(events, plain.id), ['[]'], 'no http MCP support → no servers');
+  assert.deepEqual(asked, []);
+  process.env.FAKE_MCP = '1';
+  try {
+    const s = await m.create({ cwd, cli: 'fake', askBefore: 'risky', prompt: 'mcp' });
+    await until(() => said(events, s.id).length === 1);
+    assert.deepEqual(said(events, s.id), ['["rc-notes"]']);
+    assert.deepEqual(asked, [[s.id, cwd]]);
+    m.end(s.id);
+    assert.ok(forgot.includes(s.id));
+  } finally {
+    delete process.env.FAKE_MCP;
+  }
+  m.end(plain.id);
+});
+
+test('personal notes: an AI write is rejected before the policy runs, even with askBefore nothing', async () => {
+  const { m, events, cwd } = setup();
+  const personal = join(realpathSync(tempDir('rc-personal-')), 'My learning');
+  mkdirSync(personal);
+  m.setPersonalDirs(() => [personal]);
+  const s = await m.create({ cwd, cli: 'fake', askBefore: 'nothing', prompt: `run echo hi > ${personal}/x.md` });
+  await until(() => events.some((e) => e.event.kind === 'turn_end'));
+  assert.ok(!states(events).includes('needs_you'));
+  const resolved = events.find((e) => e.event.kind === 'permission_resolved')!.event;
+  assert.equal(resolved.by, 'policy');
+  assert.equal(resolved.optionId, 'deny');
+  assert.equal(resolved.reason, 'Blocked: personal notes are read-only for the AI');
+  const text = events.filter((e) => e.event.kind === 'acp').map((e) => e.event.update.content?.text);
+  assert.ok(text.includes('chose:deny'));
+  m.end(s.id);
+});
+
+test('personal notes: a command that does not touch them still follows the policy', async () => {
+  const { m, events, cwd } = setup();
+  m.setPersonalDirs(() => [join(cwd, 'nowhere')]);
+  const s = await m.create({ cwd, cli: 'fake', askBefore: 'nothing', prompt: 'run echo hi > out.txt' });
+  await until(() => events.some((e) => e.event.kind === 'turn_end'));
+  const resolved = events.find((e) => e.event.kind === 'permission_resolved')!.event;
+  assert.equal(resolved.optionId, 'allow');
+  assert.equal(resolved.reason, undefined);
+  m.end(s.id);
 });

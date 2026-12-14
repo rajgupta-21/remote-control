@@ -2,7 +2,7 @@
 // The daemon owns the graph and the phone only draws it. Work runs as jobs, one at a time and off the request
 // path. Claude is only asked (to find a chat's ideas) when the user turned the graph on and kept "chats" on.
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, rmdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
@@ -16,22 +16,27 @@ import {
   compactTranscript, extractionPrompt, findClaudeFile, messageCount, parseExtraction, readLogEvents, scanLogs, transcriptFromClaude, transcriptFromEvents,
   type Extraction, type LogInfo, type Transcript,
 } from './knowledgechat.ts';
+import { filterWithNotes, isPersonal, mergeNotes, NoteScanner, parseNote, type WrittenNote } from './knowledgenotes.ts';
+import {
+  assertWritable, createProject, deleteNote, listProjects, noteFile, pruneTrash, readNote, renameNote, saveNote,
+} from './knowledgenotewrite.ts';
 import { writeVault } from './knowledgevault.ts';
 import type { SavedSession } from './types/index.ts';
 import {
   KNOWLEDGE_AFTER_CHAT_GAP_MS, KNOWLEDGE_AFTER_CHAT_IDLE_MS, KNOWLEDGE_AI_TIMEOUT_MS, KNOWLEDGE_CODE_FILES_MAX, KNOWLEDGE_DAILY_CHECK_MS, KNOWLEDGE_DAILY_MS,
-  KNOWLEDGE_DEFAULT_VAULT, KNOWLEDGE_DIRNAME, KNOWLEDGE_EDGES_MAX, KNOWLEDGE_JOB_KEEP_MS, KNOWLEDGE_LABEL_MAX, KNOWLEDGE_MEMORY_MAX, KNOWLEDGE_MEMORY_NOTES,
+  KNOWLEDGE_DEFAULT_VAULT, KNOWLEDGE_DIRNAME, KNOWLEDGE_EXPORT_DIR, KNOWLEDGE_VAULT_MANIFEST, KNOWLEDGE_EDGES_MAX, KNOWLEDGE_JOB_KEEP_MS, KNOWLEDGE_LABEL_MAX, KNOWLEDGE_MEMORY_MAX, KNOWLEDGE_MEMORY_NOTES,
   KNOWLEDGE_NODES_MAX, KNOWLEDGE_NOTE_BYTES, KNOWLEDGE_NOTES_MAX, KNOWLEDGE_REBUILD_SESSIONS, KNOWLEDGE_SUMMARY_MAX,
 } from './constants/index.ts';
 
 // ---- types (the protocol contract) ----
 
-export type KType = 'chat' | 'code' | 'decision' | 'topic' | 'design';
+export type KType = 'chat' | 'code' | 'decision' | 'topic' | 'design' | 'note';
 export type KNode = {
   id: string; type: KType; label: string; summary?: string; project?: string; cwd?: string; path?: string; symbols?: string[];
   sessionId?: string; artifactId?: string; boardId?: string; createdAt: string; updatedAt: string;
+  personal?: boolean; ghost?: boolean;
 };
-export type EdgeKind = 'touched' | 'decided' | 'about' | 'imports' | 'made' | 'contains' | 'related';
+export type EdgeKind = 'touched' | 'decided' | 'about' | 'imports' | 'made' | 'contains' | 'related' | 'links';
 export type KEdge = { from: string; to: string; kind: EdgeKind };
 export type KGraph = { nodes: KNode[]; edges: KEdge[]; builtAt?: string };
 export type KSettings = {
@@ -202,9 +207,9 @@ const words = (s: string) => new Set((s.toLowerCase().match(/[\p{L}\p{N}_]{3,}/g
 /**
  * The "Notes from earlier work" block for a new session's first prompt: up to KNOWLEDGE_MEMORY_NOTES notes that
  * share words with the prompt (same project counts more, decisions first), at most KNOWLEDGE_MEMORY_MAX characters.
- * Empty when nothing matches.
+ * [notes] are the user's written notes (never personal ones). Empty when nothing matches.
  */
-export function memoryBlock(g: KGraph, prompt: string, cwd: string): string {
+export function memoryBlock(g: KGraph, prompt: string, cwd: string, notes: KNode[] = []): string {
   const want = words(prompt);
   if (!want.size) return '';
   const project = basename(cwd);
@@ -216,7 +221,7 @@ export function memoryBlock(g: KGraph, prompt: string, cwd: string): string {
     const c = byId.get(chat);
     if (c?.type === 'chat' && !chatTitle.has(dec)) chatTitle.set(dec, c.label);
   }
-  const scored = g.nodes.flatMap((n) => {
+  const scored = [...g.nodes, ...notes.filter((n) => n.type === 'note' && !n.ghost && !n.personal)].flatMap((n) => {
     const have = words(`${n.label} ${n.summary ?? ''} ${n.symbols?.join(' ') ?? ''}`);
     let overlap = 0;
     for (const w of want) if (have.has(w)) overlap++;
@@ -232,7 +237,7 @@ export function memoryBlock(g: KGraph, prompt: string, cwd: string): string {
     if (lines.length >= KNOWLEDGE_MEMORY_NOTES) break;
     const text = clip(n.type === 'decision' ? (n.summary || n.label) : n.summary ? `${n.label} — ${n.summary}` : n.label, 300);
     const where = n.type === 'decision' && chatTitle.has(n.id) ? ` (chat "${clip(chatTitle.get(n.id), 60)}")` : n.project && n.project !== project ? ` (project ${n.project})` : '';
-    const kind = { decision: 'Decision', topic: 'Topic', chat: 'Chat', code: 'Code', design: 'Design' }[n.type];
+    const kind = { decision: 'Decision', topic: 'Topic', chat: 'Chat', code: 'Code', design: 'Design', note: 'Note' }[n.type];
     const line = `- ${kind}: ${text}${where}`;
     if (size + 1 + line.length > KNOWLEDGE_MEMORY_MAX) continue;
     lines.push(line);
@@ -448,6 +453,7 @@ export class Knowledge {
   private readonly idleTimers = new Map<string, NodeJS.Timeout>();
   private readonly lastAuto = new Map<string, number>();
   private dailyTimer: NodeJS.Timeout | undefined;
+  private readonly scanner = new NoteScanner(() => this.notesVault());
 
   constructor(d: KnowledgeDeps) {
     this.d = d;
@@ -481,9 +487,14 @@ export class Knowledge {
     return this.g;
   }
 
-  graph(project?: string): KGraph {
-    return structuredClone(filterGraph(this.graphNow(), project ? String(project) : undefined));
+  /** [notes] adds the user's written notes, ghosts and `links` edges (scanned now; never stored in graph.json). */
+  graph(project?: string, notes = false): KGraph {
+    const p = project ? String(project) : undefined;
+    if (notes && this.s.enabled) return structuredClone(filterWithNotes(mergeNotes(this.graphNow(), this.scanner.scan()), p));
+    return structuredClone(filterGraph(this.graphNow(), p));
   }
+
+  get enabled(): boolean { return this.s.enabled; }
 
   private save(): void {
     const g = this.graphNow();
@@ -494,8 +505,26 @@ export class Knowledge {
   private exportVault(): void {
     if (!this.s.enabled || !this.s.vault.enabled) return;
     try {
-      writeVault(vaultDir(this.s.vault.path, this.home), this.graphNow());
+      const vault = vaultDir(this.s.vault.path, this.home);
+      writeVault(join(vault, KNOWLEDGE_EXPORT_DIR), this.graphNow()); // extracted nodes only: never the merged graph
+      this.removeOldExport(vault);
     } catch (e) { this.log(`vault not written: ${(e as Error).message}`); }
+  }
+
+  /** The first version wrote the export into the vault root: delete the files its manifest lists (inside the vault only), then the manifest. */
+  private removeOldExport(vault: string): void {
+    const manifest = join(vault, KNOWLEDGE_VAULT_MANIFEST);
+    if (!existsSync(manifest)) return;
+    let files: unknown[] = [];
+    try { const m = JSON.parse(readFileSync(manifest, 'utf8')); if (Array.isArray(m?.files)) files = m.files; } catch { /* unreadable: just remove it */ }
+    for (const f of files) {
+      if (typeof f !== 'string' || !f) continue;
+      const abs = resolve(vault, f);
+      if (!insideDir(vault, abs)) continue;
+      rmSync(abs, { force: true });
+      try { rmdirSync(dirname(abs)); } catch { /* not empty: keep */ }
+    }
+    rmSync(manifest, { force: true });
   }
 
   private commitNodes(p: { nodes: KNode[]; edges: KEdge[] }): Counts {
@@ -514,7 +543,188 @@ export class Knowledge {
   /** Memory for a new session's first prompt ('' when memory is off or nothing matches). Never calls Claude. */
   memoryFor(prompt: string, cwd: string): string {
     if (!this.s.enabled || !this.s.memory || !prompt.trim()) return '';
-    try { return memoryBlock(this.graphNow(), prompt, cwd); } catch (e) { this.log(`memory skipped: ${(e as Error).message}`); return ''; }
+    try { return memoryBlock(this.graphNow(), prompt, cwd, this.noteNodes()); } catch (e) { this.log(`memory skipped: ${(e as Error).message}`); return ''; }
+  }
+
+  // ---- written notes ----
+
+  /** The notes folder (the vault path), or null while the knowledge graph is off. Never creates it. */
+  notesVault(): string | null {
+    if (!this.s.enabled) return null;
+    try { return vaultDir(this.s.vault.path, this.home); } catch { return null; }
+  }
+
+  /**
+   * Personal project folders in the vault, each as the configured path and its real path (they differ when the vault
+   * sits behind a symlink); empty while the graph is off or the folder is missing.
+   */
+  personalDirs(): string[] {
+    const v = this.notesVault();
+    if (!v) return [];
+    try {
+      const root = realpathSync(v);
+      const out = new Set<string>();
+      for (const e of readdirSync(root, { withFileTypes: true })) {
+        if (!(e.isDirectory() || e.isSymbolicLink()) || e.name.startsWith('.') || !isPersonal(root, e.name)) continue;
+        out.add(join(v, e.name));
+        out.add(realpathSync(join(root, e.name)));
+      }
+      return [...out];
+    } catch { return []; }
+  }
+
+  /** The notes folder for a request that writes: refused while off, created when missing. */
+  private writableVault(): string {
+    const v = this.notesVault();
+    if (!v) throw new BadRequest('Turn on the knowledge graph in Settings first');
+    mkdirSync(v, { recursive: true });
+    return v;
+  }
+
+  private readableVault(): string {
+    const v = this.notesVault();
+    if (!v) throw new BadRequest('Turn on the knowledge graph in Settings first');
+    return v;
+  }
+
+  private noteNodes(): KNode[] {
+    return this.scanner.scan().filter((n) => !n.personal).map((n) => ({
+      id: n.id, type: 'note' as const, label: n.title, summary: n.summary, project: n.project, createdAt: n.createdAt, updatedAt: n.updatedAt,
+    }));
+  }
+
+  /** Written notes whose title or text share words with [query] (all projects, personal ones too: the AI may read them), best first. */
+  searchNotes(query: string, project?: string, limit = 20): { title: string; project: string; id: string; snippet: string }[] {
+    if (!this.notesVault()) return [];
+    const want = words(String(query ?? ''));
+    if (!want.size) return [];
+    const scored: { n: WrittenNote; score: number }[] = [];
+    for (const n of this.scanner.scan()) {
+      const have = words(`${n.title} ${n.title} ${n.body}`);
+      let overlap = 0;
+      for (const w of want) if (have.has(w)) overlap++;
+      if (overlap) scored.push({ n, score: overlap * (project && n.project === project ? 2 : 1) });
+    }
+    scored.sort((a, b) => b.score - a.score || b.n.updatedAt.localeCompare(a.n.updatedAt) || (a.n.id < b.n.id ? -1 : 1));
+    return scored.slice(0, Math.max(0, limit)).map(({ n }) => ({ title: n.title, project: n.project, id: n.id, snippet: clip(n.summary || n.body.trim(), 200) }));
+  }
+
+  /** Written notes plus extracted decisions, topics, designs and chats (label and summary), best first: the AI's `notes_search`. */
+  searchForAi(query: string, project?: string, limit = 20): { title: string; project?: string; type: KType; snippet: string }[] {
+    if (!this.notesVault()) return [];
+    const want = words(String(query ?? ''));
+    if (!want.size) return [];
+    const score = (text: string, p?: string) => {
+      const have = words(text);
+      let overlap = 0;
+      for (const w of want) if (have.has(w)) overlap++;
+      return overlap * (project && p === project ? 2 : 1);
+    };
+    const hits: { title: string; project?: string; type: KType; snippet: string; score: number; at: string }[] = [];
+    for (const n of this.scanner.scan()) {
+      const s = score(`${n.title} ${n.title} ${n.body}`, n.project);
+      if (s) hits.push({ title: n.title, project: n.project, type: 'note', snippet: clip(n.summary || n.body.trim(), 200), score: s, at: n.updatedAt });
+    }
+    for (const n of this.graphNow().nodes) {
+      if (n.type === 'code' || n.type === 'note') continue;
+      const s = score(`${n.label} ${n.label} ${n.summary ?? ''}`, n.project);
+      if (s) hits.push({ title: n.label, ...(n.project ? { project: n.project } : {}), type: n.type, snippet: clip(n.summary ?? '', 200), score: s, at: n.updatedAt });
+    }
+    hits.sort((a, b) => b.score - a.score || (a.type === 'note' ? 0 : 1) - (b.type === 'note' ? 0 : 1) || b.at.localeCompare(a.at));
+    return hits.slice(0, Math.max(0, limit)).map(({ score: _s, at: _a, ...h }) => h);
+  }
+
+  /** The written note called [title] (any case), resolved like a link: in the first of [prefer] that has one, else in any project. Null when none. */
+  findNote(title: string, prefer: (string | undefined)[] = []): { id: string; title: string; project: string; personal: boolean } | null {
+    if (!this.notesVault()) return null;
+    const want = String(title ?? '').trim().toLowerCase();
+    if (!want) return null;
+    const found = this.scanner.scan().filter((n) => n.title.toLowerCase() === want);
+    const n = prefer.flatMap((p) => (p ? found.filter((x) => x.project === p) : []))[0] ?? found[0];
+    return n ? { id: n.id, title: n.title, project: n.project, personal: n.personal } : null;
+  }
+
+  /** What a written note links to (notes, extracted nodes, missing notes) and the notes that link to it. */
+  noteLinks(id: string): { links: { title: string; project?: string }[]; backlinks: { title: string; project?: string }[] } {
+    const g = this.graph(undefined, true);
+    const byId = new Map(g.nodes.map((n) => [n.id, n]));
+    const view = (nid: string) => { const n = byId.get(nid); return n ? { title: n.label, ...(n.project ? { project: n.project } : {}) } : null; };
+    const links = g.edges.filter((e) => e.kind === 'links' && e.from === id).map((e) => view(e.to)).filter((x) => x !== null);
+    const backlinks = g.edges.filter((e) => e.kind === 'links' && e.to === id).map((e) => view(e.from)).filter((x) => x !== null);
+    return { links, backlinks };
+  }
+
+  /** Written notes. [by] is who asks: the AI may not change a personal project (checked before every change). */
+  readonly notes = {
+    projects: () => {
+      const v = this.readableVault();
+      return { projects: listProjects(v, this.d.projects()) };
+    },
+    createProject: (name: string) => {
+      const v = this.writableVault();
+      return { name: createProject(v, String(name ?? '')) };
+    },
+    read: (id: string) => readNote(this.readableVault(), String(id ?? '')),
+    save: (o: { project: string; title: string; body: string; id?: string; baseMtime?: number; baseHash?: string }, by: 'user' | 'ai' = 'user') => {
+      const v = this.writableVault();
+      const project = o.id ? this.projectOfId(v, o.id) : String(o.project ?? '');
+      assertWritable(v, project, by);
+      return saveNote(v, { ...o, project }, new Date(this.now()));
+    },
+    rename: (id: string, title: string, by: 'user' | 'ai' = 'user') => {
+      const v = this.writableVault();
+      assertWritable(v, this.projectOfId(v, id), by);
+      return renameNote(v, String(id ?? ''), title);
+    },
+    delete: (id: string, by: 'user' | 'ai' = 'user') => {
+      const v = this.writableVault();
+      assertWritable(v, this.projectOfId(v, id), by);
+      deleteNote(v, String(id ?? ''), new Date(this.now()));
+      return {};
+    },
+    /** "Keep as my note": a decision uses its project, a topic the given [project]. The body is the summary and a `## Links` list of its neighbours. */
+    keep: (nodeId: string, project?: string, by: 'user' | 'ai' = 'user') => {
+      const v = this.writableVault();
+      const g = this.graphNow();
+      const n = g.nodes.find((x) => x.id === String(nodeId ?? ''));
+      if (!n || (n.type !== 'decision' && n.type !== 'topic')) throw new BadRequest('Only a decision or a topic can be kept as a note');
+      // a decision keeps its own project; a topic (or a decision without one) takes the project the user chose
+      const target = (n.type === 'decision' && n.project) || (typeof project === 'string' ? project : '');
+      if (!target) throw new BadRequest('Choose a project for this note');
+      assertWritable(v, target, by);
+      const byId = new Map(g.nodes.map((x) => [x.id, x]));
+      const near = new Set<string>();
+      for (const e of g.edges) {
+        const other = e.from === n.id ? e.to : e.to === n.id ? e.from : '';
+        const o = other ? byId.get(other) : undefined;
+        if (o && o.label) near.add(o.label);
+      }
+      const body = `${n.summary ?? ''}\n\n## Links\n\n${[...near].map((l) => `- [[${l}]]`).join('\n')}`;
+      return { id: saveNote(v, { project: target, title: n.label, body }, new Date(this.now())).id };
+    },
+    /** Asks Claude (no tools) for a new body for a note. */
+    draft: async (o: { project: string; title: string; body: string; prompt: string }): Promise<{ body: string }> => {
+      const v = this.readableVault();
+      if (!this.d.ai) throw new BadRequest('Claude Code is not available on this computer');
+      const { frontMatter } = parseNote(o.body ?? ''); // the AI only sees and rewrites the text below the front matter
+      const current = (o.body ?? '').slice(frontMatter.length);
+      const hits = this.searchNotes(`${o.title} ${o.prompt}`, o.project, 10);
+      const prompt = [
+        "You help the user write a note in their notes folder. Reply with only the note's new Markdown text (no code fences, no explanations).",
+        `Project: ${o.project}`, `Title: ${o.title}`,
+        `Current note text:\n${current.trim() ? current : '(empty)'}`,
+        `The user's request: ${o.prompt}`,
+        hits.length ? `Related notes:\n${hits.map((h) => `- ${h.title} (${h.project}): ${h.snippet}`).join('\n')}` : '',
+      ].filter(Boolean).join('\n\n');
+      const text = await this.d.ai(prompt, v); // the injected ai has its own time limit
+      const out = text.trim();
+      return { body: frontMatter && !parseNote(out).frontMatter ? frontMatter + out : out }; // keep the original front matter unless the AI sent its own
+    },
+  };
+
+  private projectOfId(vault: string, id: string): string {
+    noteFile(vault, String(id ?? '')); // validates the id
+    return String(id).slice('written:'.length).split('/')[0];
   }
 
   // ---- jobs ----
@@ -810,6 +1020,7 @@ export class Knowledge {
   /** Starts the daily check (once an hour: has a day passed since the last daily update?). */
   start(): void {
     if (this.dailyTimer) return;
+    try { const v = this.notesVault(); if (v) { this.removeOldExport(v); pruneTrash(v, new Date(this.now())); } } catch (e) { this.log(`vault not cleaned: ${(e as Error).message}`); }
     this.dailyTimer = setInterval(() => this.dailyTick(), this.d.dailyCheckMs ?? KNOWLEDGE_DAILY_CHECK_MS);
     this.dailyTimer.unref?.();
   }

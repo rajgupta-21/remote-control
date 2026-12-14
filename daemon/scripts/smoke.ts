@@ -2,7 +2,7 @@
 // Usage: node daemon/scripts/smoke.ts [kiro|claude] [--tunnel]   → prints SMOKE OK
 // --tunnel connects through the public Cloudflare URL instead of 127.0.0.1.
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import WebSocket from 'ws';
@@ -16,6 +16,8 @@ const args = process.argv.slice(2);
 const cli = args.find((a) => !a.startsWith('--')) ?? 'kiro';
 const viaTunnel = args.includes('--tunnel');
 const cwd = mkdtempSync(join(tmpdir(), 'rc-smoke-'));
+// every exit path (process.exit included) removes the scratch repo
+process.on('exit', () => rmSync(cwd, { recursive: true, force: true }));
 execFileSync('git', ['init', '-q', '-b', 'main'], { cwd });
 execFileSync('git', ['-c', 'user.email=s@s', '-c', 'user.name=s', 'commit', '-q', '--allow-empty', '-m', 'init'], { cwd });
 

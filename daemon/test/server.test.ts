@@ -1,11 +1,10 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import WebSocket from 'ws';
-import { tempHome, fakeAdapter, until } from './helpers.ts';
+import { tempHome, fakeAdapter, until, tempDir } from './helpers.ts';
 import { loadConfig } from '../src/config.ts';
 import { SessionManager } from '../src/sessions.ts';
 import { Awake } from '../src/awake.ts';
@@ -22,7 +21,7 @@ async function boot(extra: Partial<ServerDeps> = {}) {
   const sessions = new SessionManager({ adapters: [fakeAdapter], dir: join(home, 'sessions') });
   const awake = new Awake(null);
   // the knowledge graph never looks at the real home folder in tests
-  const kHome = realpathSync(mkdtempSync(join(tmpdir(), 'rc-srv-home-')));
+  const kHome = realpathSync(tempDir('rc-srv-home-'));
   const srv = await startServer({ config, sessions, awake, adapters: [fakeAdapter], os: 'mac', tunnel: () => ({ url: 'https://a-b.trycloudflare.com', healthy: true }), knowledge: { home: kHome, claudeRoot: join(kHome, '.claude', 'projects') }, ...extra });
   cleanups.push(() => sessions.endAll(), () => srv.close());
   return { config, sessions, srv };
@@ -56,7 +55,7 @@ function connect(port: number, headers: Record<string, string> = {}): Promise<Cl
 const events = (c: Client) => c.frames.filter((f) => f.type === 'event' && f.sessionId);
 
 function repo(): string {
-  const d = mkdtempSync(join(tmpdir(), 'rc-srv-'));
+  const d = tempDir('rc-srv-');
   execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: d });
   execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'i'], { cwd: d });
   return d;
@@ -315,7 +314,7 @@ test('hello advertises the new features; setLidTimeout accepts only the offered 
   const { srv, config } = await boot();
   const c = await connect(srv.port);
   const r = await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
-  assert.deepEqual([...r.machine.features].sort(), ['boardAi', 'boardShare', 'boards', 'lidTimeout', 'newSessionTitle', 'questions', 'recap', 'schedules', 'sendNow', 'update', 'webhooks', 'globalLists', 'knowledge'].sort());
+  assert.deepEqual([...r.machine.features].sort(), ['boardAi', 'boardShare', 'boards', 'lidTimeout', 'newSessionTitle', 'questions', 'recap', 'schedules', 'sendNow', 'update', 'webhooks', 'globalLists', 'knowledge', 'notes'].sort());
   assert.equal(r.machine.version.package, '0.1.0');
   assert.match(r.machine.version.commit, /^[0-9a-f]{7,40}$/);
   assert.equal((await c.req('setLidTimeout', { minutes: 30 })).ok, true);
@@ -420,7 +419,7 @@ test('update feature: updateCheck and updateApply go through the injected update
 
 test('schedules end to end: save a 2-step schedule, run it now, both steps run in one tagged session', async () => {
   const { srv, config, sessions } = await boot();
-  const proj = mkdtempSync(join(tmpdir(), 'rc-sched-proj-'));
+  const proj = tempDir('rc-sched-proj-');
   config.recentProjects = [proj];
   const c = await connect(srv.port);
   await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
@@ -451,7 +450,7 @@ test('schedules end to end: save a 2-step schedule, run it now, both steps run i
 test('boards end to end: owner edits over the control socket; a client link comment reaches the phone', async () => {
   const home = tempHome();
   const config = { ...loadConfig(), port: 0 };
-  const proj = mkdtempSync(join(tmpdir(), 'rc-board-proj-'));
+  const proj = tempDir('rc-board-proj-');
   config.recentProjects = [proj];
   const sessions = new SessionManager({ adapters: [fakeAdapter], dir: join(home, 'sessions') });
   const { BoardShares } = await import('../src/boardshare.ts');
@@ -499,7 +498,7 @@ test('boards end to end: owner edits over the control socket; a client link comm
 
 test('webhook over HTTP: signed call starts the schedule; bad signature, big body and unknown path are refused', async () => {
   const { srv, config } = await boot();
-  const proj = mkdtempSync(join(tmpdir(), 'rc-hook-proj-'));
+  const proj = tempDir('rc-hook-proj-');
   config.recentProjects = [proj];
   const c = await connect(srv.port);
   await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
@@ -542,8 +541,8 @@ test('a schedules file from a newer rc does not stop the daemon; schedule reques
 test('designs and boards can be listed across every known project at once', async () => {
   const home = tempHome();
   const config = { ...loadConfig(), port: 0 };
-  const a = mkdtempSync(join(tmpdir(), 'rc-all-a-'));
-  const b = mkdtempSync(join(tmpdir(), 'rc-all-b-'));
+  const a = tempDir('rc-all-a-');
+  const b = tempDir('rc-all-b-');
   config.recentProjects = [a, b];
   for (const [cwd, id] of [[a, 'home-page'], [b, 'pricing']]) {
     const dir = join(cwd, '.rc', 'artifacts', id);
@@ -614,6 +613,49 @@ test('knowledge: settings round trip, add-session refused while off, graph and j
   await srv.close();
 });
 
+test('notes: requests are refused while off; create project, save, graph, rename, read, delete round trip', async () => {
+  const { srv, config } = await boot();
+  const c = await connect(srv.port);
+  const h = await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
+  assert.ok(h.machine.features.includes('notes'));
+  const off = 'Turn on the knowledge graph in Settings first';
+  for (const [type, body] of [['notesProjects', {}], ['notesCreateProject', { name: 'X' }], ['noteRead', { noteId: 'written:X/a.md' }], ['noteSave', { project: 'X', title: 'a', body: '' }],
+    ['noteRename', { noteId: 'written:X/a.md', title: 'b' }], ['noteDelete', { noteId: 'written:X/a.md' }], ['noteKeep', { nodeId: 'decision:x', project: 'X' }], ['noteDraft', { project: 'X', title: 'a', body: '', prompt: 'p' }]] as const) {
+    const r = await c.req(type, body);
+    assert.equal(r.error.code, 'bad_request', type);
+    assert.equal(r.error.message, off, type);
+  }
+  await c.req('knowledgeSetSettings', { patch: { enabled: true } });
+  assert.deepEqual((await c.req('notesCreateProject', { name: 'Diary' })).name, 'Diary');
+  assert.equal((await c.req('notesCreateProject', { name: 'diary' })).error.code, 'bad_request');
+  const projects = (await c.req('notesProjects')).projects;
+  assert.deepEqual(projects.find((p: any) => p.name === 'Diary'), { name: 'Diary', personal: true, notes: 0 });
+  const saved = await c.req('noteSave', { project: 'Diary', title: 'Kotlin', body: 'See [[Flows]]' });
+  assert.equal(saved.id, 'written:Diary/Kotlin.md');
+  assert.equal(saved.conflict, false);
+  assert.equal((await c.req('noteSave', { project: 'Diary', title: 'Kotlin', body: 'again' })).error.code, 'bad_request');
+  const again = await c.req('noteSave', { project: 'Diary', title: 'Kotlin', body: 'See [[Flows]] twice', noteId: saved.id, baseHash: 'stale' });
+  assert.equal(again.id, saved.id);
+  assert.equal(again.conflict, true, 'a stale base saves anyway and reports the conflict');
+  const plain = await c.req('knowledgeGraph', {});
+  assert.equal(plain.nodes.length, 0, 'no note nodes unless asked for');
+  const g = await c.req('knowledgeGraph', { notes: true });
+  assert.ok(g.nodes.some((n: any) => n.id === saved.id && n.personal === true));
+  assert.ok(g.edges.some((e: any) => e.kind === 'links'));
+  const renamed = await c.req('noteRename', { noteId: saved.id, title: 'Coroutines' });
+  assert.deepEqual(renamed, { ...renamed, id: 'written:Diary/Coroutines.md', relinked: 0 });
+  const read = await c.req('noteRead', { noteId: renamed.id });
+  assert.equal(read.title, 'Coroutines');
+  assert.match(read.body, /See \[\[Flows\]\]/);
+  assert.equal(read.personal, true);
+  assert.equal(typeof read.mtime, 'number');
+  assert.equal((await c.req('noteDelete', { noteId: renamed.id })).ok, true);
+  assert.equal((await c.req('noteRead', { noteId: renamed.id })).error.code, 'bad_request');
+  assert.equal((await c.req('noteKeep', { nodeId: 'topic:none', project: 'Diary' })).error.code, 'bad_request');
+  c.ws.terminate();
+  await srv.close();
+});
+
 test("knowledge memory: a new session's first prompt gets the notes, the chat shows only the prompt", async () => {
   const home = tempHome();
   const T = '2026-12-11T10:00:00.000Z';
@@ -621,7 +663,7 @@ test("knowledge memory: a new session's first prompt gets the notes, the chat sh
   writeStore(join(home, 'knowledge', 'graph.json'), 1, { nodes: [{ id: 'decision:abc', type: 'decision', label: 'Stop by sending count 0', summary: 'Stop by sending count 0 — LiveService always calls startForeground first.', createdAt: T, updatedAt: T }], edges: [] });
   const config = { ...loadConfig(), port: 0 };
   const sessions = new SessionManager({ adapters: [fakeAdapter], dir: join(home, 'sessions') });
-  const kHome = realpathSync(mkdtempSync(join(tmpdir(), 'rc-srv-home-')));
+  const kHome = realpathSync(tempDir('rc-srv-home-'));
   const srv = await startServer({ config, sessions, awake: new Awake(null), adapters: [fakeAdapter], os: 'mac', tunnel: () => ({ url: '', healthy: false }), knowledge: { home: kHome, claudeRoot: join(kHome, 'none') } });
   cleanups.push(() => sessions.endAll(), () => srv.close());
   const c = await connect(srv.port);
@@ -636,6 +678,46 @@ test("knowledge memory: a new session's first prompt gets the notes, the chat sh
   // later prompts get nothing extra
   await sessions.prompt(session.id, 'echo again');
   assert.equal(sessions.get(session.id)?.state, 'done');
+  c.ws.terminate();
+  await srv.close();
+});
+
+test('note tools: /mcp needs the session secret; sessions get servers on this port once the knowledge graph is on', async () => {
+  const { srv, config, sessions } = await boot();
+  const c = await connect(srv.port);
+  await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
+  const mcp = (sessions as any).mcp;
+  const cwd = tempDir('rc-srv-mcp-');
+  assert.deepEqual(mcp.serverFor('x', cwd), [], 'off: no tools');
+  await c.req('knowledgeSetSettings', { patch: { enabled: true } });
+  const [entry] = mcp.serverFor('x', cwd);
+  assert.equal(entry.url, `http://127.0.0.1:${srv.port}/mcp`);
+  const post = (auth?: string) => fetch(entry.url, {
+    method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(auth ? { authorization: auth } : {}) },
+  });
+  assert.equal((await post()).status, 401);
+  assert.equal((await post('Bearer ' + 'a'.repeat(64))).status, 401);
+  const ok = await post(entry.headers[0].value);
+  assert.equal(ok.status, 200);
+  assert.match(await ok.text(), /note_create/);
+  c.ws.terminate();
+  await srv.close();
+});
+
+test('note tools: wrong /mcp secrets from one IP lock it out like the other routes, even with the right secret', async () => {
+  const { srv, config, sessions } = await boot();
+  const c = await connect(srv.port);
+  await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
+  await c.req('knowledgeSetSettings', { patch: { enabled: true } });
+  const [entry] = (sessions as any).mcp.serverFor('x', tempDir('rc-srv-mcp-'));
+  const post = (auth: string, ip: string) => fetch(entry.url, {
+    method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: auth, 'CF-Connecting-IP': ip },
+  });
+  for (let i = 0; i < 5; i++) assert.equal((await post('Bearer ' + 'b'.repeat(64), '203.0.113.7')).status, 401);
+  assert.equal((await post(entry.headers[0].value, '203.0.113.7')).status, 429);
+  assert.equal((await post(entry.headers[0].value, '198.51.100.5')).status, 200);
   c.ws.terminate();
   await srv.close();
 });

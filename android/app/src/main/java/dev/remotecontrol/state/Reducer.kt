@@ -46,7 +46,10 @@ private fun applyEvent(u: SessionUi, ev: Event, seq: Long, now: Long): SessionUi
     is Event.QueueCleared -> u.copy(timeline = u.timeline.filterNot { it is Item.Queued }, queued = 0)
     is Event.Acp -> applyAcp(u, ev.update, seq, now)
     is Event.Permission -> if (u.pending.any { it.requestId == ev.request.requestId }) u else u.copy(pending = u.pending + ev.request)
-    is Event.PermissionResolved -> u.copy(pending = u.pending.filterNot { it.requestId == ev.requestId })
+    is Event.PermissionResolved -> u.copy(
+        pending = u.pending.filterNot { it.requestId == ev.requestId },
+        timeline = if (ev.reason.isNullOrBlank()) u.timeline else u.timeline + Item.Notice("pr$seq", ev.reason, error = false),
+    )
     is Event.Question -> if (u.questions.any { it.requestId == ev.question.requestId }) u else u.copy(questions = u.questions + ev.question)
     is Event.QuestionResolved -> u.copy(questions = u.questions.filterNot { it.requestId == ev.requestId })
     is Event.TurnEnd -> u.copy(activeToolId = null, timeline = u.timeline + listOfNotNull(turnSummary(u, ev.stopReason, "ts$seq")))

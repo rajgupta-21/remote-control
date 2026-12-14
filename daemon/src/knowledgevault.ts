@@ -7,8 +7,8 @@ import { dirname, join, relative, sep } from 'node:path';
 import { KNOWLEDGE_VAULT_MANIFEST } from './constants/index.ts';
 import type { KEdge, KGraph, KNode } from './knowledge.ts';
 
-const FOLDER: Record<KNode['type'], string> = { chat: 'Chats', code: 'Codes', decision: 'Decisions', topic: 'Topics', design: 'Designs' };
-const KIND_LABEL: Record<KEdge['kind'], string> = { touched: 'touched', decided: 'decided', about: 'about', imports: 'imports', made: 'made', contains: 'contains', related: 'related' };
+const FOLDER: Record<KNode['type'], string> = { chat: 'Chats', code: 'Codes', decision: 'Decisions', topic: 'Topics', design: 'Designs', note: 'Notes' };
+const KIND_LABEL: Record<KEdge['kind'], string> = { touched: 'touched', decided: 'decided', about: 'about', imports: 'imports', made: 'made', contains: 'contains', related: 'related', links: 'links' };
 
 /** A file name Obsidian and every OS accept: no path or link characters, at most 100 characters. */
 export function safeName(label: string): string {

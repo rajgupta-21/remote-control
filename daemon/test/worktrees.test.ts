@@ -1,14 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync, realpathSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, writeFileSync, readFileSync, realpathSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { createWorktree, finishWorktree } from '../src/worktrees.ts';
+import { tempDir } from './helpers.ts';
 
 const sh = (cwd: string, ...a: string[]) => String(execFileSync('git', a, { cwd, stdio: ['ignore', 'pipe', 'pipe'] })).trim();
 function repo(): string {
-  const parent = realpathSync(mkdtempSync(join(tmpdir(), 'rc-wt-')));
+  const parent = realpathSync(tempDir('rc-wt-'));
   const d = join(parent, 'shop');
   mkdirSync(join(d, 'web'), { recursive: true });
   sh(d, 'init', '-q', '-b', 'main'); sh(d, 'config', 'user.email', 't@t'); sh(d, 'config', 'user.name', 't');
@@ -67,5 +67,5 @@ test('delete removes the worktree and its branch; keep leaves both', async () =>
 });
 
 test('a folder that is not a git repo is refused', async () => {
-  await assert.rejects(createWorktree(mkdtempSync(join(tmpdir(), 'rc-nogit-')), 'x'), (e: any) => e.name === 'BadRequest');
+  await assert.rejects(createWorktree(tempDir('rc-nogit-'), 'x'), (e: any) => e.name === 'BadRequest');
 });

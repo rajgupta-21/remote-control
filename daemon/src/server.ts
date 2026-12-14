@@ -42,6 +42,7 @@ import { boardPage, ghIssue } from './boardweb.ts';
 import { BoardShares } from './boardshare.ts';
 import { BoardAi, exportSite } from './boardai.ts';
 import { Knowledge, type KnowledgeDeps } from './knowledge.ts';
+import { MCP_PATH, NotesMcp } from './notesmcp.ts';
 import { oneShot } from './adapters/oneshot.ts';
 import { tmpdir } from 'node:os';
 import { Updater, healthCheck, restartable, runIn, type UpdateProgress } from './update.ts';
@@ -336,16 +337,36 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
   const onKnowledgeEvent = (sid: string, _seq: number, ev: any) => knowledge.onSessionEvent(sid, ev);
   sessions.on('event', onKnowledgeEvent);
   knowledge.start();
+  // Note tools for sessions, served at /mcp on this port (known once listening; sessions start only after that).
+  let httpPort = 0;
+  const notesMcp = new NotesMcp(knowledge, () => httpPort);
+  sessions.setMcp(notesMcp);
+  sessions.setPersonalDirs(() => knowledge.personalDirs());
   const knowledgeHandlers: Record<string, Handler> = {
     knowledgeSettings: async () => ({ settings: knowledge.settings() }),
     knowledgeSetSettings: async (m) => ({ settings: knowledge.setSettings(m.patch) }),
-    knowledgeGraph: async (m) => knowledge.graph(typeof m.project === 'string' && m.project ? m.project : undefined),
+    knowledgeGraph: async (m) => knowledge.graph(typeof m.project === 'string' && m.project ? m.project : undefined, m.notes === true),
     knowledgeAddSession: async (m) => ({ jobId: await knowledge.addSession(String(m.sessionId ?? ''), m.commit === true) }),
     knowledgeJob: async (m) => knowledge.job(String(m.jobId ?? '')),
     knowledgeCommit: async (m) => knowledge.commit(String(m.jobId ?? '')),
     knowledgeDiscard: async (m) => { knowledge.discard(String(m.jobId ?? '')); },
     knowledgeRebuild: async () => ({ jobId: knowledge.rebuild() }),
     knowledgeDelete: async () => { knowledge.deleteGraph(); },
+    // written notes (feature `notes`); every one is refused while the knowledge graph is off, and the phone always acts as the user
+    notesProjects: async () => knowledge.notes.projects(),
+    notesCreateProject: async (m) => knowledge.notes.createProject(String(m.name ?? '')),
+    // the note's id travels as `noteId`: a body field called `id` would replace the request's own `id` (the reply is matched by it)
+    noteRead: async (m) => knowledge.notes.read(String(m.noteId ?? '')),
+    noteSave: async (m) => knowledge.notes.save({
+      project: String(m.project ?? ''), title: String(m.title ?? ''), body: m.body as string,
+      ...(typeof m.noteId === 'string' && m.noteId ? { id: m.noteId } : {}),
+      ...(typeof m.baseMtime === 'number' ? { baseMtime: m.baseMtime } : {}),
+      ...(typeof m.baseHash === 'string' ? { baseHash: m.baseHash } : {}),
+    }, 'user'),
+    noteRename: async (m) => knowledge.notes.rename(String(m.noteId ?? ''), String(m.title ?? ''), 'user'),
+    noteDelete: async (m) => knowledge.notes.delete(String(m.noteId ?? ''), 'user'),
+    noteKeep: async (m) => knowledge.notes.keep(String(m.nodeId ?? ''), typeof m.project === 'string' && m.project ? m.project : undefined, 'user'),
+    noteDraft: async (m) => knowledge.notes.draft({ project: String(m.project ?? ''), title: String(m.title ?? ''), body: String(m.body ?? ''), prompt: String(m.prompt ?? '') }),
   };
 
   const owner = { name: config.name, role: 'owner' as const };
@@ -800,6 +821,15 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     if (req.method === 'GET' && req.url === '/healthz') return void res.writeHead(200, { 'content-type': 'text/plain' }).end('ok');
     const hm = req.method === 'POST' ? /^\/hook\/([0-9a-f-]{36})$/.exec(new URL(req.url ?? '/', 'http://x').pathname) : null;
     if (hm) return hook(req, res, hm[1]!);
+    if (new URL(req.url ?? '/', 'http://x').pathname === MCP_PATH) {
+      // like /hook: the port can be reachable through the tunnel, so wrong secrets count towards the IP's lock-out
+      const ip = clientIp(req);
+      if (guard.blocked(ip)) return void res.writeHead(429).end();
+      return void notesMcp.handle(req, res).then(
+        () => { if (res.statusCode === 401) guard.fail(ip); },
+        () => { if (!res.headersSent) res.writeHead(500).end(); },
+      );
+    }
     res.writeHead(404).end();
   });
   const wss = new WebSocketServer({ noServer: true, maxPayload: WS_MAX_PAYLOAD });
@@ -814,6 +844,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     http.listen(config.port, LOCALHOST, () => resolve());
   });
   const port = (http.address() as any).port;
+  httpPort = port;
 
   return {
     port,
@@ -824,6 +855,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     async close() {
       sessions.off('event', onEvent);
       sessions.off('event', onKnowledgeEvent);
+      sessions.setMcp(undefined);
       knowledge.stop();
       for (const [k, f] of Object.entries(shareEvents)) boardShares.off(k, f);
       boardAi.off('done', onAiDone);
