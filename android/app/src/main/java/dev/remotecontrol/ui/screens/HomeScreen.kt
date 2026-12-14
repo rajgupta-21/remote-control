@@ -85,6 +85,8 @@ fun HomeScreen(
     onOpenPreview: (sessionId: String) -> Unit = { id ->
         Store.paletteRequest.value = dev.remotecontrol.ui.palette.PaletteAction.OpenTab(id, "preview"); onOpen(id)
     },
+    /** Home's Containers section (feature `containers`); draws nothing when the computer doesn't offer it. */
+    containers: @Composable () -> Unit = {},
 ) {
     val m = homeModel(state)
     val online = state.conn is dev.remotecontrol.model.Conn.Online
@@ -197,6 +199,7 @@ fun HomeScreen(
                     }
                 }
             }
+            item { containers() }
             nextRunText(state.machine?.nextRun, scheduleTimeZone)?.let { next ->
                 item {
                     Row(
