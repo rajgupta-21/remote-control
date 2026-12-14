@@ -93,6 +93,8 @@ object Feature {
     const val KNOWLEDGE = "knowledge"
     /** Written notes in the knowledge graph (`notes*` / `note*` requests, `notes` flag on `knowledgeGraph`). */
     const val NOTES = "notes"
+    /** Docker containers and compose projects: Home's Containers section and the Containers page (`container*` requests). */
+    const val CONTAINERS = "containers"
 }
 
 /** Topics of the machine-level `notice` event; each one becomes a phone notification. */
@@ -284,6 +286,12 @@ sealed interface Event {
      * object because the app only forwards it to the board page (and refreshes the Boards list).
      */
     @Serializable(with = BoardEventSerializer::class) data class BoardEv(val kind: String, val raw: JsonObject) : Event
+    /** A container job started, made progress or ended ([Feature.CONTAINERS]); to every phone. */
+    @Serializable data class ContainerJobEv(val job: ContainerJob) : Event
+    /** New lines of a log stream this phone opened ([Feature.CONTAINERS]). */
+    @Serializable data class ContainerLogs(val streamId: String, val lines: List<LogLine> = emptyList()) : Event
+    /** A log stream is over. [reason]: stopped · exited · idle · error. */
+    @Serializable data class ContainerLogsEnd(val streamId: String, val reason: String = "stopped", val message: String? = null) : Event
     @Serializable data class Unknown(val kind: String = "") : Event
 }
 
@@ -332,6 +340,9 @@ object EventSerializer : JsonContentPolymorphicSerializer<Event>(Event::class) {
             "update_progress" -> Event.UpdateProgress.serializer()
             "schedule_run" -> Event.ScheduleRunEv.serializer()
             in BOARD_EVENT_KINDS -> BoardEventSerializer
+            "container_job" -> Event.ContainerJobEv.serializer()
+            "container_logs" -> Event.ContainerLogs.serializer()
+            "container_logs_end" -> Event.ContainerLogsEnd.serializer()
             else -> Event.Unknown.serializer()
         }
 }

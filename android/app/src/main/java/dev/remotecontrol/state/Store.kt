@@ -119,6 +119,8 @@ object Store {
             is dev.remotecontrol.model.Event.Notice -> notices.tryEmit(e)
             is dev.remotecontrol.model.Event.ScheduleRunEv -> { e.run?.let { scheduleRuns.tryEmit(it) }; boardEvents.tryEmit(BoardBridge.scheduleRunEvent(e)) }
             is dev.remotecontrol.model.Event.BoardEv -> boardEvents.tryEmit(e.raw)
+            is dev.remotecontrol.model.Event.ContainerJobEv -> containerJobs.update { it.withJob(e.job) }
+            is dev.remotecontrol.model.Event.ContainerLogs, is dev.remotecontrol.model.Event.ContainerLogsEnd -> containerLogs.tryEmit(e)
             is dev.remotecontrol.model.Event.UpdateProgress -> {
                 val now = System.currentTimeMillis()
                 update.update { it.withProgress(e, now, ignoreNewRun = now - updateRefusedAt < UPDATE_REFUSED_GRACE_MS) }
@@ -210,6 +212,12 @@ object Store {
     // ---- boards (Feature.BOARDS) ----
     /** Board events (`board_*` kinds and `schedule_run`) as the daemon sent them, for the open board page and the Boards list. */
     val boardEvents = kotlinx.coroutines.flow.MutableSharedFlow<JsonObject>(extraBufferCapacity = 64)
+
+    // ---- containers (Feature.CONTAINERS) ----
+    /** Container jobs this connection has heard of (`container_job` events and `containerJob` polls), by job id. */
+    val containerJobs = MutableStateFlow<Map<String, dev.remotecontrol.model.ContainerJob>>(emptyMap())
+    /** `container_logs` / `container_logs_end` events, for the open logs view (it keeps only its own stream's). */
+    val containerLogs = kotlinx.coroutines.flow.MutableSharedFlow<dev.remotecontrol.model.Event>(extraBufferCapacity = 256)
 
     // ---- terminals ----
     val terminals: dev.remotecontrol.term.Terminals = dev.remotecontrol.term.Terminals(onGap = { id, from -> replayTerm(id, from) })
