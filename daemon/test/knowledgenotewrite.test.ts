@@ -199,3 +199,22 @@ test('assertWritable blocks the AI from personal projects only', () => {
   assertWritable(v, 'Work', 'ai');
   assert.throws(() => assertWritable(v, '../x', 'ai'), BadRequest);
 });
+
+test('a title taken in a sub-folder blocks save and rename; saving a missing id is refused; trash links are confined', () => {
+  const v = vault();
+  put(v, 'P/sub/Other.md', 'o');
+  put(v, 'P/Setup.md', 's');
+  put(v, 'P/sub/B.md', 'b');
+  assert.throws(() => saveNote(v, { project: 'P', title: 'other', body: 'x' }, NOW), /already exists/);
+  assert.throws(() => renameNote(v, 'written:P/sub/B.md', 'setup'), /already exists/);
+  assert.ok(existsSync(join(v, 'P/sub/B.md')));
+  assert.equal(renameNote(v, 'written:P/sub/B.md', 'Bee').id, 'written:P/sub/Bee.md');
+  assert.throws(() => saveNote(v, { project: 'P', title: 'x', body: 'y', id: 'written:P/setup2.md' }, NOW), /no longer exists/);
+  assert.throws(() => saveNote(v, { project: 'P', title: 'x', body: 'y', id: 'written:P/a|b#c.md' }, NOW), /no longer exists/);
+  assert.equal(existsSync(join(v, 'P/setup2.md')), false);
+  // .rc-trash/P is a link to the real project folder
+  mkdirSync(join(v, '.rc-trash'));
+  symlinkSync(join(v, 'P'), join(v, '.rc-trash', 'P'));
+  assert.throws(() => deleteNote(v, 'written:P/Setup.md', NOW), BadRequest);
+  assert.ok(existsSync(join(v, 'P/Setup.md')));
+});

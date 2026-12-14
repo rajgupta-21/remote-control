@@ -86,6 +86,14 @@ function nameTaken(dir: string, name: string, except?: string): boolean {
   try { return readdirSync(dir).some((f) => f.toLowerCase() === name.toLowerCase() && f !== except); } catch { return false; }
 }
 
+/** Is any note in the project (all sub-folders, any case) called [name]? [except] is a file to ignore (the note being renamed). */
+function titleTaken(vault: string, project: string, name: string, except?: string): boolean {
+  const files: string[] = [];
+  walkNotes(projectDir(vault, project), files);
+  const want = name.toLowerCase();
+  return files.some((f) => f !== except && basename(f).replace(/\.md$/i, '').toLowerCase() === want);
+}
+
 /** Writes through a temp file and a rename, so a reader never sees half a note. */
 function writeText(abs: string, text: string): void {
   mkdirSync(dirname(abs), { recursive: true });
@@ -160,8 +168,9 @@ const stamp = (d: Date) => d.toISOString().slice(0, 19).replace(/[-:]/g, '').rep
 /** Where a trashed note goes: `<vault>/.rc-trash/<project>/<title> <yyyyMMdd-HHmmss>.md` (a ` (2)` is added when that name exists). */
 export function trashPath(vault: string, project: string, title: string, now: Date): string {
   projectDir(vault, project);
-  const dir = join(vault, KNOWLEDGE_TRASH_DIR, project);
-  if (!within(realish(vault), realish(dir))) throw new BadRequest('the trash folder is outside the notes folder');
+  const root = join(vault, KNOWLEDGE_TRASH_DIR);
+  const dir = join(root, project);
+  if (!within(realish(vault), realish(root)) || !within(realish(root), realish(dir))) throw new BadRequest('the trash folder is outside the notes folder');
   const base = `${safeName(title)} ${stamp(now)}`;
   for (let k = 1; ; k++) {
     const p = join(dir, `${base}${k === 1 ? '' : ` (${k})`}.md`);
@@ -243,13 +252,14 @@ export function saveNote(
   } else {
     const name = cleanTitle(o.title);
     const dir = projectDir(vault, o.project);
-    if (nameTaken(dir, `${name}.md`)) throw new BadRequest(`A note called "${name}" already exists`);
+    if (titleTaken(vault, o.project, name) || nameTaken(dir, `${name}.md`)) throw new BadRequest(`A note called "${name}" already exists`);
     abs = join(dir, `${name}.md`);
     assertInside(vault, o.project, abs);
     id = `${ID_PREFIX}${o.project}/${name}.md`;
   }
   let existing: { mtime: number; hash: string } | null = null;
   try { if (statSync(abs).isFile()) existing = stat(abs); } catch { /* new, or deleted meanwhile */ }
+  if (o.id && !existing) throw new BadRequest('That note no longer exists. It may have been renamed or deleted on the computer.');
   let conflict = false;
   if (o.id && existing) {
     if (o.baseHash !== undefined) conflict = existing.hash !== o.baseHash;
@@ -298,7 +308,7 @@ export function renameNote(vault: string, id: string, title: string): { id: stri
   try { if (!statSync(abs).isFile()) throw new Error('x'); } catch { throw new BadRequest('That note no longer exists'); }
   if (oldName === name) return { id, relinked: 0 };
   const dir = dirname(abs);
-  if (nameTaken(dir, `${name}.md`, basename(abs))) throw new BadRequest(`A note called "${name}" already exists`);
+  if (titleTaken(vault, project, name, abs) || nameTaken(dir, `${name}.md`, basename(abs))) throw new BadRequest(`A note called "${name}" already exists`);
   const dest = join(dir, `${name}.md`);
   assertInside(vault, project, dest);
   renameSync(abs, dest);
