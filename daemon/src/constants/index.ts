@@ -43,6 +43,10 @@ export const EVENT_LOG_MEM_CAP = 5000;
 // Sessions
 export const IDLE_TIMEOUT_MS = 60 * 60 * 1000; // owner decision: 1 hour
 export const TITLE_MAX_CHARS = 60;
+/** Claude gets this long to name a new session from its first prompt; a late title isn't worth waiting for. */
+export const TITLE_AI_TIMEOUT_MS = 30_000;
+/** The first prompt is cut to this many characters before it is sent to be named. */
+export const TITLE_PROMPT_MAX = 2_000;
 export const PROMPT_QUEUE_MAX = 5;
 export const ACTIVE_STATES = ['working', 'needs_you'] as const;
 /** ACP tool kinds that change files. */

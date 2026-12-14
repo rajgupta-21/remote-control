@@ -44,10 +44,12 @@ fun insertLink(text: String, cursor: Int, title: String): Pair<String, Int> {
     return (text.substring(0, open) + link + text.substring(end)) to (open + link.length)
 }
 
-// Same character classes as `safeName()` in daemon/src/knowledgevault.ts. JS `\s` also matches U+FEFF and Unicode spaces.
+// Same character classes as `safeName()` in daemon/src/knowledgevault.ts.
 private val UNSAFE = Regex("[\\\\/:*?\"<>|#^\\[\\]\\u0000-\\u001f]")
-private const val WS = "\\s\\u00a0\\ufeff"
-private val SPACES = Regex("(?U)[$WS]+")
+// Exactly what JS `\s` matches, spelled out: Kotlin's `\s` is ASCII-only on the JVM, and the inline flag that widens
+// it (U) crashes Android's ICU regex engine with a PatternSyntaxException, so no flag is used.
+private const val WS = "\\t\\n\\u000b\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff"
+private val SPACES = Regex("[$WS]+")
 private val EDGES = Regex("^[.$WS-]+|[.$WS-]+$", RegexOption.UNIX_LINES)
 
 /** Filename-safe note title; an exact port of the daemon's `safeName()` so app and vault agree. */

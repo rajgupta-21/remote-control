@@ -33,7 +33,7 @@ import { needsTailwind, tailwindScript, vendorTailwind } from './vendor.ts';
 import { artifactsRoot, attachSession, deleteArtifact, designPrompt, designTokens, listArtifacts, newVersion, readVersion, serveVersion, type ArtifactKind } from './artifacts.ts';
 import { listScripts } from './scripts.ts';
 import { DevServerPoller, listListeners, cwdOf, parentOf } from './ports.ts';
-import { BOARD_FOLDERS_FILE, CLAUDE_BIN, KNOWLEDGE_AI_TIMEOUT_MS, WEBHOOK_MAX_BODY, ACTIVE_STATES, FEATURES, LID_TIMEOUT_CHOICES, UPDATE_CHECK_EVERY_MS, UPDATE_RESTART_DELAY_MS, NOTICE_REF_MAX, NOTICE_TEXT_MAX, NOTICE_TITLE_MAX, NOTICE_TOPICS, PORTS_POLL_MS, SHARE_TUNNEL_TIMEOUT_MS, SHARE_DNS_WAIT_MS, SHARE_CREATE_BUDGET_MS } from './constants/index.ts';
+import { BOARD_FOLDERS_FILE, CLAUDE_BIN, KNOWLEDGE_AI_TIMEOUT_MS, TITLE_AI_TIMEOUT_MS, WEBHOOK_MAX_BODY, ACTIVE_STATES, FEATURES, LID_TIMEOUT_CHOICES, UPDATE_CHECK_EVERY_MS, UPDATE_RESTART_DELAY_MS, NOTICE_REF_MAX, NOTICE_TEXT_MAX, NOTICE_TITLE_MAX, NOTICE_TOPICS, PORTS_POLL_MS, SHARE_TUNNEL_TIMEOUT_MS, SHARE_DNS_WAIT_MS, SHARE_CREATE_BUDGET_MS } from './constants/index.ts';
 import { daemonVersion, DAEMON_DIR } from './version.ts';
 import { clip } from './text.ts';
 import { recapItems } from './recap.ts';
@@ -359,6 +359,10 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
   });
   sessions.setMcp(notesMcp);
   sessions.setPersonalDirs(() => knowledge.personalDirs());
+  // Unnamed sessions get a short title from their first prompt: one tool-less Claude call, run outside the project.
+  sessions.setTitler(claudeAdapter
+    ? (prompt) => oneShot(CLAUDE_BIN, ['-p', '--output-format', 'text', '--no-session-persistence', ...(process.platform === 'win32' ? [] : ['--tools', ''])], tmpdir(), prompt, TITLE_AI_TIMEOUT_MS)
+    : undefined);
   const knowledgeHandlers: Record<string, Handler> = {
     knowledgeSettings: async () => ({ settings: knowledge.settings() }),
     knowledgeSetSettings: async (m) => ({ settings: knowledge.setSettings(m.patch) }),
@@ -873,6 +877,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
       sessions.off('event', onEvent);
       sessions.off('event', onKnowledgeEvent);
       sessions.setMcp(undefined);
+      sessions.setTitler(undefined);
       knowledge.stop();
       for (const [k, f] of Object.entries(shareEvents)) boardShares.off(k, f);
       boardAi.off('done', onAiDone);

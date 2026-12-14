@@ -3,6 +3,7 @@ package dev.remotecontrol.knowledge
 import dev.remotecontrol.model.KGraph
 import dev.remotecontrol.model.KNode
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -29,6 +30,19 @@ class NoteTextTest {
         assertEquals("note", safeTitle(""))
         assertEquals("note", safeTitle(" ... "))
         assertEquals(100, safeTitle("x".repeat(150)).length)
+    }
+
+    @Test fun safeTitleCollapsesUnicodeSpacesLikeJs() {
+        // JS `\s` covers these; the app must agree with the daemon's file names.
+        assertEquals("a b c d", safeTitle("a\u2003b\u3000\u3000c\ufeffd"))
+        assertEquals("a", safeTitle("\u00a0\u2028a\u202f."))
+    }
+
+    @Test fun noRegexUsesFlagsAndroidRejects() {
+        // Android's ICU regex engine throws on `(?U)` (UNICODE_CHARACTER_CLASS) though the JVM accepts it, so a
+        // JVM test passes while the app crashes on first use. Keep it out of the source.
+        val src = java.io.File("src/main/java/dev/remotecontrol/knowledge/NoteText.kt").readText()
+        assertFalse(src.contains("(?U)") || src.contains("UNICODE_CHARACTER_CLASS"))
     }
 
     @Test fun noteLinksInOrder() {
