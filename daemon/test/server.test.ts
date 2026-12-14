@@ -314,7 +314,7 @@ test('hello advertises the new features; setLidTimeout accepts only the offered 
   const { srv, config } = await boot();
   const c = await connect(srv.port);
   const r = await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
-  assert.deepEqual([...r.machine.features].sort(), ['boardAi', 'boardShare', 'boards', 'lidTimeout', 'newSessionTitle', 'questions', 'recap', 'schedules', 'sendNow', 'update', 'webhooks', 'globalLists', 'knowledge', 'notes'].sort());
+  assert.deepEqual([...r.machine.features].sort(), ['boardAi', 'boardShare', 'boards', 'lidTimeout', 'newSessionTitle', 'questions', 'recap', 'schedules', 'sendNow', 'update', 'webhooks', 'globalLists', 'knowledge', 'notes', 'containers'].sort());
   assert.equal(r.machine.version.package, '0.1.0');
   assert.match(r.machine.version.commit, /^[0-9a-f]{7,40}$/);
   assert.equal((await c.req('setLidTimeout', { minutes: 30 })).ok, true);
