@@ -1,20 +1,20 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { repoStatus, stage, unstage, commitStaged, push, pull, fetch, stashes, stash, branches, createBranch, switchBranch, log, show, revertCommit, cherryPick, compareUrl, createPr, suggestMessage } from '../src/gitrepo.ts';
+import { tempDir } from './helpers.ts';
 
 export const sh = (cwd: string, ...a: string[]) => String(execFileSync('git', a, { cwd, stdio: ['ignore', 'pipe', 'pipe'] }));
 export function fresh(): string {
-  const d = mkdtempSync(join(tmpdir(), 'rc-repo-'));
+  const d = tempDir('rc-repo-');
   sh(d, 'init', '-q', '-b', 'main');
   sh(d, 'config', 'user.email', 't@t'); sh(d, 'config', 'user.name', 't');
   return d;
 }
 export function withRemote(): { d: string; bare: string } {
-  const bare = mkdtempSync(join(tmpdir(), 'rc-bare-'));
+  const bare = tempDir('rc-bare-');
   sh(bare, 'init', '-q', '--bare', '-b', 'main');
   const d = fresh();
   writeFileSync(join(d, 'a.txt'), 'one\n');
@@ -77,7 +77,7 @@ test('commit takes only staged files; amend rewrites; nothing staged is refused'
 });
 
 function otherClone(bare: string): string {
-  const c = mkdtempSync(join(tmpdir(), 'rc-clone-'));
+  const c = tempDir('rc-clone-');
   execFileSync('git', ['clone', '-q', bare, c]);
   sh(c, 'config', 'user.email', 'o@o'); sh(c, 'config', 'user.name', 'o');
   return c;

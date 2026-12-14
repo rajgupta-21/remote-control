@@ -1,15 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, utimesSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { usageDays } from '../src/usage.ts';
+import { tempDir } from './helpers.ts';
 
 const day = (d: string, h: number, m = 0) => new Date(`${d}T${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00`).getTime();
 const line = (seq: number, ts: number, event: object) => JSON.stringify({ seq, ts, event }) + '\n';
 
 test('usageDays counts prompts, tool calls, files and active minutes per local day', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rc-usage-'));
+  const dir = tempDir('rc-usage-');
   writeFileSync(join(dir, 's1.jsonl'),
     line(1, day('2026-12-03', 10), { kind: 'user', text: 'a' }) +
     line(2, day('2026-12-03', 10), { kind: 'state', state: 'working' }) +
@@ -32,7 +32,7 @@ test('usageDays counts prompts, tool calls, files and active minutes per local d
 });
 
 test('usageDays skips log files not modified within the window', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rc-usage-'));
+  const dir = tempDir('rc-usage-');
   const f = join(dir, 'old.jsonl');
   writeFileSync(f, line(1, day('2026-12-04', 9), { kind: 'user', text: 'x' }));
   const old = new Date('2026-01-01T00:00:00');
@@ -42,7 +42,7 @@ test('usageDays skips log files not modified within the window', () => {
 });
 
 test('usageDays sums cost and tokens reported by the CLI (ACP usage_update)', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rc-usage-'));
+  const dir = tempDir('rc-usage-');
   writeFileSync(join(dir, 's.jsonl'),
     line(1, day('2026-12-04', 9), { kind: 'acp', update: { sessionUpdate: 'usage_update', used: 29000, size: 1000000 } }) +
     line(2, day('2026-12-04', 9, 1), { kind: 'acp', update: { sessionUpdate: 'usage_update', used: 32631, size: 1000000, cost: { amount: 0.17, currency: 'USD' } } }) +
@@ -53,7 +53,7 @@ test('usageDays sums cost and tokens reported by the CLI (ACP usage_update)', ()
 });
 
 test('files changed counts paths that arrive in tool_call_update (Claude style)', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rc-usage-'));
+  const dir = tempDir('rc-usage-');
   writeFileSync(join(dir, 's.jsonl'),
     line(1, day('2026-12-04', 9), { kind: 'acp', update: { sessionUpdate: 'tool_call', toolCallId: 't', kind: 'edit', locations: [] } }) +
     line(2, day('2026-12-04', 9), { kind: 'acp', update: { sessionUpdate: 'tool_call_update', toolCallId: 't', locations: [{ path: '/p/notes.txt' }] } }));

@@ -1,15 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { KGraph, KNode } from '../src/knowledge.ts';
 import { NoteScanner, filterWithNotes, isPersonal, mergeNotes, parseNote, type WrittenNote } from '../src/knowledgenotes.ts';
 import { KNOWLEDGE_NOTE_BYTES } from '../src/constants/index.ts';
+import { tempDir } from './helpers.ts';
 
 const T = '2026-12-11T10:00:00.000Z';
 const node = (id: string, type: KNode['type'], label: string, extra: Partial<KNode> = {}): KNode => ({ id, type, label, createdAt: T, updatedAt: T, ...extra });
-const vault = () => mkdtempSync(join(tmpdir(), 'rc-notes-'));
+const vault = () => tempDir('rc-notes-');
 const put = (v: string, rel: string, text: string) => { const p = join(v, rel); mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, text); return p; };
 const wn = (project: string, title: string, links: string[] = [], extra: Partial<WrittenNote> = {}): WrittenNote => ({
   id: `written:${project}/${title}.md`, title, project, rel: `${project}/${title}.md`, abs: `/v/${project}/${title}.md`, body: '', mtimeMs: 1, size: 1,

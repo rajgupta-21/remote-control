@@ -9,6 +9,7 @@ import { loadConfig, rcHome } from '../src/config.ts';
 import { SessionManager } from '../src/sessions.ts';
 import { Awake } from '../src/awake.ts';
 import { startServer } from '../src/server.ts';
+import { sweepStaleUpdateDirs } from '../src/update.ts';
 import { pairPayload } from '../src/pair.ts';
 import { platform } from '../src/platform/index.ts';
 import { sudoersLine } from '../src/platform/service-mac.ts';
@@ -40,6 +41,7 @@ async function start() {
   const config = loadConfig();
   // RC_HEALTH_CHECK: rc update starts new code on a spare port only to see it answer; touch nothing on the computer.
   const healthCheck = process.env.RC_HEALTH_CHECK === '1';
+  if (!healthCheck) sweepStaleUpdateDirs();
   const awake = new Awake(healthCheck ? null : plat.awake(), { lid: config.lidProtection ?? true, timeoutMin: config.lidTimeoutMin ?? null });
   await awake.init();
   const sessions = new SessionManager({ adapters, dir: join(rcHome(), SESSIONS_DIRNAME) });

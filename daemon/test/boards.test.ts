@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Boards, commentsPrompt } from '../src/boards.ts';
 import { RcError } from '../src/errors.ts';
+import { tempDir } from './helpers.ts';
 
 function project() {
-  const cwd = mkdtempSync(join(tmpdir(), 'rc-board-'));
+  const cwd = tempDir('rc-board-');
   // one design with two ready versions
   const dir = join(cwd, '.rc', 'artifacts', 'login-abc123');
   mkdirSync(join(dir, 'v1'), { recursive: true });

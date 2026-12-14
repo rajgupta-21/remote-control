@@ -1,9 +1,29 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+const made = new Set<string>();
+let exitHooked = false;
+
+/** Deletes every folder tempDir made so far. */
+export function cleanupTempDirs(): void {
+  for (const p of made) rmSync(p, { recursive: true, force: true });
+  made.clear();
+}
+
+/**
+ * A fresh folder under the OS temp dir, deleted when the test process exits (or on cleanupTempDirs()).
+ * /tmp is small and often RAM-backed: tests must never leave folders there, so never call mkdtempSync(tmpdir()) directly.
+ */
+export function tempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  made.add(dir);
+  if (!exitHooked) { exitHooked = true; process.on('exit', cleanupTempDirs); }
+  return dir;
+}
+
 export function tempHome(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'rc-test-'));
+  const dir = tempDir('rc-test-');
   process.env.RC_HOME = dir;
   return dir;
 }

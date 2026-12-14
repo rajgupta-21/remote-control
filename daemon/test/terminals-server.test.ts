@@ -1,10 +1,10 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import WebSocket from 'ws';
-import { tempHome, fakeAdapter, until } from './helpers.ts';
+import { tempHome, fakeAdapter, until, tempDir } from './helpers.ts';
 import { loadConfig } from '../src/config.ts';
 import { SessionManager } from '../src/sessions.ts';
 import { Awake } from '../src/awake.ts';
@@ -22,7 +22,7 @@ const fake: PtyFactory = () => ({ pid: 1, onData: (cb) => { emit = cb; }, onExit
 async function boot(project: string) {
   tempHome();
   const config = { ...loadConfig(), port: 0, recentProjects: [project] };
-  const sessions = new SessionManager({ adapters: [fakeAdapter], dir: join(mkdtempSync(join(tmpdir(), 'rc-s-')), 'sessions') });
+  const sessions = new SessionManager({ adapters: [fakeAdapter], dir: join(tempDir('rc-s-'), 'sessions') });
   const srv = await startServer({ config, sessions, awake: new Awake(null), adapters: [fakeAdapter], os: 'mac', tunnel: () => ({ url: 'https://a.trycloudflare.com', healthy: true }), terminals: new TerminalManager({ spawnPty: fake }) });
   cleanups.push(() => srv.close());
   const ws = new WebSocket(`ws://127.0.0.1:${srv.port}/v1`);
@@ -41,23 +41,23 @@ async function boot(project: string) {
 }
 
 test('listScripts picks the package manager from the lockfile', () => {
-  const d = mkdtempSync(join(tmpdir(), 'rc-pkg-'));
+  const d = tempDir('rc-pkg-');
   writeFileSync(join(d, 'package.json'), JSON.stringify({ scripts: { dev: 'next dev', test: 'vitest' } }));
   assert.deepEqual(listScripts(d), { manager: 'npm', scripts: [{ name: 'dev', cmd: 'next dev' }, { name: 'test', cmd: 'vitest' }] });
   writeFileSync(join(d, 'pnpm-lock.yaml'), '');
   assert.equal(listScripts(d).manager, 'pnpm');
-  assert.deepEqual(listScripts(mkdtempSync(join(tmpdir(), 'rc-empty-'))), { manager: 'npm', scripts: [] });
+  assert.deepEqual(listScripts(tempDir('rc-empty-')), { manager: 'npm', scripts: [] });
 });
 
 test('termOpen outside known projects is refused', async () => {
-  const p = mkdtempSync(join(tmpdir(), 'rc-proj-'));
+  const p = tempDir('rc-proj-');
   const { req } = await boot(p);
   assert.equal((await req('termOpen', { cwd: tmpdir(), cols: 80, rows: 24 })).error.code, 'bad_request');
   assert.equal((await req('termOpen', { cwd: join(p, '..'), cols: 80, rows: 24 })).error.code, 'bad_request');
 });
 
 test('open, input, output events, replay and list through the server', async () => {
-  const p = mkdtempSync(join(tmpdir(), 'rc-proj-'));
+  const p = tempDir('rc-proj-');
   const { req, frames } = await boot(p);
   const r = await req('termOpen', { cwd: join(p, 'sub', '..'), cmd: 'npm run dev', cols: 80, rows: 24 });
   assert.equal(r.ok, true);

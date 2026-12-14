@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { daemonVersion, readVersion } from '../src/version.ts';
 import { FEATURE, FEATURES } from '../src/constants/index.ts';
+import { tempDir } from './helpers.ts';
 
 test('daemonVersion reports the package version and the git short sha of this checkout', () => {
   const v = daemonVersion();
@@ -15,13 +15,13 @@ test('daemonVersion reports the package version and the git short sha of this ch
 });
 
 test('outside a git checkout the commit is left out, not an error', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rc-ver-'));
+  const dir = tempDir('rc-ver-');
   writeFileSync(join(dir, 'package.json'), JSON.stringify({ version: '9.9.9' }));
   assert.deepEqual(readVersion(dir), { package: '9.9.9' });
 });
 
 test('a missing or broken package.json gives "unknown"', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rc-ver-'));
+  const dir = tempDir('rc-ver-');
   assert.equal(readVersion(dir).package, 'unknown');
 });
 
@@ -34,7 +34,7 @@ test('feature names for later phases exist but are not announced until built', (
 });
 
 function gitRepo(): string {
-  const root = mkdtempSync(join(tmpdir(), 'rc-ver-git-'));
+  const root = tempDir('rc-ver-git-');
   const git = (...a: string[]) => execFileSync('git', a, { cwd: root, stdio: 'ignore' });
   git('init', '-q');
   mkdirSync(join(root, 'daemon'));

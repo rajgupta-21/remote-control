@@ -1,14 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { AcpAgent } from '../src/acp.ts';
+import { tempDir } from './helpers.ts';
 
 const FAKE = join(import.meta.dirname, 'fake-agent.ts');
 const start = () => AcpAgent.start(spawn(process.execPath, [FAKE], { stdio: ['pipe', 'pipe', 'inherit'] }));
-const cwd = () => mkdtempSync(join(tmpdir(), 'rc-acp-'));
+const cwd = () => tempDir('rc-acp-');
 
 test('initialize reports capabilities', async () => {
   const a = await start();

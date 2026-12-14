@@ -1,11 +1,10 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import WebSocket from 'ws';
-import { tempHome, fakeAdapter, until } from './helpers.ts';
+import { tempHome, fakeAdapter, until, tempDir } from './helpers.ts';
 import { loadConfig } from '../src/config.ts';
 import { SessionManager } from '../src/sessions.ts';
 import { Awake } from '../src/awake.ts';
@@ -22,7 +21,7 @@ async function boot(extra: Partial<ServerDeps> = {}) {
   const sessions = new SessionManager({ adapters: [fakeAdapter], dir: join(home, 'sessions') });
   const awake = new Awake(null);
   // the knowledge graph never looks at the real home folder in tests
-  const kHome = realpathSync(mkdtempSync(join(tmpdir(), 'rc-srv-home-')));
+  const kHome = realpathSync(tempDir('rc-srv-home-'));
   const srv = await startServer({ config, sessions, awake, adapters: [fakeAdapter], os: 'mac', tunnel: () => ({ url: 'https://a-b.trycloudflare.com', healthy: true }), knowledge: { home: kHome, claudeRoot: join(kHome, '.claude', 'projects') }, ...extra });
   cleanups.push(() => sessions.endAll(), () => srv.close());
   return { config, sessions, srv };
@@ -56,7 +55,7 @@ function connect(port: number, headers: Record<string, string> = {}): Promise<Cl
 const events = (c: Client) => c.frames.filter((f) => f.type === 'event' && f.sessionId);
 
 function repo(): string {
-  const d = mkdtempSync(join(tmpdir(), 'rc-srv-'));
+  const d = tempDir('rc-srv-');
   execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: d });
   execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'i'], { cwd: d });
   return d;
@@ -420,7 +419,7 @@ test('update feature: updateCheck and updateApply go through the injected update
 
 test('schedules end to end: save a 2-step schedule, run it now, both steps run in one tagged session', async () => {
   const { srv, config, sessions } = await boot();
-  const proj = mkdtempSync(join(tmpdir(), 'rc-sched-proj-'));
+  const proj = tempDir('rc-sched-proj-');
   config.recentProjects = [proj];
   const c = await connect(srv.port);
   await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
@@ -451,7 +450,7 @@ test('schedules end to end: save a 2-step schedule, run it now, both steps run i
 test('boards end to end: owner edits over the control socket; a client link comment reaches the phone', async () => {
   const home = tempHome();
   const config = { ...loadConfig(), port: 0 };
-  const proj = mkdtempSync(join(tmpdir(), 'rc-board-proj-'));
+  const proj = tempDir('rc-board-proj-');
   config.recentProjects = [proj];
   const sessions = new SessionManager({ adapters: [fakeAdapter], dir: join(home, 'sessions') });
   const { BoardShares } = await import('../src/boardshare.ts');
@@ -499,7 +498,7 @@ test('boards end to end: owner edits over the control socket; a client link comm
 
 test('webhook over HTTP: signed call starts the schedule; bad signature, big body and unknown path are refused', async () => {
   const { srv, config } = await boot();
-  const proj = mkdtempSync(join(tmpdir(), 'rc-hook-proj-'));
+  const proj = tempDir('rc-hook-proj-');
   config.recentProjects = [proj];
   const c = await connect(srv.port);
   await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
@@ -542,8 +541,8 @@ test('a schedules file from a newer rc does not stop the daemon; schedule reques
 test('designs and boards can be listed across every known project at once', async () => {
   const home = tempHome();
   const config = { ...loadConfig(), port: 0 };
-  const a = mkdtempSync(join(tmpdir(), 'rc-all-a-'));
-  const b = mkdtempSync(join(tmpdir(), 'rc-all-b-'));
+  const a = tempDir('rc-all-a-');
+  const b = tempDir('rc-all-b-');
   config.recentProjects = [a, b];
   for (const [cwd, id] of [[a, 'home-page'], [b, 'pricing']]) {
     const dir = join(cwd, '.rc', 'artifacts', id);
@@ -621,7 +620,7 @@ test("knowledge memory: a new session's first prompt gets the notes, the chat sh
   writeStore(join(home, 'knowledge', 'graph.json'), 1, { nodes: [{ id: 'decision:abc', type: 'decision', label: 'Stop by sending count 0', summary: 'Stop by sending count 0 — LiveService always calls startForeground first.', createdAt: T, updatedAt: T }], edges: [] });
   const config = { ...loadConfig(), port: 0 };
   const sessions = new SessionManager({ adapters: [fakeAdapter], dir: join(home, 'sessions') });
-  const kHome = realpathSync(mkdtempSync(join(tmpdir(), 'rc-srv-home-')));
+  const kHome = realpathSync(tempDir('rc-srv-home-'));
   const srv = await startServer({ config, sessions, awake: new Awake(null), adapters: [fakeAdapter], os: 'mac', tunnel: () => ({ url: '', healthy: false }), knowledge: { home: kHome, claudeRoot: join(kHome, 'none') } });
   cleanups.push(() => sessions.endAll(), () => srv.close());
   const c = await connect(srv.port);

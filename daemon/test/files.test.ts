@@ -1,13 +1,14 @@
 import { test } from 'node:test';
 import { FILE_READ_CAP } from '../src/constants/index.ts';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { safeResolve, listFiles, readText, listDirs } from '../src/files.ts';
+import { tempDir } from './helpers.ts';
 
 function root() {
-  const r = mkdtempSync(join(tmpdir(), 'rc-files-'));
+  const r = tempDir('rc-files-');
   mkdirSync(join(r, 'src'));
   mkdirSync(join(r, '.git'));
   writeFileSync(join(r, 'src', 'a.ts'), 'x');

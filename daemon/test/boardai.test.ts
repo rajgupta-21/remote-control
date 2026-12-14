@@ -1,16 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { tempHome, until } from './helpers.ts';
+import { tempHome, until, tempDir } from './helpers.ts';
 import { BoardAi, PR_STEP, aiPrompt, buildPrompt, exportSite, type AiEvent, type AiHost } from '../src/boardai.ts';
 import { Boards } from '../src/boards.ts';
 import { RunEngine, type RunHost } from '../src/runs.ts';
 
 function project() {
   tempHome();
-  const cwd = mkdtempSync(join(tmpdir(), 'rc-ai-'));
+  const cwd = tempDir('rc-ai-');
   const art = join(cwd, '.rc', 'artifacts', 'login-abc123');
   mkdirSync(join(art, 'v1'), { recursive: true });
   writeFileSync(join(art, 'meta.json'), JSON.stringify({ id: 'login-abc123', title: 'Login', kind: 'screen', createdAt: '', updatedAt: '', versions: [1] }));

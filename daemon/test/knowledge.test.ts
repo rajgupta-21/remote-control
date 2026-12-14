@@ -1,9 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { tempHome } from './helpers.ts';
+import { tempHome, tempDir } from './helpers.ts';
 import {
   DEFAULT_SETTINGS, Knowledge, applySettings, countChanges, filterGraph, ids, memoryBlock, mergeGraph, vaultDir,
   type KGraph, type KNode, type KnowledgeDeps,
@@ -20,7 +19,7 @@ const node = (id: string, type: KNode['type'], label: string, extra: Partial<KNo
 // ---- settings ----
 
 test('settings: defaults, validation, and the vault must stay inside home', () => {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), 'rc-kh-')));
+  const home = realpathSync(tempDir('rc-kh-'));
   assert.deepEqual(DEFAULT_SETTINGS, { enabled: false, chats: true, code: true, designs: true, projectNotes: false, update: 'manual', memory: false, vault: { enabled: false, path: '~/rc-knowledge' } });
   const s = applySettings(DEFAULT_SETTINGS, { enabled: true, update: 'daily', vault: { enabled: true, path: '~/notes/rc' }, unknown: 1 }, home);
   assert.equal(s.enabled, true);
@@ -35,7 +34,7 @@ test('settings: defaults, validation, and the vault must stay inside home', () =
     assert.throws(() => applySettings(DEFAULT_SETTINGS, { vault: { path: bad } }, home), BadRequest, bad);
   }
   // a symlink inside home that points outside is refused too
-  const outside = mkdtempSync(join(tmpdir(), 'rc-out-'));
+  const outside = tempDir('rc-out-');
   symlinkSync(outside, join(home, 'link'));
   assert.throws(() => applySettings(DEFAULT_SETTINGS, { vault: { path: '~/link/vault' } }, home), BadRequest);
   assert.equal(vaultDir(join(home, 'v'), home), join(home, 'v'));
@@ -147,7 +146,7 @@ test('TypeScript: the compiler API and the fallback scanner agree on a small fil
 });
 
 test('imports resolve to files inside the project (TS relative, Kotlin by package)', () => {
-  const root = mkdtempSync(join(tmpdir(), 'rc-kc-'));
+  const root = tempDir('rc-kc-');
   mkdirSync(join(root, 'src'));
   writeFileSync(join(root, 'src', 'a.ts'), '');
   writeFileSync(join(root, 'src', 'b.ts'), '');
@@ -237,7 +236,7 @@ test('memory: relevant notes, decisions first, same project preferred, at most 2
 // ---- vault ----
 
 test('vault: Markdown with front matter and links; only files rc wrote are updated or removed', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rc-vault-'));
+  const dir = tempDir('rc-vault-');
   mkdirSync(join(dir, 'Topics'));
   writeFileSync(join(dir, 'Topics', 'Mine.md'), 'my own note');
   writeFileSync(join(dir, 'Unrelated.md'), 'keep me');
@@ -268,8 +267,8 @@ test('vault: Markdown with front matter and links; only files rc wrote are updat
 type Fx = { make: (o?: Partial<KnowledgeDeps>) => Knowledge; cwd: string; sessionsDir: string; home: string; calls: string[] };
 function fixture(): Fx {
   const rcHome = tempHome();
-  const home = realpathSync(mkdtempSync(join(tmpdir(), 'rc-khome-')));
-  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'rc-kproj-')));
+  const home = realpathSync(tempDir('rc-khome-'));
+  const cwd = realpathSync(tempDir('rc-kproj-'));
   mkdirSync(join(cwd, 'src'));
   writeFileSync(join(cwd, 'src', 'live.ts'), "import { stop } from './stop.ts';\nexport class LiveService {}\nexport function start() {}\n");
   writeFileSync(join(cwd, 'src', 'stop.ts'), 'export function stop() {}\n');

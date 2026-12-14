@@ -1,11 +1,10 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import WebSocket from 'ws';
-import { tempHome, fakeAdapter, until } from './helpers.ts';
+import { tempHome, fakeAdapter, until, tempDir } from './helpers.ts';
 import { loadConfig } from '../src/config.ts';
 import { SessionManager } from '../src/sessions.ts';
 import { Awake } from '../src/awake.ts';
@@ -31,7 +30,7 @@ async function boot(home = tempHome()) {
 }
 
 function repo(): string {
-  const d = mkdtempSync(join(tmpdir(), 'rc-wts-'));
+  const d = tempDir('rc-wts-');
   const g = (...a: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { cwd: d });
   g('init', '-q', '-b', 'main'); writeFileSync(join(d, 'a.txt'), 'a\n'); g('add', '.'); g('commit', '-qm', 'i');
   return d;

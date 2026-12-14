@@ -1,7 +1,7 @@
 // `rc update`: fast-forward the daemon's own git checkout, prove the new code starts, roll back if it does not.
 // Steps: fetch → pull (--ff-only) → install (only if the lockfile changed) → typecheck → health → restart.
 import { execFile, execFileSync, spawn } from 'node:child_process';
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -205,6 +205,23 @@ export function freePort(): Promise<number> {
     s.once('error', reject);
     s.listen(0, LOCALHOST, () => { const port = (s.address() as { port: number }).port; s.close(() => resolve(port)); });
   });
+}
+
+/** Removes `rc-update-*` health-check folders older than maxAgeMs (left behind if the daemon died mid-check). Never throws. */
+export function sweepStaleUpdateDirs(dir = tmpdir(), now = Date.now(), maxAgeMs = 60 * 60_000): number {
+  let removed = 0;
+  try {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      if (!e.isDirectory() || !e.name.startsWith('rc-update-')) continue;
+      try {
+        const p = join(dir, e.name);
+        if (now - statSync(p).mtimeMs <= maxAgeMs) continue;
+        rmSync(p, { recursive: true, force: true });
+        removed++;
+      } catch (err) { console.warn(`[rc] could not remove stale ${e.name}: ${(err as Error).message}`); }
+    }
+  } catch (err) { console.warn(`[rc] could not sweep ${dir}: ${(err as Error).message}`); }
+  return removed;
 }
 
 /** Starts `node <daemonDir>/bin/rc.ts start` with a throwaway home on a spare port and waits for `/healthz`. */

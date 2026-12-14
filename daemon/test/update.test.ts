@@ -1,17 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Updater, type UpdateDeps, type UpdateProgress } from '../src/update.ts';
+import { Updater, sweepStaleUpdateDirs, type UpdateDeps, type UpdateProgress } from '../src/update.ts';
 import { RcError } from '../src/errors.ts';
+import { tempDir } from './helpers.ts';
 
 const g = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 
 /** origin (bare) + a clone that plays the installed rc checkout. `push` adds a commit upstream. */
 function repos() {
-  const base = mkdtempSync(join(tmpdir(), 'rc-upd-'));
+  const base = tempDir('rc-upd-');
   const origin = join(base, 'origin.git');
   const seed = join(base, 'seed');
   const local = join(base, 'local');
@@ -187,9 +187,9 @@ test('apply: not restartable (rc started by hand) finishes with "restart rc to f
 });
 
 test('not a git checkout, or no tracked branch → unsupported', async () => {
-  const plain = mkdtempSync(join(tmpdir(), 'rc-upd-plain-'));
+  const plain = tempDir('rc-upd-plain-');
   await assert.rejects(new Updater(deps(plain).d).check(), (e) => e instanceof RcError && e.code === 'unsupported');
-  const lone = mkdtempSync(join(tmpdir(), 'rc-upd-lone-'));
+  const lone = tempDir('rc-upd-lone-');
   g(lone, 'init', '-q');
   writeFileSync(join(lone, 'a'), 'a');
   g(lone, 'add', '.');
@@ -233,7 +233,7 @@ test('healthCheck really starts this code on a spare port with a throwaway home;
   const { healthCheck } = await import('../src/update.ts');
   const { DAEMON_DIR } = await import('../src/version.ts');
   assert.equal(await healthCheck(DAEMON_DIR, 20_000)(), true);
-  const broken = mkdtempSync(join(tmpdir(), 'rc-upd-broken-'));
+  const broken = tempDir('rc-upd-broken-');
   mkdirSync(join(broken, 'bin'));
   writeFileSync(join(broken, 'bin', 'rc.ts'), 'throw new Error("boom")');
   assert.equal(await healthCheck(broken, 3_000)(), false);
@@ -280,4 +280,18 @@ test('a background check while an update runs is skipped (no git lock fights)', 
   assert.deepEqual(seen, []);
   release();
   await done(progress);
+});
+
+test('sweepStaleUpdateDirs removes only old rc-update-* folders', () => {
+  const base = tempDir('rc-upd-sweep-');
+  const now = Date.now();
+  const old = new Date(now - 2 * 3_600_000);
+  for (const n of ['rc-update-old', 'rc-update-new', 'rc-other-old']) mkdirSync(join(base, n));
+  utimesSync(join(base, 'rc-update-old'), old, old);
+  utimesSync(join(base, 'rc-other-old'), old, old);
+  assert.equal(sweepStaleUpdateDirs(base, now), 1);
+  assert.equal(existsSync(join(base, 'rc-update-old')), false);
+  assert.equal(existsSync(join(base, 'rc-update-new')), true);
+  assert.equal(existsSync(join(base, 'rc-other-old')), true);
+  assert.equal(sweepStaleUpdateDirs(join(base, 'missing'), now), 0);
 });

@@ -1,14 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { searchSessions } from '../src/searchsessions.ts';
+import { tempDir } from './helpers.ts';
 
 const line = (seq: number, event: object) => JSON.stringify({ seq, ts: seq, event }) + '\n';
 
 function logs(): string {
-  const d = mkdtempSync(join(tmpdir(), 'rc-logs-'));
+  const d = tempDir('rc-logs-');
   writeFileSync(join(d, 'a.jsonl'), line(1, { kind: 'state', state: 'idle', summary: { title: 'Fix checkout rounding', cwd: '/p/shop', savedId: 'acp-1' } }) + line(2, { kind: 'user', text: 'the CART total shows 19.999 for three items' }));
   writeFileSync(join(d, 'b.jsonl'), line(1, { kind: 'state', state: 'idle', summary: { title: 'Add webhook', cwd: '/p/api' } }) + line(2, { kind: 'user', text: 'stripe events' }));
   for (let i = 0; i < 40; i++) writeFileSync(join(d, `m${i}.jsonl`), line(1, { kind: 'state', state: 'idle', summary: { title: `many ${i}`, cwd: '/p/m' } }));
