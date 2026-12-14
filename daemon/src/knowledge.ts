@@ -688,7 +688,8 @@ export class Knowledge {
       const g = this.graphNow();
       const n = g.nodes.find((x) => x.id === String(nodeId ?? ''));
       if (!n || (n.type !== 'decision' && n.type !== 'topic')) throw new BadRequest('Only a decision or a topic can be kept as a note');
-      const target = n.type === 'decision' ? n.project : (typeof project === 'string' ? project : '');
+      // a decision keeps its own project; a topic (or a decision without one) takes the project the user chose
+      const target = (n.type === 'decision' && n.project) || (typeof project === 'string' ? project : '');
       if (!target) throw new BadRequest('Choose a project for this note');
       assertWritable(v, target, by);
       const byId = new Map(g.nodes.map((x) => [x.id, x]));

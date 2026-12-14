@@ -591,6 +591,10 @@ test('notes: the AI cannot change a personal project; searchNotes reads it; keep
   assert.throws(() => k.notes.keep(top.id, 'Diary', 'ai'), /personal notes project/);
   const t = k.notes.keep(top.id, project);
   assert.match(k.notes.read(t.id).body, /^.*\n\n## Links\n\n- \[\[.+\]\]/s);
+  // a decision with no project takes the given one (the phone asks), like a topic
+  (k as any).graphNow().nodes.push(node('decision:loose', 'decision', 'Loose decision', { summary: 'no project' }));
+  assert.throws(() => k.notes.keep('decision:loose'), /Choose a project for this note/);
+  assert.equal(k.notes.keep('decision:loose', project).id, `written:${project}/Loose decision.md`);
   // draft
   const hits: string[] = [];
   const kd = fx.make({ ai: async (p: string) => { hits.push(p); return '  Drafted text \n'; } });
