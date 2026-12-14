@@ -49,7 +49,7 @@ import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.min
 
-/** Dot colours: chat = accent, code = mint, decision = amber, topic = violet, design = coral, written note = light blue. */
+/** Dot colours: chat = accent, code = mint, decision = amber, topic = violet, design = coral, written note = light blue, repo = sky (bigger, ringed). */
 fun typeColor(type: String): Color = when (type) {
     KType.CHAT -> Rc.accent
     KType.CODE -> Rc.mint
@@ -57,6 +57,7 @@ fun typeColor(type: String): Color = when (type) {
     KType.TOPIC -> Rc.violet
     KType.DESIGN -> Rc.coral
     KType.NOTE -> Color(0xFF7CC4F5)
+    KType.REPO -> Rc.sky
     else -> Rc.soft
 }
 
@@ -261,10 +262,12 @@ fun GraphView(
         val ghostDash = PathEffect.dashPathEffect(floatArrayOf(4f * d, 3f * d))
         for (n in 0 until sim.n) {
             val sx = cam.screenX(sim.x[n]) * d; val sy = cam.screenY(sim.y[n]) * d
-            val r = sim.radius(n) * grow * d
+            val node = state.graph.nodes[n]
+            // a repo stands for a whole codebase: a bigger dot with a ring, so it reads as a hub rather than a note
+            val repo = node.type == KType.REPO
+            val r = sim.radius(n) * grow * d * (if (repo) REPO_SCALE else 1f)
             if (sx < -r - 80 * d || sx > w + r + 80 * d || sy < -r - 20 * d || sy > h + r + 40 * d) continue
             val dim = (selOn && !near[n]) || (anyHot && !hotIdx[n] && !selOn)
-            val node = state.graph.nodes[n]
             // a ghost is a note someone linked to but nobody wrote yet: faint, with a dashed outline
             val alpha = (if (dim) 0.18f else 1f) * (if (node.ghost) GHOST_ALPHA else 1f)
             if (n == sel) drawCircle(halo, r + 5 * d, Offset(sx, sy))
@@ -273,6 +276,7 @@ fun GraphView(
                 drawCircle(colour, r, Offset(sx, sy), alpha = alpha)
                 drawCircle(colour, r, Offset(sx, sy), alpha = alpha, style = Stroke(1.5f * d, pathEffect = ghostDash))
             } else drawCircle(colour, r, Offset(sx, sy), alpha = alpha)
+            if (repo) drawCircle(colour, r + 3 * d, Offset(sx, sy), alpha = alpha * 0.6f, style = Stroke(1.2f * d))
             if (labels && showLabel(k, sim.degree[n], selOn && near[n], anyHot && hotIdx[n])) {
                 val key = if (n == sel) -(n + 1) else n
                 val t = labelCache.getOrPut(key) {
@@ -290,6 +294,8 @@ fun GraphView(
 
 /** Ghost notes are drawn at this share of full opacity. */
 private const val GHOST_ALPHA = 0.4f
+/** How much bigger a repo dot is than a note with as many links. */
+private const val REPO_SCALE = 1.5f
 
 /** Labels longer than this are cut with an ellipsis so the graph stays readable. */
 private const val LABEL_MAX = 32

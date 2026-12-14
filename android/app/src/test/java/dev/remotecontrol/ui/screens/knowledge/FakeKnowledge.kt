@@ -50,7 +50,7 @@ class FakeKnowledge(
         settings = RcJson.decodeFromJsonElement(KSettings.serializer(), merged)
         return settings
     }
-    override suspend fun graph(project: String?, notes: Boolean): KGraph { calls += "graph"; graphGate?.await(); return graph }
+    override suspend fun graph(project: String?, notes: Boolean, repos: Boolean): KGraph { calls += if (repos) "graph+repos" else "graph"; graphGate?.await(); return graph }
     override suspend fun addSession(sessionId: String, commit: Boolean): String { calls += "add:$sessionId"; addError?.let { throw it }; return "j1" }
     override suspend fun job(jobId: String): KJob { calls += "job:$jobId"; return if (jobs.size > 1) jobs.removeAt(0) else jobs.firstOrNull() ?: KJob() }
     override suspend fun commit(jobId: String): KCommitReply { calls += "commit:$jobId"; return commitReply }

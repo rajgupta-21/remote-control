@@ -13,8 +13,10 @@ object KType {
     const val DESIGN = "design"
     /** A note the user wrote (feature `notes`). */
     const val NOTE = "note"
+    /** A git repo of a mapped project (feature `codeMap`): linked to the repos it depends on, calls or deploys. */
+    const val REPO = "repo"
     /** In the order the filter chips show them. */
-    val ALL = listOf(CHAT, CODE, DECISION, TOPIC, DESIGN, NOTE)
+    val ALL = listOf(CHAT, CODE, DECISION, TOPIC, DESIGN, NOTE, REPO)
 }
 
 /** One note. [id] is deterministic (`chat:<sessionId>`, `code:<absPath>`, …); [summary] may contain `[[Other label]]` links. */
@@ -39,7 +41,7 @@ object KType {
     val ghost: Boolean = false,
 )
 
-/** Undirected for drawing; [kind] (touched · decided · about · imports · made · contains · related) is for grouping. */
+/** Undirected for drawing; [kind] (touched · decided · about · imports · made · contains · related · links · depends · calls · deploys) is for grouping. */
 @Serializable data class KEdge(val from: String, val to: String, val kind: String = "related")
 
 /** `knowledgeGraph` reply. */

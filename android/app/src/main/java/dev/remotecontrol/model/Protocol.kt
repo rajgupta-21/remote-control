@@ -99,6 +99,8 @@ object Feature {
     const val CONTEXT_METER = "contextMeter"
     /** `failover` / `limit` events: a usage limit moves the task to the other CLI, or waits for the reset. */
     const val FAILOVER = "failover"
+    /** Code map: repo nodes and repo→repo edges in the Knowledge graph (`repos` flag on `knowledgeGraph`). */
+    const val CODE_MAP = "codeMap"
 }
 
 /** Topics of the machine-level `notice` event; each one becomes a phone notification. */

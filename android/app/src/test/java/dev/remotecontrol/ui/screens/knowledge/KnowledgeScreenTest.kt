@@ -19,6 +19,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.remotecontrol.knowledge.chipTypes
 import dev.remotecontrol.knowledge.KnowledgeCache
 import dev.remotecontrol.model.AppState
 import dev.remotecontrol.model.Conn
@@ -68,7 +69,7 @@ class KnowledgeScreenTest {
         show(src)
         waitForTag("khint")
         rule.onNodeWithText("6 notes · 5 links · tap a dot").assertIsDisplayed()
-        KType.ALL.filter { it != KType.NOTE }.forEach { rule.onNodeWithTag("kchip-$it").assertExists() }
+        chipTypes(notes = false, repos = false).forEach { rule.onNodeWithTag("kchip-$it").assertExists() }
         rule.onNodeWithText("All projects").assertIsDisplayed()
         rule.onNodeWithText("Everything").assertIsDisplayed()
         rule.onNodeWithText("Around a note").assertIsDisplayed()
@@ -101,6 +102,24 @@ class KnowledgeScreenTest {
         rule.onNodeWithText("shop").performClick()
         rule.onNodeWithTag("knew-note").performClick()
         assertEquals(listOf(Triple("shop", null, null)), edits)
+    }
+
+    @Test fun withTheCodeMapFeatureTheGraphAsksForReposAndShowsARepoChip() {
+        val st = AppState(conn = Conn.Online(10), machine = Machine("m", "mac", features = listOf(Feature.KNOWLEDGE, Feature.CODE_MAP)))
+        val src = FakeKnowledge()
+        show(src, st)
+        waitForTag("khint")
+        assertTrue(src.calls.contains("graph+repos"))
+        rule.onNodeWithTag("kchip-${KType.REPO}").assertExists()
+    }
+
+    @Test fun withoutTheCodeMapFeatureNoReposAreAskedForOrOffered() {
+        val src = FakeKnowledge()
+        show(src)
+        waitForTag("khint")
+        assertTrue(src.calls.contains("graph"))
+        assertTrue(src.calls.none { it == "graph+repos" })
+        rule.onNodeWithTag("kchip-${KType.REPO}").assertDoesNotExist()
     }
 
     @Test fun newNoteFromAllProjectsAsksWhichProject() {
