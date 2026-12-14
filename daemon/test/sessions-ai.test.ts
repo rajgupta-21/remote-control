@@ -41,7 +41,7 @@ test('memory: one line at the top, sent before the first prompt only (agent with
   m.setMemory((o) => { asked.push(o); return MEM; });
   const s = await m.create({ cwd, cli: 'kiro', askBefore: 'risky', prompt: 'fix it showall' });
   await until(() => turns(events, s.id) === 1);
-  assert.deepEqual(asked, [{ cwd, cli: 'kiro', prompt: 'fix it showall' }]);
+  assert.deepEqual(asked, [{ cwd, cli: 'kiro', prompt: 'fix it showall', tools: false }], 'tools: no rc tool server for this agent');
   const kinds = of(events, s.id).map((e) => e.kind);
   assert.deepEqual(kinds.slice(0, 3), ['state', 'memory', 'user'], 'right after the session appears, before the prompt');
   assert.deepEqual(of(events, s.id, 'memory')[0], { kind: 'memory', count: 1, items: [{ title: 'Use tabs', from: 'note' }] });

@@ -94,8 +94,8 @@ type Sess = {
 /** Asks a model for a short title; resolves to its raw answer. */
 export type Titler = (prompt: string) => Promise<string>;
 
-/** Project memory for a new session (memory.ts); called once per session, never calls a model. */
-export type MemoryFn = (o: { cwd: string; cli: string; prompt: string }) => ProjectMemory;
+/** Project memory for a new session (memory.ts); called once per session, never calls a model. [tools]: the session gets rc's MCP tools. */
+export type MemoryFn = (o: { cwd: string; cli: string; prompt: string; tools: boolean }) => ProjectMemory;
 
 /** Display names for chat lines and the carry-over ("Claude reached its limit — continued with Kiro"). */
 const CLI_NAMES: Record<string, string> = { claude: 'Claude', kiro: 'Kiro' };
@@ -182,9 +182,14 @@ export class SessionManager extends EventEmitter {
     );
   }
 
-  /** The servers for an agent that can reach http MCP servers (Claude yes; others only if they say so), else none. */
+  /** Can [agent] reach rc's tools (an http MCP server)? Claude yes; others only if they say so. */
+  private hasTools(agent: AcpAgent): boolean {
+    return !!this.mcp && agent.caps.raw?.agentCapabilities?.mcpCapabilities?.http === true;
+  }
+
+  /** The servers for an agent that can reach http MCP servers, else none. */
   private mcpServers(agent: AcpAgent, key: string, cwd: string, boardTools = true): object[] {
-    if (!this.mcp || agent.caps.raw?.agentCapabilities?.mcpCapabilities?.http !== true) return [];
+    if (!this.mcp || !this.hasTools(agent)) return [];
     try { return this.mcp.serverFor(key, cwd, { boardTools }); } catch { return []; }
   }
 
@@ -215,7 +220,7 @@ export class SessionManager extends EventEmitter {
     const agent = await AcpAgent.start(adapter.spawn({ cwd: o.cwd, model: o.model, agent: o.agent }));
     const id = randomUUID();
     if (from) this.successors.set(from, id);
-    const mem = this.memoryFor(o.cwd, o.cli, o.prompt ?? '');
+    const mem = this.memoryFor(o.cwd, o.cli, o.prompt ?? '', this.hasTools(agent));
     const viaSystem = !!mem?.text && agent.systemPromptOk;
     const context = [viaSystem ? '' : mem?.text, o.context].filter(Boolean).join('\n\n');
     // Agents announce things (Claude: its slash commands) right after session/new, before this session is attached:
@@ -299,7 +304,7 @@ export class SessionManager extends EventEmitter {
       agent.on('update', onReplay);
       const id = randomUUID();
       // Memory only where it is cheap: Claude takes it as system prompt text; a Kiro conversation already has it.
-      const mem = agent.systemPromptOk ? this.memoryFor(hit.cwd, adapter.id, hit.title) : undefined;
+      const mem = agent.systemPromptOk ? this.memoryFor(hit.cwd, adapter.id, hit.title, this.hasTools(agent)) : undefined;
       try {
         await agent.loadSession(savedId, hit.cwd, this.mcpServers(agent, id, hit.cwd), mem?.text || undefined);
       } catch (e) {
@@ -664,9 +669,9 @@ export class SessionManager extends EventEmitter {
 
   // ---- memory, context, usage limits ----
 
-  private memoryFor(cwd: string, cli: string, prompt: string): ProjectMemory | undefined {
+  private memoryFor(cwd: string, cli: string, prompt: string, tools: boolean): ProjectMemory | undefined {
     if (!this.memory) return undefined;
-    try { return this.memory({ cwd, cli, prompt }); } catch (e) { console.warn(`project memory skipped: ${(e as Error).message}`); return undefined; }
+    try { return this.memory({ cwd, cli, prompt, tools }); } catch (e) { console.warn(`project memory skipped: ${(e as Error).message}`); return undefined; }
   }
 
   /** One `memory` event: what the session was told about the project (the chat shows "Remembered N things…"). */

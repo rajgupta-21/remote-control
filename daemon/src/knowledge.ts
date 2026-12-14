@@ -22,6 +22,7 @@ import {
 } from './knowledgenotewrite.ts';
 import { writeVault } from './knowledgevault.ts';
 import type { SavedSession } from './types/index.ts';
+import type { RepoGraph } from './codemap/index.ts';
 import {
   KNOWLEDGE_AFTER_CHAT_GAP_MS, KNOWLEDGE_AFTER_CHAT_IDLE_MS, KNOWLEDGE_AI_TIMEOUT_MS, KNOWLEDGE_CODE_FILES_MAX, KNOWLEDGE_DAILY_CHECK_MS, KNOWLEDGE_DAILY_MS,
   KNOWLEDGE_DEFAULT_VAULT, KNOWLEDGE_DIRNAME, KNOWLEDGE_EXPORT_DIR, KNOWLEDGE_VAULT_MANIFEST, KNOWLEDGE_EDGES_MAX, KNOWLEDGE_JOB_KEEP_MS, KNOWLEDGE_LABEL_MAX, KNOWLEDGE_MEMORY_MAX, KNOWLEDGE_MEMORY_NOTES,
@@ -30,13 +31,15 @@ import {
 
 // ---- types (the protocol contract) ----
 
-export type KType = 'chat' | 'code' | 'decision' | 'topic' | 'design' | 'note';
+/** `repo`: a git repo of a mapped project (code map); only sent when the app asks for `repos`. */
+export type KType = 'chat' | 'code' | 'decision' | 'topic' | 'design' | 'note' | 'repo';
 export type KNode = {
   id: string; type: KType; label: string; summary?: string; project?: string; cwd?: string; path?: string; symbols?: string[];
   sessionId?: string; artifactId?: string; boardId?: string; createdAt: string; updatedAt: string;
   personal?: boolean; ghost?: boolean;
 };
-export type EdgeKind = 'touched' | 'decided' | 'about' | 'imports' | 'made' | 'contains' | 'related' | 'links';
+/** depends (package.json), calls (HTTP or k8s env, a guess), deploys (k8s/compose, a guess): between repo nodes. */
+export type EdgeKind = 'touched' | 'decided' | 'about' | 'imports' | 'made' | 'contains' | 'related' | 'links' | 'depends' | 'calls' | 'deploys';
 export type KEdge = { from: string; to: string; kind: EdgeKind };
 export type KGraph = { nodes: KNode[]; edges: KEdge[]; builtAt?: string };
 /** One remembered thing for a new session (see memory.ts). */
@@ -199,6 +202,21 @@ export function filterGraph(g: KGraph, project?: string): KGraph {
     else if (keep.has(e.to) && shared.has(e.from)) keep.add(e.from);
   }
   return { nodes: g.nodes.filter((n) => keep.has(n.id)), edges: g.edges.filter((e) => keep.has(e.from) && keep.has(e.to)), ...(g.builtAt ? { builtAt: g.builtAt } : {}) };
+}
+
+/**
+ * [g] plus the code map's repo nodes and repo→repo edges, and a `contains` edge from each repo to the code notes
+ * inside it. Repo nodes are computed on request, never stored in graph.json or exported to the vault.
+ */
+export function mergeRepos(g: KGraph, repos: RepoGraph): KGraph {
+  if (!repos.nodes.length) return g;
+  const have = new Set(g.nodes.map((n) => n.id));
+  const nodes: KNode[] = [...g.nodes, ...repos.nodes.filter((n) => !have.has(n.id))];
+  const edges: KEdge[] = [...g.edges, ...repos.edges];
+  for (const r of repos.nodes) {
+    for (const n of g.nodes) if (n.type === 'code' && n.path && insideDir(r.path, n.path)) edges.push({ from: r.id, to: n.id, kind: 'contains' });
+  }
+  return { ...g, nodes, edges };
 }
 
 // ---- memory for new sessions ----

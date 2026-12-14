@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tempDir } from './helpers.ts';
-import { claudeSlug, MEMORY_MAX, projectMemory } from '../src/memory.ts';
+import { claudeSlug, MEMORY_MAX, projectMemory, withLine } from '../src/memory.ts';
 
 function project() {
   const home = tempDir('rc-mem-home-');
@@ -51,4 +51,11 @@ test('nothing to remember → empty; the budget holds and rc notes cannot crowd 
   assert.ok(m.text.length <= MEMORY_MAX, String(m.text.length));
   assert.ok(m.items.some((i) => i.from === 'claude'));
   assert.ok(m.items.filter((i) => i.from === 'note').length > 5, 'the rest of the budget goes back to notes');
+});
+
+test('withLine: adds the code map line after the memory, or alone; nothing to add leaves it as it was', () => {
+  const mem = { text: 'What rc remembers:\n- Note: x', items: [{ title: 'x', from: 'note' as const }] };
+  assert.deepEqual(withLine(mem, ''), mem);
+  assert.deepEqual(withLine(mem, 'This project has an rc code map.'), { text: 'What rc remembers:\n- Note: x\n\nThis project has an rc code map.', items: mem.items });
+  assert.deepEqual(withLine({ text: '', items: [] }, 'Map.'), { text: 'Map.', items: [] });
 });

@@ -118,3 +118,9 @@ export function projectMemory(o: { cwd: string; cli: string; notes: MemoryNote[]
   picked.sort((a, b) => order.indexOf(a.from) - order.indexOf(b.from));
   return { text: [head, ...picked.map((p) => p.line)].join('\n'), items: picked.map((p) => ({ title: oneLine(p.title, 80), from: p.from })) };
 }
+
+/** [mem] with one more line of context at the end (the code map's steering line); unchanged when [line] is empty. */
+export function withLine(mem: ProjectMemory, line: string): ProjectMemory {
+  if (!line) return mem;
+  return { text: mem.text ? `${mem.text}\n\n${line}` : line, items: mem.items };
+}

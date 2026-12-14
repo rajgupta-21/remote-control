@@ -1,8 +1,8 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import WebSocket from 'ws';
 import { tempHome, fakeAdapter, until, tempDir } from './helpers.ts';
 import { loadConfig } from '../src/config.ts';
@@ -314,7 +314,7 @@ test('hello advertises the new features; setLidTimeout accepts only the offered 
   const { srv, config } = await boot();
   const c = await connect(srv.port);
   const r = await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
-  assert.deepEqual([...r.machine.features].sort(), ['boardAi', 'boardShare', 'boards', 'lidTimeout', 'newSessionTitle', 'questions', 'recap', 'schedules', 'sendNow', 'update', 'webhooks', 'globalLists', 'knowledge', 'notes', 'memoryLine', 'contextMeter', 'failover'].sort());
+  assert.deepEqual([...r.machine.features].sort(), ['boardAi', 'boardShare', 'boards', 'lidTimeout', 'newSessionTitle', 'questions', 'recap', 'schedules', 'sendNow', 'update', 'webhooks', 'globalLists', 'knowledge', 'notes', 'memoryLine', 'contextMeter', 'failover', 'codeMap'].sort());
   assert.equal(r.machine.version.package, '0.1.0');
   assert.match(r.machine.version.commit, /^[0-9a-f]{7,40}$/);
   assert.equal((await c.req('setLidTimeout', { minutes: 30 })).ok, true);
@@ -684,18 +684,21 @@ test("project memory: a new session's first prompt gets the notes, the chat show
   await srv.close();
 });
 
-test('rc tools: /mcp needs the session secret; board tools always, note tools once the knowledge graph is on', async () => {
+test('rc tools: /mcp needs the session secret; code and board tools always, note tools once the knowledge graph is on', async () => {
   const { srv, config, sessions } = await boot();
   const c = await connect(srv.port);
   await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
   const mcp = (sessions as any).mcp;
   const cwd = tempDir('rc-srv-mcp-');
-  assert.deepEqual(mcp.serverFor('x', cwd, { boardTools: false }), [], 'off and no board tools: no server');
-  const [offEntry] = mcp.serverFor('x', cwd);
   const list = async (e: any) => (await fetch(e.url, {
     method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
     headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: e.headers[0].value },
   })).text();
+  const [codeOnly] = mcp.serverFor('x', cwd, { boardTools: false });
+  const codeTools = await list(codeOnly);
+  assert.match(codeTools, /code_overview/, 'off and no board tools: the code map tools still');
+  assert.doesNotMatch(codeTools, /design_add|note_create/);
+  const [offEntry] = mcp.serverFor('x', cwd);
   const offTools = await list(offEntry);
   assert.match(offTools, /design_add/);
   assert.doesNotMatch(offTools, /note_create/);
@@ -713,6 +716,38 @@ test('rc tools: /mcp needs the session secret; board tools always, note tools on
   const onTools = await ok.text();
   assert.match(onTools, /note_create/);
   assert.match(onTools, /board_create/);
+  c.ws.terminate();
+  await srv.close();
+});
+
+test('code map: a session start indexes its folder; knowledgeGraph {repos} adds repo nodes and repo edges; the session is told about the map', async () => {
+  const cmHome = realpathSync(tempDir('rc-srv-home-'));
+  const ws = join(cmHome, 'shop');
+  const mk = (name: string, files: Record<string, string>) => {
+    const d = join(ws, name);
+    for (const [rel, body] of Object.entries(files)) { mkdirSync(dirname(join(d, rel)), { recursive: true }); writeFileSync(join(d, rel), body); }
+    execFileSync('git', ['init', '-q'], { cwd: d });
+    return d;
+  };
+  const lib = mk('lib', { 'package.json': '{"name":"@shop/lib"}', 'src/index.ts': 'export const one = 1;\n' });
+  const app = mk('app', { 'package.json': '{"name":"app","dependencies":{"@shop/lib":"1"}}', 'src/main.ts': "import { one } from '@shop/lib';\nexport const two = one + 1;\n" });
+  const { srv, config, sessions } = await boot({ codeMap: { home: cmHome, dir: join(cmHome, '.rc-codemap') } });
+  config.recentProjects = [ws];
+  const c = await connect(srv.port);
+  const h = await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
+  assert.ok(h.machine.features.includes('codeMap'));
+  const mem = (sessions as any).memory;
+  assert.doesNotMatch(mem({ cwd: ws, cli: 'claude', prompt: 'x', tools: true }).text, /code map/, 'not indexed yet: nothing said');
+  await until(() => existsSync(join(cmHome, '.rc-codemap', 'workspaces.json')) && readdirSync(join(cmHome, '.rc-codemap')).length === 3, 10_000);
+  await new Promise((r) => setTimeout(r, 200));
+  assert.match(mem({ cwd: ws, cli: 'claude', prompt: 'x', tools: true }).text, /This project has an rc code map \(2 repos\)/);
+  assert.doesNotMatch(mem({ cwd: ws, cli: 'kiro', prompt: 'x', tools: false }).text, /code map/, 'no tools, no pointer to them');
+  await c.req('knowledgeSetSettings', { patch: { enabled: true } });
+  assert.equal((await c.req('knowledgeGraph', {})).nodes.length, 0, 'older apps never get repo nodes');
+  const g = await c.req('knowledgeGraph', { repos: true });
+  assert.deepEqual(g.nodes.map((n: any) => [n.type, n.label, n.project]).sort(), [['repo', 'app', 'shop'], ['repo', 'lib', 'shop']]);
+  assert.deepEqual(g.edges, [{ from: `repo:${app}`, to: `repo:${lib}`, kind: 'depends' }]);
+  assert.equal((await c.req('knowledgeGraph', { repos: true, project: 'other' })).nodes.length, 0);
   c.ws.terminate();
   await srv.close();
 });

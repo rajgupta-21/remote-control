@@ -43,9 +43,10 @@ import { storePath } from './store.ts';
 import { boardPage, ghIssue } from './boardweb.ts';
 import { BoardShares } from './boardshare.ts';
 import { BoardAi, exportSite } from './boardai.ts';
-import { Knowledge, type KnowledgeDeps } from './knowledge.ts';
+import { Knowledge, mergeRepos, type KnowledgeDeps } from './knowledge.ts';
 import { MCP_PATH, NotesMcp, boardHome } from './notesmcp.ts';
-import { projectMemory } from './memory.ts';
+import { projectMemory, withLine } from './memory.ts';
+import { CodeMap, type CodeMapDeps } from './codemap/index.ts';
 import { oneShot } from './adapters/oneshot.ts';
 import { tmpdir } from 'node:os';
 import { Updater, healthCheck, restartable, runIn, type UpdateProgress } from './update.ts';
@@ -92,6 +93,8 @@ export type ServerDeps = {
   boardShares?: BoardShares;
   /** Overrides for the knowledge graph (tests: a stubbed `ai`, temp folders). */
   knowledge?: Partial<KnowledgeDeps>;
+  /** Overrides for the code map (tests: temp folders). */
+  codeMap?: CodeMapDeps;
 };
 export type Handler = (msg: any, ctx: ServerDeps) => Promise<object | void>;
 
@@ -354,6 +357,10 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
   const onKnowledgeEvent = (sid: string, _seq: number, ev: any) => knowledge.onSessionEvent(sid, ev);
   sessions.on('event', onKnowledgeEvent);
   knowledge.start();
+  // The code map: a local index of the code in each session's repo or workspace, for the AI's code_* tools. It needs
+  // no model and only reads the user's folders, so it isn't tied to the knowledge graph's settings.
+  const codeMap = new CodeMap(deps.codeMap);
+  codeMap.start();
   // Note tools for sessions, served at /mcp on this port (known once listening; sessions start only after that).
   let httpPort = 0;
   const notesMcp = new NotesMcp(knowledge, () => httpPort, {
@@ -361,14 +368,18 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     changed: (cwd, boardId, version) => changedIn(cwd)(boardId, version),
     added: (cwd) => boardFolders.add(cwd),
     agentOf: (key) => sessions.get(key)?.cli,
-  });
+  }, codeMap);
   sessions.setMcp(notesMcp);
   sessions.setPersonalDirs(() => knowledge.personalDirs());
   // Every new session starts knowing the project (local files only, no model call); a usage limit may hand its task
   // to another CLI that is installed and logged in.
-  sessions.setMemory(({ cwd, cli, prompt }) => {
+  // A session starting is also when its folder's code map is built or brought up to date (in the background); the
+  // session is told about the map only when one exists and it can reach the code_* tools.
+  sessions.setMemory(({ cwd, cli, prompt, tools }) => {
     const home = boardHome(cwd); // a worktree's memory is its main repo's
-    return projectMemory({ cwd: home, cli, notes: knowledge.memoryItems(prompt, basename(home)) });
+    codeMap.touch(cwd); // the worktree's own code, though
+    const mem = projectMemory({ cwd: home, cli, notes: knowledge.memoryItems(prompt, basename(home)) });
+    return withLine(mem, tools ? codeMap.steering(cwd) : '');
   });
   sessions.setClis(detectClis);
   // Unnamed sessions get a short title from their first prompt: one tool-less Claude call, run outside the project.
@@ -378,12 +389,21 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
   const knowledgeHandlers: Record<string, Handler> = {
     knowledgeSettings: async () => ({ settings: knowledge.settings() }),
     knowledgeSetSettings: async (m) => ({ settings: knowledge.setSettings(m.patch) }),
-    knowledgeGraph: async (m) => knowledge.graph(typeof m.project === 'string' && m.project ? m.project : undefined, m.notes === true),
+    knowledgeGraph: async (m) => {
+      const project = typeof m.project === 'string' && m.project ? m.project : undefined;
+      const g = knowledge.graph(project, m.notes === true);
+      // `repos` (feature codeMap): the repos of mapped projects and how they connect; never sent to older apps
+      return m.repos === true ? mergeRepos(g, codeMap.graph(knownProjects(), project)) : g;
+    },
     knowledgeAddSession: async (m) => ({ jobId: await knowledge.addSession(String(m.sessionId ?? ''), m.commit === true) }),
     knowledgeJob: async (m) => knowledge.job(String(m.jobId ?? '')),
     knowledgeCommit: async (m) => knowledge.commit(String(m.jobId ?? '')),
     knowledgeDiscard: async (m) => { knowledge.discard(String(m.jobId ?? '')); },
-    knowledgeRebuild: async () => ({ jobId: knowledge.rebuild() }),
+    knowledgeRebuild: async () => {
+      const jobId = knowledge.rebuild();
+      for (const p of knownProjects()) codeMap.touch(p); // the code maps too, in the background
+      return { jobId };
+    },
     knowledgeDelete: async () => { knowledge.deleteGraph(); },
     // written notes (feature `notes`); every one is refused while the knowledge graph is off, and the phone always acts as the user
     notesProjects: async () => knowledge.notes.projects(),
@@ -889,6 +909,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
       sessions.setMcp(undefined);
       sessions.setTitler(undefined);
       knowledge.stop();
+      codeMap.stop();
       for (const [k, f] of Object.entries(shareEvents)) boardShares.off(k, f);
       boardAi.off('done', onAiDone);
       boardAi.off('changed', onAiChanged);
