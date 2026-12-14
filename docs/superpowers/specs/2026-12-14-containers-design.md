@@ -51,8 +51,11 @@ compose project, remove confirmation, Docker not running. The wire format is in 
   its own request (`containerConnection`), like a revealed secret, and never broadcast.
 - **Template details**: user `app`, database `app` (postgres, mysql `MYSQL_DATABASE`), mongo root user `app`; restart policy
   `unless-stopped`; password = 18 random bytes as base64url (24 characters, URL-safe so it fits a connection string).
-- **Dry run.** `containerCreate` with `dryRun: true` validates everything and returns the exact command (password shown as
-  `••••••`); "Show the command rc will run" uses it, so the preview can never drift from what runs.
+- **Dry run.** `containerCreate` with `dryRun: true` validates everything and returns the command built from the same
+  plan as the real run, with env written as `-e NAME=value` (secrets as `••••••`; the real run passes env in the temporary
+  `--env-file` instead). "Show the command rc will run" uses it, so the preview can't drift from what runs.
+- **Compose log lines are named by service**: compose prefixes lines with the container name when the file sets
+  `container_name`, so the daemon maps container names back to services.
 - **Pull newer image** pulls only (job) and says whether a newer image arrived; it does not re-create the container (that
   would need to rebuild its whole configuration). Compose Pull is `docker compose pull`; Up afterwards uses the new images.
 - **Every compose action is a job** (up and pull can take minutes; down and restart can take tens of seconds), using the
