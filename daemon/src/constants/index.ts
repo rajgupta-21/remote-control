@@ -49,6 +49,19 @@ export const TITLE_AI_TIMEOUT_MS = 30_000;
 export const TITLE_PROMPT_MAX = 2_000;
 export const PROMPT_QUEUE_MAX = 5;
 export const ACTIVE_STATES = ['working', 'needs_you'] as const;
+/** Context fill (percent) at which rc asks Claude to compact once its turn has ended. */
+export const CONTEXT_COMPACT_PCT = 80;
+/** Below this the automatic compaction is armed again (at most once per crossing). */
+export const CONTEXT_REARM_PCT = 60;
+/** A CLI tidied its own context (Kiro at 80%, Claude when idle): fill was at least this, and fell by at least DROP_BY points. */
+export const CONTEXT_DROP_FROM = 30;
+export const CONTEXT_DROP_BY = 20;
+/** The hint sent with Claude's /compact. */
+export const COMPACT_HINT = 'Keep what the current task needs: the goal, decisions made, files being changed and open problems. Drop old tool output, finished work and anything no longer used.';
+/** A usage limit without a reset time is tried again after this long. */
+export const LIMIT_UNKNOWN_RESET_MS = 60 * 60 * 1000;
+/** The failed prompt is sent again this long after the limit resets (clocks differ a little). */
+export const LIMIT_RESET_SLACK_MS = 60_000;
 /** ACP tool kinds that change files. */
 export const EDIT_TOOL_KINDS = new Set(['edit', 'delete', 'move']);
 /** ACP tool kinds auto-allowed by "Ask before: Risky actions". */
@@ -111,9 +124,12 @@ export const FEATURE = {
   globalLists: 'globalLists', // designList / boardList with {all: true} list every known project
   knowledge: 'knowledge', // knowledge graph (chats, code, designs, notes) and memory for new sessions
   notes: 'notes', // written notes in the vault: notes* / note* requests, `notes` in knowledgeGraph
+  memoryLine: 'memoryLine', // `memory` session event: what a new session was told about the project
+  contextMeter: 'contextMeter', // SessionSummary.context and the `context_tidied` event
+  failover: 'failover', // `failover` and `limit` session events: usage limits switch CLI or wait for the reset
 } as const;
 /** Optional features this daemon offers; the phone shows their UI only when listed. Add a name only once it works. */
-export const FEATURES: string[] = [FEATURE.sendNow, FEATURE.lidTimeout, FEATURE.newSessionTitle, FEATURE.questions, FEATURE.update, FEATURE.schedules, FEATURE.boards, FEATURE.boardShare, FEATURE.boardAi, FEATURE.recap, FEATURE.webhooks, FEATURE.globalLists, FEATURE.knowledge, FEATURE.notes];
+export const FEATURES: string[] = [FEATURE.sendNow, FEATURE.lidTimeout, FEATURE.newSessionTitle, FEATURE.questions, FEATURE.update, FEATURE.schedules, FEATURE.boards, FEATURE.boardShare, FEATURE.boardAi, FEATURE.recap, FEATURE.webhooks, FEATURE.globalLists, FEATURE.knowledge, FEATURE.notes, FEATURE.memoryLine, FEATURE.contextMeter, FEATURE.failover];
 
 // Designs: Tailwind Play CDN, pinned and bundled into each version so designs render offline on the phone
 export const TAILWIND_URL = 'https://cdn.tailwindcss.com/3.4.17';

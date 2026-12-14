@@ -39,6 +39,8 @@ export type KNode = {
 export type EdgeKind = 'touched' | 'decided' | 'about' | 'imports' | 'made' | 'contains' | 'related' | 'links';
 export type KEdge = { from: string; to: string; kind: EdgeKind };
 export type KGraph = { nodes: KNode[]; edges: KEdge[]; builtAt?: string };
+/** One remembered thing for a new session (see memory.ts). */
+export type MemoryNote = { title: string; text: string; from: 'note' | 'decision' };
 export type KSettings = {
   enabled: boolean; chats: boolean; code: boolean; designs: boolean; projectNotes: boolean;
   update: 'manual' | 'after_chat' | 'daily'; memory: boolean; vault: { enabled: boolean; path: string };
@@ -210,8 +212,16 @@ const words = (s: string) => new Set((s.toLowerCase().match(/[\p{L}\p{N}_]{3,}/g
  * [notes] are the user's written notes (never personal ones). Empty when nothing matches.
  */
 export function memoryBlock(g: KGraph, prompt: string, cwd: string, notes: KNode[] = []): string {
+  const lines = memoryLines(g, prompt, cwd, notes);
+  return lines.length ? [MEMORY_HEAD, ...lines].join('\n') : '';
+}
+
+const MEMORY_HEAD = "Notes from earlier work (from the user's knowledge graph; may be out of date):";
+
+/** memoryBlock's lines ("- Decision: …"), without the heading. */
+export function memoryLines(g: KGraph, prompt: string, cwd: string, notes: KNode[] = []): string[] {
   const want = words(prompt);
-  if (!want.size) return '';
+  if (!want.size) return [];
   const project = basename(cwd);
   const chatTitle = new Map<string, string>();
   const byId = new Map(g.nodes.map((n) => [n.id, n]));
@@ -230,9 +240,8 @@ export function memoryBlock(g: KGraph, prompt: string, cwd: string, notes: KNode
   });
   const rank = (t: KType) => (t === 'decision' ? 0 : 1);
   scored.sort((a, b) => rank(a.n.type) - rank(b.n.type) || b.score - a.score || b.n.updatedAt.localeCompare(a.n.updatedAt));
-  const head = "Notes from earlier work (from the user's knowledge graph; may be out of date):";
   const lines: string[] = [];
-  let size = head.length;
+  let size = MEMORY_HEAD.length;
   for (const { n } of scored) {
     if (lines.length >= KNOWLEDGE_MEMORY_NOTES) break;
     const text = clip(n.type === 'decision' ? (n.summary || n.label) : n.summary ? `${n.label} — ${n.summary}` : n.label, 300);
@@ -243,7 +252,7 @@ export function memoryBlock(g: KGraph, prompt: string, cwd: string, notes: KNode
     lines.push(line);
     size += 1 + line.length;
   }
-  return lines.length ? [head, ...lines].join('\n') : '';
+  return lines;
 }
 
 // ---- sources: code, designs, project notes ----
@@ -540,10 +549,33 @@ export class Knowledge {
     rmSync(join(this.dir, 'graph.json'), { force: true });
   }
 
-  /** Memory for a new session's first prompt ('' when memory is off or nothing matches). Never calls Claude. */
-  memoryFor(prompt: string, cwd: string): string {
-    if (!this.s.enabled || !this.s.memory || !prompt.trim()) return '';
-    try { return memoryBlock(this.graphNow(), prompt, cwd, this.noteNodes()); } catch (e) { this.log(`memory skipped: ${(e as Error).message}`); return ''; }
+  /**
+   * Free, local memory for a new session in [project] (no model call): the project's written notes and decisions,
+   * best match for [prompt] first, then newest. With the `memory` setting on, also notes from other projects that
+   * match the prompt. Nothing while the graph is off: the notes folder belongs to it.
+   */
+  memoryItems(prompt: string, project: string): MemoryNote[] {
+    if (!this.s.enabled) return [];
+    try {
+      const want = words(prompt);
+      const overlap = (s: string) => { const have = words(s); let n = 0; for (const w of want) if (have.has(w)) n++; return n; };
+      const g = this.graphNow();
+      const mine = [
+        ...g.nodes.filter((n) => n.type === 'decision' && n.project === project).map((n) => ({ title: clip(n.label, 80), text: n.summary || n.label, from: 'decision' as const, at: n.updatedAt })),
+        ...this.scanner.scan().filter((n) => !n.personal && n.project === project).map((n) => ({ title: n.title, text: n.summary || n.title, from: 'note' as const, at: n.updatedAt })),
+      ].map((x) => ({ x, score: overlap(`${x.title} ${x.text}`) }))
+        .sort((a, b) => b.score - a.score || b.x.at.localeCompare(a.x.at))
+        .map(({ x }) => ({ title: x.title, text: x.text, from: x.from }));
+      if (!this.s.memory || !want.size) return mine;
+      const others = memoryLines({ nodes: g.nodes.filter((n) => n.project !== project), edges: g.edges }, prompt, join(sep, project), this.noteNodes().filter((n) => n.project !== project));
+      return [...mine, ...others.map((l) => {
+        const [, kind, text] = /^- (\w+): ([\s\S]*)$/.exec(l) ?? [, 'Note', l];
+        return { title: clip(text, 80), text: text!, from: kind === 'Decision' ? 'decision' as const : 'note' as const };
+      })];
+    } catch (e) {
+      this.log(`memory skipped: ${(e as Error).message}`);
+      return [];
+    }
   }
 
   // ---- written notes ----

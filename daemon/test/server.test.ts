@@ -314,7 +314,7 @@ test('hello advertises the new features; setLidTimeout accepts only the offered 
   const { srv, config } = await boot();
   const c = await connect(srv.port);
   const r = await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
-  assert.deepEqual([...r.machine.features].sort(), ['boardAi', 'boardShare', 'boards', 'lidTimeout', 'newSessionTitle', 'questions', 'recap', 'schedules', 'sendNow', 'update', 'webhooks', 'globalLists', 'knowledge', 'notes'].sort());
+  assert.deepEqual([...r.machine.features].sort(), ['boardAi', 'boardShare', 'boards', 'lidTimeout', 'newSessionTitle', 'questions', 'recap', 'schedules', 'sendNow', 'update', 'webhooks', 'globalLists', 'knowledge', 'notes', 'memoryLine', 'contextMeter', 'failover'].sort());
   assert.equal(r.machine.version.package, '0.1.0');
   assert.match(r.machine.version.commit, /^[0-9a-f]{7,40}$/);
   assert.equal((await c.req('setLidTimeout', { minutes: 30 })).ok, true);
@@ -656,7 +656,7 @@ test('notes: requests are refused while off; create project, save, graph, rename
   await srv.close();
 });
 
-test("knowledge memory: a new session's first prompt gets the notes, the chat shows only the prompt", async () => {
+test("project memory: a new session's first prompt gets the notes, the chat shows only the prompt and one memory line", async () => {
   const home = tempHome();
   const T = '2026-12-11T10:00:00.000Z';
   writeStore(join(home, 'knowledge', 'settings.json'), 1, { enabled: true, chats: true, code: true, designs: true, projectNotes: false, update: 'manual', memory: true, vault: { enabled: false, path: '~/rc-knowledge' } });
@@ -674,7 +674,9 @@ test("knowledge memory: a new session's first prompt gets the notes, the chat sh
   const evs = sessions.log(session.id).all().map((e) => e.event);
   assert.deepEqual(evs.filter((e: any) => e.kind === 'user').map((e: any) => e.text), ['Why does LiveService crash on stop?']);
   const reply = evs.filter((e: any) => e.kind === 'acp' && e.update?.sessionUpdate === 'agent_message_chunk').map((e: any) => e.update.content.text).join('');
-  assert.match(reply, /^Notes from earlier work \(from the user's knowledge graph; may be out of date\):\n- Decision: Stop by sending count 0 — LiveService always calls startForeground first\.\n\nWhy does LiveService crash on stop\?$/);
+  assert.match(reply, /^What rc remembers about this project [^\n]*\n- Decision: Stop by sending count 0 — LiveService always calls startForeground first\.\n\nWhy does LiveService crash on stop\?$/);
+  assert.deepEqual(evs.filter((e: any) => e.kind === 'memory'), [{ kind: 'memory', count: 1, items: [{ title: 'Stop by sending count 0 — LiveService always calls startForeground first.', from: 'decision' }] }]);
+  assert.ok(evs.findIndex((e: any) => e.kind === 'memory') < evs.findIndex((e: any) => e.kind === 'user'), 'the line sits at the top of the chat');
   // later prompts get nothing extra
   await sessions.prompt(session.id, 'echo again');
   assert.equal(sessions.get(session.id)?.state, 'done');

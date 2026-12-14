@@ -44,7 +44,8 @@ import { boardPage, ghIssue } from './boardweb.ts';
 import { BoardShares } from './boardshare.ts';
 import { BoardAi, exportSite } from './boardai.ts';
 import { Knowledge, type KnowledgeDeps } from './knowledge.ts';
-import { MCP_PATH, NotesMcp } from './notesmcp.ts';
+import { MCP_PATH, NotesMcp, boardHome } from './notesmcp.ts';
+import { projectMemory } from './memory.ts';
 import { oneShot } from './adapters/oneshot.ts';
 import { tmpdir } from 'node:os';
 import { Updater, healthCheck, restartable, runIn, type UpdateProgress } from './update.ts';
@@ -125,12 +126,16 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
 
   const stats = new StatsSampler(deps.os);
   const version = daemonVersion(); // read at start: the code on disk may change later, the running code does not
-  async function machine(): Promise<Machine> {
+  async function detectClis(): Promise<CliInfo[]> {
     if (!cliCache || Date.now() - cliCache.at > CLI_DETECT_CACHE_MS) {
       cliCache = { at: Date.now(), list: await Promise.all(adapters.map((a) => a.detect())) };
     }
+    return cliCache.list;
+  }
+  async function machine(): Promise<Machine> {
+    const clis = await detectClis();
     const alarm = guard.alarm();
-    return { id: config.machineId, name: config.name, os: deps.os, clis: cliCache.list, awake: awake.status(), tunnel: deps.tunnel(), devServers: ports.current, stats: stats.sample(), features: schedulerError ? FEATURES.filter((f) => f !== 'schedules' && f !== 'webhooks') : FEATURES, version, ...(!schedulerError && scheduler.nextRun() ? { nextRun: scheduler.nextRun() } : {}), ...(alarm ? { alarm } : {}) };
+    return { id: config.machineId, name: config.name, os: deps.os, clis, awake: awake.status(), tunnel: deps.tunnel(), devServers: ports.current, stats: stats.sample(), features: schedulerError ? FEATURES.filter((f) => f !== 'schedules' && f !== 'webhooks') : FEATURES, version, ...(!schedulerError && scheduler.nextRun() ? { nextRun: scheduler.nextRun() } : {}), ...(alarm ? { alarm } : {}) };
   }
 
   const send = (ws: WebSocket, obj: object) => {
@@ -359,6 +364,13 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
   });
   sessions.setMcp(notesMcp);
   sessions.setPersonalDirs(() => knowledge.personalDirs());
+  // Every new session starts knowing the project (local files only, no model call); a usage limit may hand its task
+  // to another CLI that is installed and logged in.
+  sessions.setMemory(({ cwd, cli, prompt }) => {
+    const home = boardHome(cwd); // a worktree's memory is its main repo's
+    return projectMemory({ cwd: home, cli, notes: knowledge.memoryItems(prompt, basename(home)) });
+  });
+  sessions.setClis(detectClis);
   // Unnamed sessions get a short title from their first prompt: one tool-less Claude call, run outside the project.
   sessions.setTitler(claudeAdapter
     ? (prompt) => oneShot(CLAUDE_BIN, ['-p', '--output-format', 'text', '--no-session-persistence', ...(process.platform === 'win32' ? [] : ['--tools', ''])], tmpdir(), prompt, TITLE_AI_TIMEOUT_MS)
@@ -529,11 +541,9 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
       validateAttachments(atts, cwd);
       const title = typeof m.title === 'string' && m.title.trim() ? m.title : undefined;
       const wt = m.worktree ? await createWorktree(cwd, title || String(m.prompt ?? '') || 'session') : undefined;
-      // Memory: notes from the knowledge graph go before the first prompt (not shown in the chat), when turned on.
-      const memory = typeof m.prompt === 'string' ? knowledge.memoryFor(m.prompt, cwd) : '';
       let session;
       try {
-        session = await sessions.create({ cwd: wt?.cwd ?? cwd, cli: String(m.cli ?? 'kiro'), model: m.model, agent: m.agent, askBefore, prompt: m.prompt, title, attachments: atts, worktree: wt, ...(memory ? { context: memory } : {}) });
+        session = await sessions.create({ cwd: wt?.cwd ?? cwd, cli: String(m.cli ?? 'kiro'), model: m.model, agent: m.agent, askBefore, prompt: m.prompt, title, attachments: atts, worktree: wt });
       } catch (e) {
         if (wt) await finishWorktree(wt, 'delete').catch(() => {});
         throw e;

@@ -47,6 +47,10 @@ export type SessionSummary = {
   questions?: import('../questions.ts').Question[];
   /** Set when a schedule started this session (a scheduled run). */
   schedule?: { id: string; name: string; runId: string };
+  /** How full the agent's context window is, as the CLI last reported it (Claude: used/size tokens; Kiro: percent only). */
+  context?: { pct: number; used?: number; size?: number };
+  /** Set while the session waits for its CLI's usage limit to reset; the failed prompt is sent again then. */
+  limit?: { cli: string; resetsAt: string };
 };
 
 export type ChangeFile = {

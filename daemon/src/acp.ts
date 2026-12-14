@@ -108,16 +108,26 @@ export class AcpAgent extends EventEmitter {
     });
   }
 
-  /** [mcpServers]: extra tool servers for the session (ACP `McpServer` entries), e.g. rc's note tools. */
-  async newSession(cwd: string, mcpServers: object[] = []): Promise<string> {
-    const r: any = await this.guard(this.conn.agent.request(methods.agent.session.new, { cwd, mcpServers } as any));
+  /** The agent takes extra system prompt text on session/new and /load (`sessionCapabilities.systemPrompt`, Claude). */
+  get systemPromptOk(): boolean {
+    return !!this.caps.raw?.agentCapabilities?.sessionCapabilities?.systemPrompt;
+  }
+
+  /** ACP `systemPrompt` (append mode) for [text], when the agent takes one; else nothing is added. */
+  private systemPrompt(text?: string): object {
+    return text && this.systemPromptOk ? { systemPrompt: { mode: 'append', content: [{ type: 'text', text }] } } : {};
+  }
+
+  /** [mcpServers]: extra tool servers for the session (ACP `McpServer` entries), e.g. rc's note tools. [system]: text added to the system prompt (see systemPromptOk). */
+  async newSession(cwd: string, mcpServers: object[] = [], system?: string): Promise<string> {
+    const r: any = await this.guard(this.conn.agent.request(methods.agent.session.new, { cwd, mcpServers, ...this.systemPrompt(system) } as any));
     this.sessions.set(r.sessionId, { modes: r.modes, configOptions: r.configOptions, models: r.models });
     return r.sessionId;
   }
 
-  async loadSession(sessionId: string, cwd: string, mcpServers: object[] = []): Promise<void> {
+  async loadSession(sessionId: string, cwd: string, mcpServers: object[] = [], system?: string): Promise<void> {
     if (!this.caps.loadSession) throw new Unsupported('agent cannot load sessions');
-    const r: any = await this.guard(this.conn.agent.request(methods.agent.session.load, { sessionId, cwd, mcpServers } as any));
+    const r: any = await this.guard(this.conn.agent.request(methods.agent.session.load, { sessionId, cwd, mcpServers, ...this.systemPrompt(system) } as any));
     this.sessions.set(sessionId, { modes: r?.modes, configOptions: r?.configOptions, models: r?.models });
   }
 

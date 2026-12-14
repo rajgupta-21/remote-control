@@ -37,22 +37,32 @@ export function sessionHost(sessions: SessionManager): RunHost {
         throw e;
       }
     },
+    // A run keeps the id of the session it started; after a usage limit its task may live on in another session
+    // (sessions.current), so every call follows it there.
     async prompt(id, text) {
+      const cur = sessions.current(id);
+      await sessions.whenFree(cur); // e.g. rc compacting the context after the last step
       try {
-        await sessions.prompt(id, text);
+        await sessions.prompt(cur, text);
       } catch {
-        return 'failed';
+        // Out of usage: the task continues in another CLI's session, or here once the limit resets.
+        return sessions.current(cur) !== cur || sessions.waiting(cur) ? sessions.nextTurn(cur) : 'failed';
       }
-      return sessions.get(id)?.state === 'done' ? 'done' : 'failed';
+      if (sessions.current(cur) !== cur || sessions.waiting(cur)) return sessions.nextTurn(cur); // a limit reported during the turn (Kiro)
+      return sessions.get(cur)?.state === 'done' ? 'done' : 'failed';
     },
-    cancel: (id) => { try { sessions.cancel(id); } catch { /* already gone */ } },
+    cancel: (id) => { try { sessions.cancel(sessions.current(id)); } catch { /* already gone */ } },
     onState(cb) {
-      const on = (sid: string, _seq: number, ev: any) => { if (ev?.kind === 'state') cb(sid, ev.state); };
+      // The session that handed its task over ends: that is not the run's end, so it isn't reported.
+      const on = (sid: string, _seq: number, ev: any) => { if (ev?.kind === 'state' && sessions.current(sid) === sid) cb(sessions.origin(sid), ev.state); };
       sessions.on('event', on);
       return () => sessions.off('event', on);
     },
-    cost: (id) => sessionCost(sessions.log(id).since(0)),
-    filesChanged: (id) => sessions.get(id)?.filesChanged ?? 0,
-    lastReply: (id) => lastReply(sessions.log(id).since(0)),
+    cost: (id) => {
+      const costs = sessions.chain(id).map((x) => { try { return sessionCost(sessions.log(x).since(0)); } catch { return undefined; } }).filter((c): c is number => c !== undefined);
+      return costs.length ? costs.reduce((a, b) => a + b, 0) : undefined;
+    },
+    filesChanged: (id) => sessions.get(sessions.current(id))?.filesChanged ?? 0,
+    lastReply: (id) => lastReply(sessions.log(sessions.current(id)).since(0)),
   };
 }

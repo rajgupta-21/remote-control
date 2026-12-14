@@ -430,11 +430,14 @@ test('rebuild adds designs, project notes and chats; memory comes from the graph
   assert.ok(g.nodes.some((n) => n.id === ids.design(fx.cwd, 'login-abc123')));
   assert.ok(g.nodes.some((n) => n.id === 'chat:saved-1'));
   assert.ok(g.edges.some((e) => e.from === note.id && e.to === ids.code(join(fx.cwd, 'src', 'live.ts')) && e.kind === 'related'), 'the note links the code file it mentions');
-  assert.equal(k.memoryFor('LiveService stop', fx.cwd), '', 'memory is off by default');
+  const project = basename(fx.cwd);
+  const mine = k.memoryItems('LiveService stop', project);
+  assert.ok(mine.some((m) => m.from === 'decision' && /count 0/.test(m.text)), "this project's decisions come by default");
+  assert.ok(!k.memoryItems('LiveService stop crash', 'elsewhere').length, 'other projects only with the memory setting on');
   k.setSettings({ memory: true });
-  assert.match(k.memoryFor('LiveService stop crash', fx.cwd), /^Notes from earlier work[\s\S]*Decision: Stop by sending count 0/);
+  assert.ok(k.memoryItems('LiveService stop crash', 'elsewhere').some((m) => m.from === 'decision' && /Stop by sending count 0/.test(m.text)));
   k.setSettings({ enabled: false });
-  assert.equal(k.memoryFor('LiveService stop crash', fx.cwd), '');
+  assert.deepEqual(k.memoryItems('LiveService stop crash', project), []);
 });
 
 test('after each chat: a turn that ended and stayed idle is added once (auto-commit)', async () => {
@@ -551,14 +554,17 @@ test('notes: start() removes an old root export even with the export off, and it
   assert.deepEqual(k.searchNotes('old export'), []);
 });
 
-test('notes: memoryFor includes a matching note as "Note:" and never a personal one', () => {
+test("notes: memoryItems has the project's notes (best match first) and never a personal one", () => {
   const fx = fixture();
   const k = fx.make();
-  k.setSettings({ enabled: true, memory: true });
-  seedNotes(k, fx);
-  const m = k.memoryFor('stop the LiveService with count', fx.cwd);
-  assert.match(m, /- Note: Stop rules — Always stop the LiveService by sending count 0\./);
-  assert.ok(!/Secret|private/.test(m));
+  k.setSettings({ enabled: true });
+  const { vault, project } = seedNotes(k, fx);
+  writeFileSync(join(vault, project, 'Colours.md'), 'Use the brand palette.');
+  const m = k.memoryItems('stop the LiveService with count', project);
+  assert.deepEqual(m.map((x) => x.title), ['Stop rules', 'Colours']);
+  assert.equal(m[0]!.from, 'note');
+  assert.ok(!/Secret|private/.test(JSON.stringify(m)));
+  assert.ok(!JSON.stringify(k.memoryItems('LiveService stop thoughts', 'Diary')).includes('private'), 'personal projects never');
   assert.equal(memoryBlock({ nodes: [], edges: [] }, 'LiveService thoughts', '/x', [node('written:D/S.md', 'note', 'S', { summary: 'LiveService thoughts', personal: true })]), '');
 });
 
