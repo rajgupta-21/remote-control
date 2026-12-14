@@ -23,11 +23,11 @@ object KnowledgeBodies {
     val EMPTY = JsonObject(emptyMap())
     fun graph(project: String?, notes: Boolean = false) = buildJsonObject { project?.let { put("project", it) }; if (notes) put("notes", true) }
     fun createProject(name: String) = buildJsonObject { put("name", name) }
-    fun noteId(id: String) = buildJsonObject { put("id", id) }
-    fun rename(id: String, title: String) = buildJsonObject { put("id", id); put("title", title) }
+    fun noteId(id: String) = buildJsonObject { put("noteId", id) }
+    fun rename(id: String, title: String) = buildJsonObject { put("noteId", id); put("title", title) }
     fun saveNote(project: String, title: String, body: String, id: String?, baseMtime: Long?, baseHash: String?) = buildJsonObject {
         put("project", project); put("title", title); put("body", body)
-        id?.let { put("id", it) }; baseMtime?.let { put("baseMtime", it) }; baseHash?.let { put("baseHash", it) }
+        id?.let { put("noteId", it) }; baseMtime?.let { put("baseMtime", it) }; baseHash?.let { put("baseHash", it) }
     }
     fun keepNote(nodeId: String, project: String?) = buildJsonObject { put("nodeId", nodeId); project?.let { put("project", it) } }
     fun draft(project: String, title: String, body: String, prompt: String) =

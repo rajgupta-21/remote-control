@@ -17,6 +17,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
@@ -225,9 +226,11 @@ class KnowledgeTest {
             KnowledgeBodies.saveNote("My learning", "Coroutines", "x", id = null, baseMtime = null, baseHash = null).toString(),
         )
         assertEquals(
-            """{"project":"p","title":"T","body":"b","id":"written:p/T.md","baseMtime":5,"baseHash":"h"}""",
+            """{"project":"p","title":"T","body":"b","noteId":"written:p/T.md","baseMtime":5,"baseHash":"h"}""",
             KnowledgeBodies.saveNote("p", "T", "b", id = "written:p/T.md", baseMtime = 5, baseHash = "h").toString(),
         )
+        assertEquals("""{"noteId":"written:p/T.md"}""", KnowledgeBodies.noteId("written:p/T.md").toString())
+        assertEquals("""{"noteId":"written:p/T.md","title":"N"}""", KnowledgeBodies.rename("written:p/T.md", "N").toString())
         assertEquals("""{"nodeId":"topic:x"}""", KnowledgeBodies.keepNote("topic:x", null).toString())
         assertEquals("""{"nodeId":"decision:d","project":"rc"}""", KnowledgeBodies.keepNote("decision:d", "rc").toString())
     }
@@ -274,5 +277,11 @@ class KnowledgeTest {
             sent.map { it.first },
         )
         assertEquals("""{"project":"rc","notes":true}""", sent.last().second.toString())
+        // A request frame already has its own top-level `id`; note bodies must not carry one.
+        val noteBodies = sent.filter { it.first in setOf("noteRead", "noteSave", "noteRename", "noteDelete") }
+        assertEquals(4, noteBodies.size)
+        noteBodies.forEach { assertFalse("${it.first} body has top-level id", it.second.containsKey("id")) }
+        assertEquals("written:rc/A.md", sent.first { it.first == "noteRead" }.second["noteId"]?.jsonPrimitive?.content)
+        assertEquals("written:rc/B.md", sent.first { it.first == "noteDelete" }.second["noteId"]?.jsonPrimitive?.content)
     }
 }

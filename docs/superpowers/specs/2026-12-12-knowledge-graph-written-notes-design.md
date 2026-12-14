@@ -147,13 +147,15 @@ Everything is gated on a new feature flag **`notes`** in `Machine.features` (add
 |---|---|---|
 | `notesProjects` | — | `{ projects: {name, personal, notes: number}[] }` (code projects = `knownProjects()` names plus vault folders) |
 | `notesCreateProject` | `name` | `{ name }`; always personal; refused if the folder exists |
-| `noteRead` | `id` (`written:…`) | `{ id, title, project, body, mtime, hash, personal }` |
-| `noteSave` | `project`, `title`, `body`, `id?`, `baseMtime?`, `baseHash?` | `{ id, mtime, hash, conflict: boolean }`; creates when `id` is absent; refused if the title is taken by another note |
-| `noteRename` | `id`, `title` | `{ id, relinked: number }` |
-| `noteDelete` | `id` | `{}` (moves to trash) |
+| `noteRead` | `noteId` (`written:…`) | `{ id, title, project, body, mtime, hash, personal }` |
+| `noteSave` | `project`, `title`, `body`, `noteId?`, `baseMtime?`, `baseHash?` | `{ id, mtime, hash, conflict: boolean }`; creates when `noteId` is absent; refused if the title is taken by another note |
+| `noteRename` | `noteId`, `title` | `{ id, relinked: number }` |
+| `noteDelete` | `noteId` | `{}` (moves to trash) |
 | `noteKeep` | `nodeId` (extracted decision/topic) | `{ id }` |
 | `noteDraft` | `project`, `title`, `body`, `prompt` | `{ body }` (90 s timeout, like extraction) |
 | `knowledgeGraph` | existing + `notes?: boolean` | includes `note` nodes / `links` edges when `notes` is true |
+
+Requests use `noteId` because every request frame already has its own `id`; replies return the note's `id`.
 
 All are documented in `docs/protocol.md`. Every request that takes a path or name validates that the result stays inside the vault.
 
