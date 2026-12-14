@@ -36,6 +36,8 @@ export const CONFIG_FILE = 'config.json';
 export const SESSIONS_DIRNAME = 'sessions';
 export const LOG_FILE = 'daemon.log';
 export const MAX_RECENT_PROJECTS = 10;
+/** Every folder that has Design boards (see boardfolders.ts), under the daemon's home folder. */
+export const BOARD_FOLDERS_FILE = 'board-folders.json';
 export const EVENT_LOG_MEM_CAP = 5000;
 
 // Sessions

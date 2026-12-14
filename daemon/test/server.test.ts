@@ -721,3 +721,23 @@ test('note tools: wrong /mcp secrets from one IP lock it out like the other rout
   c.ws.terminate();
   await srv.close();
 });
+
+test('boards stay listed and openable after their folder drops out of recent projects', async () => {
+  const { srv, config } = await boot();
+  const proj = tempDir('rc-board-proj-');
+  config.recentProjects = [proj];
+  const c = await connect(srv.port);
+  await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
+  const { board } = await c.req('boardCreate', { cwd: proj, title: 'Kept' });
+  config.recentProjects = [];
+  const boards = (await c.req('boardList', { all: true })).boards;
+  assert.deepEqual(boards.map((x: any) => x.title), ['Kept']);
+  assert.equal(boards[0].cwd, realpathSync(proj));
+  const got = await c.req('boardGet', { cwd: proj, boardId: board.id });
+  assert.equal(got.ok, true);
+  assert.equal(got.board.title, 'Kept');
+  // only board requests gain the folder: terminals still need a known project
+  const term = await c.req('termOpen', { cwd: proj, cols: 80, rows: 24 });
+  assert.equal(term.ok, false);
+  c.ws.terminate();
+});
