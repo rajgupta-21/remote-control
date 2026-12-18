@@ -160,6 +160,11 @@ fun AppNav(startSession: String? = null) {
         val r = when (t) { Tab.Home -> Routes.HOME; Tab.Sessions -> Routes.SESSIONS; Tab.Library -> Routes.DESIGN; Tab.Computer -> Routes.COMPUTER }
         nav.navigate(r) { popUpTo(Routes.HOME) { saveState = true }; launchSingleTop = true; restoreState = true }
     }
+    /** Library's Boards ⇄ Knowledge switch: two routes under one tab, each keeping its scroll and state. */
+    val librarySection: (dev.remotecontrol.ui.screens.LibrarySection) -> Unit = { sec ->
+        val r = if (sec == dev.remotecontrol.ui.screens.LibrarySection.Knowledge) Routes.KNOWLEDGE else Routes.DESIGN
+        nav.navigate(r) { popUpTo(Routes.HOME) { saveState = true }; launchSingleTop = true; restoreState = true }
+    }
     // Knowledge note actions: open the chat (live, or resume the saved one), a file in a session's Files tab, a design,
     // or start a new session about the note through the usual new-session sheet.
     val noteActions = dev.remotecontrol.ui.screens.knowledge.NoteActions(
@@ -223,11 +228,11 @@ fun AppNav(startSession: String? = null) {
                 }
                 composable(Routes.TERMINAL) { e -> dev.remotecontrol.ui.screens.containers.TerminalScreen(e.arguments?.getString("id") ?: "", onBack = { nav.popBackStack() }) }
                 composable(Routes.DESIGN) { dev.remotecontrol.ui.screens.design.DesignScreen(state, pickedProject ?: lastProject, onNavigate = go, onOpenSession = open,
-                    openRequest = designOpen, onOpenRequestDone = { designOpen = null }) }
+                    openRequest = designOpen, onOpenRequestDone = { designOpen = null }, onSection = librarySection) }
                 composable(Routes.KNOWLEDGE) {
                     dev.remotecontrol.ui.screens.knowledge.KnowledgeScreen(state, onNavigate = go, onOpenSettings = { nav.navigate(Routes.KNOWLEDGE_SETTINGS) }, actions = noteActions,
                         openNote = knowledgeOpen, onOpenNoteDone = { knowledgeOpen = null },
-                        onEditNote = { project, id, title -> nav.navigate(Routes.noteEdit(project, id, title)) })
+                        onEditNote = { project, id, title -> nav.navigate(Routes.noteEdit(project, id, title)) }, onSection = librarySection)
                 }
                 composable(
                     Routes.NOTE_EDIT,

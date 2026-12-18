@@ -113,6 +113,8 @@ fun KnowledgeScreen(
     onOpenNoteDone: () -> Unit = {},
     /** Open the note editor for [project]; [id] null = a new note, [title] pre-fills it. */
     onEditNote: (project: String, id: String?, title: String?) -> Unit = { _, _, _ -> },
+    /** Library → Boards. */
+    onSection: (dev.remotecontrol.ui.screens.LibrarySection) -> Unit = {},
 ) {
     val online = state.conn is Conn.Online
     val mid = state.machine?.id
@@ -190,7 +192,7 @@ fun KnowledgeScreen(
         header = {
             Column(Modifier.padding(top = 4.dp)) {
                 Row(Modifier.fillMaxWidth().padding(start = Rc.gutter, end = 8.dp).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Knowledge", style = RcType.title22, modifier = Modifier.weight(1f))
+                    Text("Library", style = RcType.title22, modifier = Modifier.weight(1f))
                     if (g != null && !off) {
                         var menu by remember { mutableStateOf(false) }
                         Box {
@@ -225,6 +227,8 @@ fun KnowledgeScreen(
                         IconBtn(R.drawable.ic_search, "Search notes", { searching = true })
                     }
                 }
+                dev.remotecontrol.ui.screens.LibrarySections(dev.remotecontrol.ui.screens.LibrarySection.Knowledge,
+                    dev.remotecontrol.ui.screens.librarySections(knowledge = true), onSection, Modifier.padding(horizontal = Rc.gutter).padding(bottom = 8.dp))
                 if (g != null && !off) Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Rc.gutter).padding(bottom = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
