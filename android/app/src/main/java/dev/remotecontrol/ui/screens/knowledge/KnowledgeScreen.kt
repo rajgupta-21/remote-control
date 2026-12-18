@@ -228,7 +228,7 @@ fun KnowledgeScreen(
                     }
                 }
                 dev.remotecontrol.ui.screens.LibrarySections(dev.remotecontrol.ui.screens.LibrarySection.Knowledge,
-                    dev.remotecontrol.ui.screens.librarySections(knowledge = true), onSection, Modifier.padding(horizontal = Rc.gutter).padding(bottom = 8.dp))
+                    dev.remotecontrol.ui.screens.librarySections(state.machine).let { if (dev.remotecontrol.ui.screens.LibrarySection.Knowledge in it) it else it + dev.remotecontrol.ui.screens.LibrarySection.Knowledge }, onSection, Modifier.padding(horizontal = Rc.gutter).padding(bottom = 8.dp))
                 if (g != null && !off) Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Rc.gutter).padding(bottom = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),

@@ -171,7 +171,7 @@ fun DesignScreen(
                     else IconBtn(R.drawable.ic_plus, "New design", { if (cwd != null && online) creating = true else if (!online) Store.errors.value = "Connect a computer to design" })
                 }
                 dev.remotecontrol.ui.screens.LibrarySections(dev.remotecontrol.ui.screens.LibrarySection.Boards,
-                    dev.remotecontrol.ui.screens.librarySections(state.machine?.has(dev.remotecontrol.model.Feature.KNOWLEDGE) == true), onSection)
+                    dev.remotecontrol.ui.screens.librarySections(state.machine), onSection)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (canListAll) Chip("All projects", selected = all, modifier = Modifier.testTag("design-all")) { allPicked = true }
                     projects.forEach { p -> Chip(File(p).name, icon = R.drawable.ic_folder, selected = !all && p == cwd) { cwd = p; allPicked = false } }

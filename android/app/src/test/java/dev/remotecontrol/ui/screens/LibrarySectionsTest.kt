@@ -31,4 +31,9 @@ class LibrarySectionsTest {
         assertEquals(listOf(LibrarySection.Boards), librarySections(knowledge = false))
         assertEquals(listOf(LibrarySection.Boards, LibrarySection.Knowledge), librarySections(knowledge = true))
     }
+
+    @Test fun rulesSectionOnlyWithTheRulesFeature() {
+        assertEquals(listOf(LibrarySection.Boards), librarySections(knowledge = false, rules = false))
+        assertEquals(listOf(LibrarySection.Boards, LibrarySection.Rules), librarySections(knowledge = false, rules = true))
+    }
 }

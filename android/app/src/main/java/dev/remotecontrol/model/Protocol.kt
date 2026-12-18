@@ -103,6 +103,8 @@ object Feature {
     const val CODE_MAP = "codeMap"
     /** Docker containers and compose projects: Home's Containers section and the Containers page (`container*` requests). */
     const val CONTAINERS = "containers"
+    /** Rules both CLIs follow (CLAUDE.md, mirrored to kiro's steering) and Claude's memories: Library → Rules (`rules*`, `memory*` requests). */
+    const val RULES = "rules"
 }
 
 /** Topics of the machine-level `notice` event; each one becomes a phone notification. */

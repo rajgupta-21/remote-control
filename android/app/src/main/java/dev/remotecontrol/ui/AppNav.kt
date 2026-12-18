@@ -60,6 +60,12 @@ object Routes {
     /** Pushed from the Computer tab's gear (not a tab). */
     const val SETTINGS = "settings"
     const val COMPUTER = "computer"
+    /** Library → Rules (feature `rules`): the list, one rules file's editor, one remembered thing. */
+    const val RULES = "rules"
+    const val RULES_EDIT = "rules/edit?scope={scope}&project={project}"
+    const val RULES_MEMORY = "rules/memory?project={project}&file={file}"
+    fun rulesEdit(scope: String, project: String) = "rules/edit?scope=${android.net.Uri.encode(scope)}&project=${android.net.Uri.encode(project)}"
+    fun rulesMemory(project: String, file: String) = "rules/memory?project=${android.net.Uri.encode(project)}&file=${android.net.Uri.encode(file)}"
     /** Schedules, reached from the Computer tab and Home's next-run row. */
     const val SCHEDULES = "schedules"
     const val SESSION = "session/{id}"
@@ -162,7 +168,11 @@ fun AppNav(startSession: String? = null) {
     }
     /** Library's Boards ⇄ Knowledge switch: two routes under one tab, each keeping its scroll and state. */
     val librarySection: (dev.remotecontrol.ui.screens.LibrarySection) -> Unit = { sec ->
-        val r = if (sec == dev.remotecontrol.ui.screens.LibrarySection.Knowledge) Routes.KNOWLEDGE else Routes.DESIGN
+        val r = when (sec) {
+            dev.remotecontrol.ui.screens.LibrarySection.Knowledge -> Routes.KNOWLEDGE
+            dev.remotecontrol.ui.screens.LibrarySection.Rules -> Routes.RULES
+            dev.remotecontrol.ui.screens.LibrarySection.Boards -> Routes.DESIGN
+        }
         nav.navigate(r) { popUpTo(Routes.HOME) { saveState = true }; launchSingleTop = true; restoreState = true }
     }
     // Knowledge note actions: open the chat (live, or resume the saved one), a file in a session's Files tab, a design,
@@ -249,6 +259,20 @@ fun AppNav(startSession: String? = null) {
                 composable(Routes.SESSIONS) { SessionsScreen(state, onOpen = open, onNew = { if (state.conn is Conn.Unpaired) connect() else sheet = true }, onNavigate = go,
                     board = sessionsBoard, onBoardChange = { on -> Store.launch { Store.prefs.setSessionsBoard(on) } },
                 ) }
+                composable(Routes.RULES) {
+                    dev.remotecontrol.ui.screens.rules.RulesScreen(state, pickedProject ?: lastProject, onNavigate = go, onSection = librarySection,
+                        onOpenRules = { scope, project -> nav.navigate(Routes.rulesEdit(scope, project)) },
+                        onOpenMemory = { project, file -> nav.navigate(Routes.rulesMemory(project, file)) })
+                }
+                composable(Routes.RULES_EDIT, arguments = listOf("scope", "project").map { k -> androidx.navigation.navArgument(k) { type = androidx.navigation.NavType.StringType; defaultValue = "" } }) { e ->
+                    val tools = state.machine?.clis.orEmpty().filter { it.installed }.map { it.name }
+                    dev.remotecontrol.ui.screens.rules.RuleEditorScreen(e.arguments?.getString("scope") ?: "global", e.arguments?.getString("project") ?: "",
+                        dev.remotecontrol.rules.StoreRules, followedBy = tools, onBack = { nav.popBackStack() })
+                }
+                composable(Routes.RULES_MEMORY, arguments = listOf("project", "file").map { k -> androidx.navigation.navArgument(k) { type = androidx.navigation.NavType.StringType; defaultValue = "" } }) { e ->
+                    dev.remotecontrol.ui.screens.rules.MemoryScreen(e.arguments?.getString("project") ?: "", e.arguments?.getString("file") ?: "",
+                        dev.remotecontrol.rules.StoreRules, onBack = { nav.popBackStack() })
+                }
                 composable(Routes.COMPUTER) {
                     dev.remotecontrol.ui.screens.ComputerScreen(
                         state, onNavigate = go,

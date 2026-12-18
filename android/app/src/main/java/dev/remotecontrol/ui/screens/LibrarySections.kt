@@ -7,11 +7,15 @@ import androidx.compose.ui.platform.testTag
 import dev.remotecontrol.ui.components.Segmented
 
 /** What the Library tab holds: what the agent made (boards and designs) and what it knows (the knowledge graph). */
-enum class LibrarySection(val label: String) { Boards("Boards"), Knowledge("Knowledge") }
+enum class LibrarySection(val label: String) { Boards("Boards"), Knowledge("Knowledge"), Rules("Rules") }
 
-/** The sections this computer offers; Knowledge only with the knowledge graph feature. */
-fun librarySections(knowledge: Boolean): List<LibrarySection> =
-    LibrarySection.entries.filter { it != LibrarySection.Knowledge || knowledge }
+/** The sections this computer offers: Knowledge with the knowledge graph feature, Rules with the rules feature. */
+fun librarySections(knowledge: Boolean, rules: Boolean = false): List<LibrarySection> =
+    LibrarySection.entries.filter { (it != LibrarySection.Knowledge || knowledge) && (it != LibrarySection.Rules || rules) }
+
+/** [librarySections] for this computer. */
+fun librarySections(m: dev.remotecontrol.model.Machine?): List<LibrarySection> =
+    librarySections(m?.has(dev.remotecontrol.model.Feature.KNOWLEDGE) == true, m?.has(dev.remotecontrol.model.Feature.RULES) == true)
 
 /** The switch under the Library title; nothing when there is only one section. */
 @Composable
