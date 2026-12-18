@@ -254,7 +254,7 @@ fun SettingsScreen(
             }
             SectionTitle("About")
             Group {
-                GroupItem("Remote Control", trailing = { Value(version) })
+                GroupItem("rc", trailing = { Value(version) })
                 val crash by dev.remotecontrol.data.CrashLog.latest.collectAsState()
                 val clip = androidx.compose.ui.platform.LocalClipboardManager.current
                 crash?.let { c ->
