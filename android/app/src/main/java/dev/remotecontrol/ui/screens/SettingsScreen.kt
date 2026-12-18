@@ -122,7 +122,7 @@ fun SettingsScreen(
     val exempt = pm?.isIgnoringBatteryOptimizations(ctx.packageName) == true
     val version = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?"
 
-    RcScreen(bottom = { BottomNav(Tab.Settings, onNavigate, knowledge = state.machine?.has(dev.remotecontrol.model.Feature.KNOWLEDGE) == true) }) {
+    RcScreen(bottom = { BottomNav(Tab.Computer, onNavigate) }) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             ScreenTitle("Settings")
             SectionTitle("Computer")

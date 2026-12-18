@@ -167,7 +167,6 @@ class KnowledgeSettingsScreenTest {
         }
         rule.onNodeWithTag("knowledge-settings").performScrollTo().performClick()
         assertEquals(1, opened)
-        rule.onNodeWithTag("tab-Knowledge").assertExists()
     }
 
     @Test fun noSettingsRowForAnOlderComputer() {
@@ -175,6 +174,5 @@ class KnowledgeSettingsScreenTest {
             SettingsScreen(state.copy(machine = Machine("m", "mac")), NotifyPrefs(), Appearance(), AskBefore.risky, onPair = {}, onNavigate = {}, onNotify = {}, onAppearance = {}, onAskDefault = {})
         }
         rule.onNodeWithTag("knowledge-settings").assertDoesNotExist()
-        rule.onNodeWithTag("tab-Knowledge").assertDoesNotExist()
     }
 }

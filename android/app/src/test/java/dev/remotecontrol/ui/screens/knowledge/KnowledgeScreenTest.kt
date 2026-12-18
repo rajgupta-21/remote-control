@@ -61,7 +61,7 @@ class KnowledgeScreenTest {
         waitForTag("knowledge-off")
         rule.onNodeWithText("Turn on").performClick()
         assertEquals(1, opened.size)
-        rule.onNodeWithTag("tab-Knowledge").assertIsDisplayed() // the nav shows the tab it is on
+        rule.onNodeWithTag("tab-Library").assertIsDisplayed() // the nav shows the tab it is on
     }
 
     @Test fun graphShowsChipsHintAndControls() {

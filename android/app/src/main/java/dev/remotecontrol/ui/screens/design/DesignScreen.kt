@@ -177,7 +177,7 @@ fun DesignScreen(
                 if (hasBoards) Box(Modifier.testTag("design-switch")) { Segmented(listOf("Designs", "Boards"), section) { section = it } }
             }
         },
-        bottom = { BottomNav(Tab.Design, onNavigate, knowledge = state.machine?.has(dev.remotecontrol.model.Feature.KNOWLEDGE) == true) },
+        bottom = { BottomNav(Tab.Library, onNavigate) },
     ) {
         if (showBoards) {
             dev.remotecontrol.ui.screens.board.BoardsPane(

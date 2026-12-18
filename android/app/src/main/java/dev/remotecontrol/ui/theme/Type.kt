@@ -47,8 +47,8 @@ object RcType {
     /** 13 sp secondary lines. */
     val small11_5 get() = sans.copy(fontSize = sp(13f), color = Rc.soft, lineHeight = sp(18f))
     val tiny11 get() = sans.copy(fontSize = sp(12f), color = Rc.soft, fontWeight = FontWeight(500))
-    /** 10.5 sp bottom-tab labels while the bar has five tabs; 12 with four. */
-    val nav10_5 get() = sans.copy(fontSize = sp(10.5f), fontWeight = FontWeight(500))
+    /** 12 sp bottom-tab labels. */
+    val nav10_5 get() = sans.copy(fontSize = sp(12f), fontWeight = FontWeight(500))
     fun mono(size: Float) = TextStyle(fontFamily = JetBrainsMono, fontSize = size.sp, color = Rc.text, lineHeight = (size * 1.55f).sp)
     val mono11 get() = mono(Rc.codeSp + 1.5f)
     val mono10 get() = mono(Rc.codeSp + 0.5f)

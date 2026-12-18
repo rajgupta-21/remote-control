@@ -57,7 +57,9 @@ object Routes {
     const val HOME = "home"
     const val SESSIONS = "sessions"
     const val DESIGN = "design"
+    /** Pushed from the Computer tab's gear (not a tab). */
     const val SETTINGS = "settings"
+    const val COMPUTER = "computer"
     const val SESSION = "session/{id}"
     const val PAIR = "pair"
     const val PAIR_MANUAL = "pair/manual"
@@ -155,7 +157,7 @@ fun AppNav(startSession: String? = null) {
     val start = Routes.HOME
     val open: (String) -> Unit = { id -> scope.launch { nav.navigate(Routes.session(id)) } }
     val go: (Tab) -> Unit = { t ->
-        val r = when (t) { Tab.Home -> Routes.HOME; Tab.Sessions -> Routes.SESSIONS; Tab.Design -> Routes.DESIGN; Tab.Knowledge -> Routes.KNOWLEDGE; Tab.Settings -> Routes.SETTINGS }
+        val r = when (t) { Tab.Home -> Routes.HOME; Tab.Sessions -> Routes.SESSIONS; Tab.Library -> Routes.DESIGN; Tab.Computer -> Routes.COMPUTER }
         nav.navigate(r) { popUpTo(Routes.HOME) { saveState = true }; launchSingleTop = true; restoreState = true }
     }
     // Knowledge note actions: open the chat (live, or resume the saved one), a file in a session's Files tab, a design,
@@ -174,7 +176,7 @@ fun AppNav(startSession: String? = null) {
         openDesign = { n ->
             val cwd = n.cwd ?: n.id.substringAfter(':').substringBefore('#')
             designOpen = dev.remotecontrol.ui.screens.design.DesignOpen(cwd, n.artifactId, n.boardId, n.label)
-            go(Tab.Design)
+            go(Tab.Library)
         },
         ask = { n, prompt ->
             askProject = n.cwd; askTask = prompt
@@ -238,11 +240,12 @@ fun AppNav(startSession: String? = null) {
                         onDone = { saved -> if (saved != null) knowledgeOpen = saved; nav.popBackStack() },
                     )
                 }
-                composable(Routes.KNOWLEDGE_SETTINGS) { dev.remotecontrol.ui.screens.knowledge.KnowledgeSettingsScreen(state, onBack = { if (!nav.popBackStack()) go(Tab.Settings) }) }
+                composable(Routes.KNOWLEDGE_SETTINGS) { dev.remotecontrol.ui.screens.knowledge.KnowledgeSettingsScreen(state, onBack = { if (!nav.popBackStack()) go(Tab.Computer) }) }
                 composable(Routes.SESSIONS) { SessionsScreen(state, onOpen = open, onNew = { if (state.conn is Conn.Unpaired) connect() else sheet = true }, onNavigate = go,
                     board = sessionsBoard, onBoardChange = { on -> Store.launch { Store.prefs.setSessionsBoard(on) } },
                     requestedTab = sessionsTab, onTabRequestDone = { sessionsTab = null }) }
-                composable(Routes.SETTINGS) {
+                // Until the Computer screen exists, the Computer tab shows Settings (Task 5 replaces this).
+                for (settingsRoute in listOf(Routes.SETTINGS, Routes.COMPUTER)) composable(settingsRoute) {
                     val notify by Store.prefs.notify.collectAsState(initial = dev.remotecontrol.model.NotifyPrefs())
                     val voiceSettings by Store.prefs.voice.collectAsState(initial = dev.remotecontrol.voice.VoiceSettings())
                     val look by Store.prefs.appearance.collectAsState(initial = dev.remotecontrol.data.Appearance())
@@ -288,7 +291,7 @@ fun AppNav(startSession: String? = null) {
                 when (a) {
                     dev.remotecontrol.ui.palette.PaletteAction.NewSession -> sheet = true
                     dev.remotecontrol.ui.palette.PaletteAction.Sessions -> go(Tab.Sessions)
-                    dev.remotecontrol.ui.palette.PaletteAction.Settings -> go(Tab.Settings)
+                    dev.remotecontrol.ui.palette.PaletteAction.Settings -> nav.navigate(Routes.SETTINGS)
                     is dev.remotecontrol.ui.palette.PaletteAction.OpenSession -> when {
                         a.id == from -> Unit
                         a.id in state.sessions || a.savedId == null -> open(a.id)

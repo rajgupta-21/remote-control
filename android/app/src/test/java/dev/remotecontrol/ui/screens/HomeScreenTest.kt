@@ -52,7 +52,7 @@ class HomeScreenTest {
     @Test fun noDuplicateShortcutRow() {
         rule.smallPhone { HomeScreen(state, "/p/storefront", "claude", onOpen = {}, onNewSession = {}, onNavigate = {}) }
         rule.onAllNodesWithText("New session").assertCountEquals(0)
-        rule.onAllNodesWithText("Settings").assertCountEquals(1) // the bottom tab only
+        rule.onAllNodesWithText("Computer").assertCountEquals(1) // the bottom tab only
         rule.onAllNodesWithText("Sessions").assertCountEquals(1)
         rule.onNodeWithText("New task in storefront…").assertIsDisplayed()
     }

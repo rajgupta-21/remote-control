@@ -235,7 +235,7 @@ fun KnowledgeScreen(
                 }
             }
         },
-        bottom = { BottomNav(Tab.Knowledge, onNavigate, knowledge = true) },
+        bottom = { BottomNav(Tab.Library, onNavigate) },
     ) {
         when {
             off -> ErrorState(

@@ -118,7 +118,7 @@ fun SessionsScreen(
                 Segmented(listOf("Active ${live.size}".trim(), "All", "Worktrees") + (if (hasSchedules) listOf("Schedules") else emptyList()), tab, Modifier.testTag("sessions-tabs")) { tabSaved = it }
             }
         },
-        bottom = { BottomNav(Tab.Sessions, onNavigate, knowledge = state.machine?.has(dev.remotecontrol.model.Feature.KNOWLEDGE) == true) },
+        bottom = { BottomNav(Tab.Sessions, onNavigate) },
     ) {
         if (tab == 1) { AllSessionsPane(query, onOpen); return@RcScreen }
         if (tab == 0 && board) { SessionBoard(boardSessions, onOpen); return@RcScreen }

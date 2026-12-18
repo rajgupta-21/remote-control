@@ -75,7 +75,7 @@ class TokensTest {
     @Test fun readableTypeScale() {
         assertEquals(15f, RcType.body13.fontSize.value)
         assertEquals(13f, RcType.small11_5.fontSize.value)
-        assertEquals(10.5f, RcType.nav10_5.fontSize.value)
+        assertEquals(12f, RcType.nav10_5.fontSize.value)
         assertEquals(12.5f, RcType.mono11.fontSize.value) // code size setting at its default (11) + 1.5
     }
 
