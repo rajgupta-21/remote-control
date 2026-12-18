@@ -138,8 +138,6 @@ fun AppNav(startSession: String? = null) {
         if (hasNextRun && online && scheduleZone == null) scheduleZone = try { dev.remotecontrol.ui.screens.StoreSchedules.list().timeZone.ifBlank { null } }
             catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
     }
-    /** Home's next-run row opens Sessions on this segment. */
-    var sessionsTab by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(error) { if (error != null) { delay(3500); Store.errors.value = null } }
 
     // Wait for the saved computers before the first screen, so the picker decision is made once, with real data.
@@ -250,7 +248,7 @@ fun AppNav(startSession: String? = null) {
                 composable(Routes.KNOWLEDGE_SETTINGS) { dev.remotecontrol.ui.screens.knowledge.KnowledgeSettingsScreen(state, onBack = { if (!nav.popBackStack()) go(Tab.Computer) }) }
                 composable(Routes.SESSIONS) { SessionsScreen(state, onOpen = open, onNew = { if (state.conn is Conn.Unpaired) connect() else sheet = true }, onNavigate = go,
                     board = sessionsBoard, onBoardChange = { on -> Store.launch { Store.prefs.setSessionsBoard(on) } },
-                    requestedTab = sessionsTab, onTabRequestDone = { sessionsTab = null }) }
+                ) }
                 composable(Routes.COMPUTER) {
                     dev.remotecontrol.ui.screens.ComputerScreen(
                         state, onNavigate = go,

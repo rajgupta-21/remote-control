@@ -1,5 +1,6 @@
 package dev.remotecontrol.ui.screens
 
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -63,7 +64,7 @@ class WorktreeUiTest {
         val s = SessionSummary("a", "Fix cart", "/w", "shop", cli = "claude", state = SessionState.idle, createdAt = "x", updatedAt = "x", worktree = wt)
         val plain = SessionSummary("b", "Plain one", "/p/shop", "shop", cli = "claude", state = SessionState.idle, createdAt = "x", updatedAt = "x")
         rule.smallPhone { SessionsScreen(AppState(sessions = mapOf("a" to SessionUi(s), "b" to SessionUi(plain))), onOpen = {}, onNew = {}, onNavigate = {}) }
-        rule.onNodeWithText("Worktrees").performClick()
+        rule.onNodeWithTag("filter-Worktrees").performClick()
         rule.onNodeWithText("Fix cart").assertIsDisplayed()
         rule.onNodeWithText("rc/fix · from main", substring = true).assertIsDisplayed()
         rule.onNodeWithText("Plain one").assertDoesNotExist()
