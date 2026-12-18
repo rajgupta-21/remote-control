@@ -220,7 +220,6 @@ fun HomeScreen(
                     }
                 }
             }
-            state.machine?.stats?.let { st -> item { SectionTitle("Computer") }; item { ComputerHealth(st, (state.conn as? dev.remotecontrol.model.Conn.Online)?.latencyMs) } }
             val changed = state.sessions.values.map { it.summary }.filter { it.added + it.removed > 0 }.sortedByDescending { it.updatedAt }.take(5)
             if (changed.isNotEmpty()) {
                 item { SectionTitle("Recent changes") }
@@ -243,31 +242,6 @@ fun HomeScreen(
                             GroupItem(p, subtitle = listOfNotNull(last.branch, if (live > 0) "$live active" else null).joinToString(" · ").ifEmpty { null }, divider = i > 0,
                                 leading = { RcIcon(R.drawable.ic_branch, tint = Rc.faint) }, onClick = { onOpen(last.id) })
                         }
-                    }
-                }
-            }
-            item { SectionTitle("Today") }
-            item {
-                Group {
-                    Column(Modifier.padding(horizontal = Rc.itemPadH, vertical = 12.dp)) {
-                        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            val big = when {
-                                m.costToday != null -> "$" + "%.2f".format(m.costToday)
-                                m.creditsToday != null -> "%.1f".format(m.creditsToday)
-                                else -> "${m.promptsToday}"
-                            }
-                            Text(big, style = RcType.title22)
-                            Text(
-                                listOfNotNull(
-                                    if (m.costToday == null && m.creditsToday != null) "credits" else if (m.costToday == null) "prompts" else null,
-                                    m.tokensToday?.let { tokens(it) },
-                                    "${m.sessionCount} sessions",
-                                ).joinToString(" · "),
-                                style = RcType.small11_5, modifier = Modifier.padding(bottom = 4.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        UsageChart(m.bars, m.dayLabels, Modifier.fillMaxWidth())
                     }
                 }
             }
@@ -310,7 +284,7 @@ private fun RecapCard(items: List<RecapItem>, onOpen: (String) -> Unit, onDismis
     }
 }
 
-private fun tokens(n: Long) = when {
+internal fun tokens(n: Long) = when {
     n >= 1_000_000 -> "%.1fM tokens".format(n / 1_000_000.0)
     n >= 1_000 -> "${n / 1000}k tokens"
     else -> "$n tokens"
@@ -331,7 +305,7 @@ fun verb(kind: String) = when (kind) { "execute" -> "run"; "edit" -> "edit"; "de
 
 /** CPU, memory, battery and uptime as small meters — numbers animate when they change. */
 @Composable
-private fun ComputerHealth(st: dev.remotecontrol.model.MachineStats, latency: Int?) {
+internal fun ComputerHealth(st: dev.remotecontrol.model.MachineStats, latency: Int?) {
     Group {
         Row(Modifier.fillMaxWidth().padding(horizontal = Rc.itemPadH, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Meter("CPU", st.cpu, Modifier.weight(1f))

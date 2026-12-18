@@ -163,7 +163,7 @@ class KnowledgeSettingsScreenTest {
     @Test fun settingsRowOnlyWithTheFeature() {
         var opened = 0
         rule.smallPhone {
-            SettingsScreen(state, NotifyPrefs(), Appearance(), AskBefore.risky, onPair = {}, onNavigate = {}, onNotify = {}, onAppearance = {}, onAskDefault = {}, onKnowledge = { opened++ })
+            SettingsScreen(state, NotifyPrefs(), Appearance(), AskBefore.risky, onPair = {}, onBack = {}, onNotify = {}, onAppearance = {}, onAskDefault = {}, onKnowledge = { opened++ })
         }
         rule.onNodeWithTag("knowledge-settings").performScrollTo().performClick()
         assertEquals(1, opened)
@@ -171,7 +171,7 @@ class KnowledgeSettingsScreenTest {
 
     @Test fun noSettingsRowForAnOlderComputer() {
         rule.smallPhone {
-            SettingsScreen(state.copy(machine = Machine("m", "mac")), NotifyPrefs(), Appearance(), AskBefore.risky, onPair = {}, onNavigate = {}, onNotify = {}, onAppearance = {}, onAskDefault = {})
+            SettingsScreen(state.copy(machine = Machine("m", "mac")), NotifyPrefs(), Appearance(), AskBefore.risky, onPair = {}, onBack = {}, onNotify = {}, onAppearance = {}, onAskDefault = {})
         }
         rule.onNodeWithTag("knowledge-settings").assertDoesNotExist()
     }
