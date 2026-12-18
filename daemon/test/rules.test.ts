@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tempDir } from './helpers.ts';
 import { claudeSlug } from '../src/memory.ts';
@@ -89,4 +89,51 @@ test('a project must be an existing absolute folder, and text has a size limit',
   assert.throws(() => rulesList(join(cwd, 'missing'), home), { name: 'BadRequest' });
   assert.throws(() => writeRules('global', cwd, 'x'.repeat(64 * 1024 + 1), undefined, home), { name: 'BadRequest' });
   assert.throws(() => writeRules('other' as 'global', cwd, 'x', undefined, home), { name: 'BadRequest' });
+});
+
+// ---- final review fixes ----
+
+test('versions are whole milliseconds, so the phone can read them and send them back', () => {
+  const { home, cwd } = setup();
+  const w = writeRules('global', cwd, 'one\n', undefined, home);
+  assert.ok(Number.isInteger(w.mtime));
+  const r = readRules('global', cwd, home);
+  assert.ok(Number.isInteger(r.mtime));
+  assert.ok(Number.isInteger(rulesList(cwd, home).global.mtime));
+  assert.doesNotThrow(() => writeRules('global', cwd, 'two\n', r.mtime, home)); // the round trip is not a conflict
+});
+
+test('a symlinked CLAUDE.md stays a link and keeps its permissions', () => {
+  const { home, cwd } = setup();
+  const target = join(cwd, 'AGENTS.md');
+  writeFileSync(target, 'old\n', { mode: 0o600 });
+  symlinkSync('AGENTS.md', join(cwd, 'CLAUDE.md'));
+  writeRules('project', cwd, 'new\n', readRules('project', cwd, home).mtime, home);
+  assert.ok(lstatSync(join(cwd, 'CLAUDE.md')).isSymbolicLink());
+  assert.equal(readFileSync(target, 'utf8'), 'new\n');
+  assert.equal(statSync(target).mode & 0o777, 0o600);
+});
+
+test("a kiro copy that can't be written doesn't fail the save", () => {
+  const { home, cwd } = setup();
+  writeFileSync(join(cwd, '.kiro'), 'a file where the folder should be');
+  const w = writeRules('project', cwd, '- rule\n', undefined, home);
+  assert.equal(readFileSync(join(cwd, 'CLAUDE.md'), 'utf8'), '- rule\n');
+  assert.ok(Number.isInteger(w.mtime));
+  assert.match(w.warning ?? '', /kiro/);
+});
+
+test('saving without a version refuses to overwrite a file that appeared meanwhile', () => {
+  const { home, cwd } = setup();
+  writeFileSync(join(cwd, 'CLAUDE.md'), 'made on the laptop\n');
+  assert.throws(() => writeRules('project', cwd, 'from the phone\n', undefined, home), { name: 'ConflictError' });
+  assert.equal(readFileSync(join(cwd, 'CLAUDE.md'), 'utf8'), 'made on the laptop\n');
+});
+
+test("a short project name inside another word doesn't pull a rule into the project", () => {
+  const home = tempDir('rc-rules-home-');
+  const cwd = join(tempDir('rc-rules-proj-'), 'go');
+  mkdirSync(cwd, { recursive: true });
+  assert.equal(addRule(cwd, 'be good about naming', home).scope, 'global');
+  assert.equal(addRule(cwd, 'in go, run gofmt', home).scope, 'project');
 });

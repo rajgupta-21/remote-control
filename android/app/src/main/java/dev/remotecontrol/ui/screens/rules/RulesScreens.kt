@@ -156,7 +156,7 @@ fun RuleEditorScreen(scope: String, project: String, source: RulesSource, follow
                 val t = text ?: return@RcButton
                 saving = true
                 co.launch {
-                    try { base = source.write(scope, project, t, base); saved = t; conflict = false; error = null }
+                    try { val r = source.write(scope, project, t, base); base = r.mtime; saved = t; conflict = false; error = r.warning }
                     catch (e: CancellationException) { throw e }
                     catch (e: RcException) { if (e.code == "conflict") conflict = true else error = problem(e) }
                     catch (e: Exception) { error = problem(e) }

@@ -459,7 +459,7 @@ Library → Rules on the phone: the rules both CLIs follow, and what Claude Code
 |---|---|---|
 | `rulesList` | `{project}` | `{global: RuleFile, project: RuleFile, memories: [{file, name, description, type}]}` — `RuleFile = {path, exists, sections: [heading], mtime?}` |
 | `rulesRead` | `{scope, project}` | `{path, text, mtime?}` (`text` is `""` when the file doesn't exist yet) |
-| `rulesWrite` | `{scope, project, text, baseMtime?}` | `{mtime}`; error `conflict` when the file changed since `baseMtime` (nothing is written). `text` ≤ 64 KB |
+| `rulesWrite` | `{scope, project, text, baseMtime?}` | `{mtime, warning?}`; error `conflict` when the file changed since `baseMtime`, or exists when no `baseMtime` was sent (nothing is written). `mtime` is whole milliseconds. A symlinked CLAUDE.md is written through the link, keeping its mode. `warning` = CLAUDE.md saved but kiro's copy couldn't be written. `text` ≤ 64 KB |
 | `rulesAdd` | `{project, text}` | `{scope, path}` — appended as `- text` under `## Rules added from the phone` (made once). Goes to the project when the text names the project folder or a top-level file/folder in it, else to every project. No model call |
 | `memoryRead` | `{project, file}` | `{name, type, text}`; `not_found` when gone |
 | `memoryDelete` | `{project, file}` | `{}` — removes the file and the `MEMORY.md` lines linking to it. `file` must be a bare `*.md` name, never `MEMORY.md` (`bad_request`) |

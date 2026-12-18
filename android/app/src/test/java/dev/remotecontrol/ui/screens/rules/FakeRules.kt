@@ -20,10 +20,10 @@ class FakeRules(
         RuleFile(global.path, true, listOf("Rules"), global.mtime), RuleFile("$project/CLAUDE.md", projectExists), memories.toList(),
     ).also { calls += "list" }
     override suspend fun read(scope: String, project: String) = global.also { calls += "read:$scope" }
-    override suspend fun write(scope: String, project: String, text: String, baseMtime: Long?): Long? {
+    override suspend fun write(scope: String, project: String, text: String, baseMtime: Long?): dev.remotecontrol.model.RulesWriteReply {
         calls += "write:$scope:$baseMtime"
         writeError?.let { throw it }
-        global = global.copy(text = text, mtime = (baseMtime ?: 0) + 1); return global.mtime
+        global = global.copy(text = text, mtime = (baseMtime ?: 0) + 1); return dev.remotecontrol.model.RulesWriteReply(global.mtime)
     }
     override suspend fun add(project: String, text: String) = RulesAddReply("global", global.path).also { calls += "add:$text" }
     override suspend fun readMemory(project: String, file: String) = MemoryDoc("Never restart rc", "feedback", "You drive Claude from your phone.").also { calls += "readMemory:$file" }

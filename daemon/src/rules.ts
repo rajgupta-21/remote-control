@@ -7,7 +7,7 @@
 //
 // This module writes into the CLIs' own files, but only when the person taps Save / Add / Delete on the phone; nothing
 // here runs on its own. Paths are always built from `home` and the project folder, never taken from a request.
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { BadRequest, ConflictError, NotFound } from './errors.ts';
@@ -49,11 +49,24 @@ function mirrorPath(scope: RuleScope, cwd: string, home: string): string {
 }
 const memoryDir = (cwd: string, home: string) => join(home, '.claude', 'projects', claudeSlug(projectDir(cwd)), 'memory');
 
-/** Writes through a temp file in the same folder, then renames: a crash never leaves half a file, and /tmp is never used. */
+/** A file's version as the phone sees it: whole milliseconds (ext4 & co. report fractions, which a Long can't hold). */
+const version = (mtimeMs: number) => Math.floor(mtimeMs);
+
+/**
+ * Writes through a temp file next to the real file, then renames: a crash never leaves half a file, and /tmp is never
+ * used. A symlinked file (CLAUDE.md -> AGENTS.md, a dotfiles repo) is written through the link, keeping its permissions.
+ */
 function writeAtomic(p: string, text: string): void {
-  mkdirSync(dirname(p), { recursive: true });
-  const tmp = join(dirname(p), `.${basename(p)}.rc-${process.pid}-${Date.now()}.tmp`);
-  try { writeFileSync(tmp, text); renameSync(tmp, p); } finally { rmSync(tmp, { force: true }); }
+  let target = p;
+  let mode: number | undefined;
+  try { target = realpathSync(p); mode = statSync(target).mode & 0o777; } catch { /* new file */ }
+  mkdirSync(dirname(target), { recursive: true });
+  const tmp = join(dirname(target), `.${basename(target)}.rc-${process.pid}-${Date.now()}.tmp`);
+  try {
+    writeFileSync(tmp, text);
+    if (mode !== undefined) chmodSync(tmp, mode);
+    renameSync(tmp, target);
+  } finally { rmSync(tmp, { force: true }); }
 }
 
 /** The `#` / `##` headings of a markdown file, in order. */
@@ -64,7 +77,7 @@ function headings(text: string): string[] {
 function fileInfo(p: string): RuleFile {
   try {
     const st = statSync(p);
-    return { path: p, exists: true, sections: headings(readFileSync(p, 'utf8')), mtime: st.mtimeMs };
+    return { path: p, exists: true, sections: headings(readFileSync(p, 'utf8')), mtime: version(st.mtimeMs) };
   } catch { return { path: p, exists: false, sections: [] }; }
 }
 
@@ -90,7 +103,7 @@ export function rulesList(cwd: string, home: string = homedir()): RulesList {
 
 export function readRules(scope: RuleScope, cwd: string, home: string = homedir()): { path: string; text: string; mtime?: number } {
   const p = rulesPath(scopeOf(scope), cwd, home);
-  try { return { path: p, text: readFileSync(p, 'utf8'), mtime: statSync(p).mtimeMs }; } catch { return { path: p, text: '' }; }
+  try { return { path: p, text: readFileSync(p, 'utf8'), mtime: version(statSync(p).mtimeMs) }; } catch { return { path: p, text: '' }; }
 }
 
 /** kiro's copy: always loaded, marked as written by rc. */
@@ -99,25 +112,30 @@ function mirrorText(text: string): string {
 }
 
 /**
- * Saves the whole file and its kiro copy. [baseMtime] is the version the phone started from: if the file changed since
- * (someone edited it on the computer), nothing is written and a ConflictError says so.
+ * Saves the whole file and its kiro copy. [baseMtime] is the version the phone started from; none means it saw no file.
+ * If the file changed since (or appeared meanwhile), nothing is written and a ConflictError says so. The kiro copy is
+ * best effort: when it can't be written, CLAUDE.md is still saved and [warning] says why.
  */
-export function writeRules(scope: RuleScope, cwd: string, text: string, baseMtime: number | undefined, home: string = homedir()): { mtime: number } {
+export function writeRules(scope: RuleScope, cwd: string, text: string, baseMtime: number | undefined, home: string = homedir()): { mtime: number; warning?: string } {
   const s = scopeOf(scope);
   if (typeof text !== 'string') throw new BadRequest('text must be a string');
   if (Buffer.byteLength(text) > TEXT_MAX) throw new BadRequest('rules are limited to 64 KB');
   const p = rulesPath(s, cwd, home);
   const now = fileInfo(p);
-  if (baseMtime !== undefined && now.exists && now.mtime !== baseMtime) throw new ConflictError('the rules changed on your computer — reload to see the new version');
+  if (now.exists && now.mtime !== baseMtime)
+    throw new ConflictError('the rules changed on your computer — reload to see the new version');
   writeAtomic(p, text);
-  writeAtomic(mirrorPath(s, cwd, home), mirrorText(text));
-  return { mtime: statSync(p).mtimeMs };
+  let warning: string | undefined;
+  try { writeAtomic(mirrorPath(s, cwd, home), mirrorText(text)); }
+  catch (e) { warning = `saved, but kiro's copy couldn't be written: ${(e as Error).message}`; }
+  return { mtime: version(statSync(p).mtimeMs), ...(warning ? { warning } : {}) };
 }
 
 /** Does [text] name something in the project (a file or folder at its top, or the project folder itself)? */
 function aboutProject(text: string, cwd: string): boolean {
   const lower = text.toLowerCase();
-  if (lower.includes(basename(cwd).toLowerCase())) return true;
+  const esc = (x: string) => x.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (new RegExp(`(^|[^a-z0-9])${esc(basename(cwd))}([^a-z0-9]|$)`).test(lower)) return true;
   let top: string[] = [];
   try { top = readdirSync(cwd).filter((n) => !n.startsWith('.') && n.length > 2); } catch { /* none */ }
   return top.some((n) => new RegExp(`(^|[\\s\`'"(])${n.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(/|\\b)`).test(lower));

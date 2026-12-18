@@ -13,7 +13,8 @@ import kotlinx.serialization.Serializable
 
 /** `rulesRead`: a rules file's text and the version it is at. */
 @Serializable data class RulesText(val path: String = "", val text: String = "", val mtime: Long? = null)
-@Serializable data class RulesWriteReply(val mtime: Long? = null)
+/** `rulesWrite`: the new version; [warning] when CLAUDE.md saved but kiro's copy couldn't be written. */
+@Serializable data class RulesWriteReply(val mtime: Long? = null, val warning: String? = null)
 /** `rulesAdd`: where the daemon put the rule ("global" or "project"). */
 @Serializable data class RulesAddReply(val scope: String = "global", val path: String = "")
 /** `memoryRead`. */
