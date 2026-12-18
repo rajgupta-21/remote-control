@@ -1,6 +1,6 @@
 // Project memory for every new session, whichever CLI runs it: rc's written notes and decisions for the project,
 // plus what the OTHER CLI remembers about it (each CLI already loads its own files, so those are never repeated).
-// Read-only: rc never writes into a CLI's own files.
+// Read-only. (The one place rc writes a CLI's own files is rules.ts, and only on a tap in the phone's Library → Rules.)
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';

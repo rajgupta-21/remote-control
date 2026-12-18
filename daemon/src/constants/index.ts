@@ -129,9 +129,10 @@ export const FEATURE = {
   failover: 'failover', // `failover` and `limit` session events: usage limits switch CLI or wait for the reset
   codeMap: 'codeMap', // code_* tools for sessions; `repos` on knowledgeGraph adds repo nodes and repo→repo edges
   containers: 'containers', // Docker containers and compose projects; containerList reports whether Docker is there
+  rules: 'rules', // Library → Rules: read/edit CLAUDE.md (mirrored to kiro steering), add a rule, list/delete Claude's memories
 } as const;
 /** Optional features this daemon offers; the phone shows their UI only when listed. Add a name only once it works. */
-export const FEATURES: string[] = [FEATURE.sendNow, FEATURE.lidTimeout, FEATURE.newSessionTitle, FEATURE.questions, FEATURE.update, FEATURE.schedules, FEATURE.boards, FEATURE.boardShare, FEATURE.boardAi, FEATURE.recap, FEATURE.webhooks, FEATURE.globalLists, FEATURE.knowledge, FEATURE.notes, FEATURE.memoryLine, FEATURE.contextMeter, FEATURE.failover, FEATURE.codeMap, FEATURE.containers];
+export const FEATURES: string[] = [FEATURE.sendNow, FEATURE.lidTimeout, FEATURE.newSessionTitle, FEATURE.questions, FEATURE.update, FEATURE.schedules, FEATURE.boards, FEATURE.boardShare, FEATURE.boardAi, FEATURE.recap, FEATURE.webhooks, FEATURE.globalLists, FEATURE.knowledge, FEATURE.notes, FEATURE.memoryLine, FEATURE.contextMeter, FEATURE.failover, FEATURE.codeMap, FEATURE.containers, FEATURE.rules];
 
 // Containers (docker CLI)
 export const DOCKER_QUERY_TIMEOUT_MS = 20_000; // ps, inspect, stats, df
