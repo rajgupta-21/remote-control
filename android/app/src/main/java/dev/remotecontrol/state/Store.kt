@@ -270,6 +270,8 @@ object Store {
         saveComputers(dev.remotecontrol.data.Computers.forget(_computers.value, id))
         if (_active.value?.id == id) _active.value = null
     }
+    /** A nickname for a saved computer, kept on this phone only; null or blank removes it. */
+    suspend fun renameComputer(id: String, name: String?) = saveComputers(dev.remotecontrol.data.Computers.rename(_computers.value, id, name))
     fun disconnect() { _active.value = null }
     suspend fun unpair() { _active.value?.id?.let { forget(it) } }
     suspend fun currentPairing(): Pairing? = _active.value

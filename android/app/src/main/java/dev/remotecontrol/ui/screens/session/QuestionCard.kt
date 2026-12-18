@@ -145,7 +145,7 @@ fun QuestionCard(q: Question, agent: String, onAnswer: (JsonObject?) -> Unit) {
         ) { s ->
             Column(Modifier.padding(top = 10.dp).verticalScroll(rememberScrollState())) {
                 if (fields.size > 1 && s >= fields.size) {
-                    Text("Review your answers", style = RcType.body13.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold))
+                    Text("Review your answers", style = RcType.head14)
                     fields.forEach { f ->
                         val a = answers[f.key]
                         val shown = listOfNotNull(
@@ -163,7 +163,7 @@ fun QuestionCard(q: Question, agent: String, onAnswer: (JsonObject?) -> Unit) {
                     val f = fields.getOrNull(s) ?: return@Column
                     val a = answers[f.key] ?: QAnswer()
                     Row(verticalAlignment = Alignment.Bottom) {
-                        Text(f.question, style = RcType.body13.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold), modifier = Modifier.weight(1f, fill = false))
+                        Text(f.question, style = RcType.head14, modifier = Modifier.weight(1f, fill = false))
                         if (f.multi) Text("  Pick any", style = RcType.tiny11.copy(color = Rc.soft))
                     }
                     Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {

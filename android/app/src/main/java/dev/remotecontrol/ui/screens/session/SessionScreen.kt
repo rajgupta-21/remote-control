@@ -84,7 +84,7 @@ fun SessionScreen(
         RcScreen(header = { TopBar("Session", onBack = onBack) }) {
             dev.remotecontrol.ui.components.ErrorState(
                 "Session not found",
-                "This session is no longer on your computer — it ended, or the computer restarted. Past sessions can be resumed from Sessions → History.",
+                "This session is no longer on your computer — it ended, or the computer restarted. Past sessions can be resumed from Sessions → All.",
                 icon = dev.remotecontrol.R.drawable.ic_history,
                 primary = dev.remotecontrol.ui.components.ErrorAction("Back to sessions", onBack),
             )

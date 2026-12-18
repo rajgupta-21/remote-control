@@ -6,6 +6,7 @@ import androidx.compose.foundation.horizontalScroll
 import dev.remotecontrol.state.Store
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -40,6 +41,7 @@ import dev.remotecontrol.ui.components.IconBtn
 import dev.remotecontrol.ui.components.RcScreen
 import dev.remotecontrol.ui.components.SectionTitle
 import dev.remotecontrol.ui.components.StatusDot
+import dev.remotecontrol.ui.components.StatusWord
 import dev.remotecontrol.ui.components.Tab
 import dev.remotecontrol.ui.homeModel
 import dev.remotecontrol.ui.previewSessionFor
@@ -69,6 +71,7 @@ fun connDot(c: Conn): SessionState = when (c) {
     Conn.Unpaired -> SessionState.idle
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
     state: AppState, lastProject: String?, lastTool: String?, onOpen: (String) -> Unit, onNewSession: () -> Unit, onNavigate: (Tab) -> Unit, onSearch: () -> Unit = {},
@@ -78,6 +81,9 @@ fun HomeScreen(
     /** The computer's time zone (from `listSchedules`) for the next scheduled run; null = the phone's. */
     scheduleTimeZone: String? = null,
     onOpenSchedules: () -> Unit = {},
+    /** Your name for this computer (kept on the phone); long-press the name to change it. */
+    nickname: String? = null,
+    onRename: ((String?) -> Unit)? = null,
     /** Sessions started on the computer outside rc (Claude Code / kiro-cli in a terminal), newest first; resumable here. */
     laptopSessions: suspend () -> List<dev.remotecontrol.model.SessionRow> = { Store.listAllSessions(state = "saved").sessions },
     onResume: (savedId: String) -> Unit = { sid -> Store.launch { runCatching { onOpen(Store.resume(sid).id) }.onFailure { Store.errors.value = it.message } } },
@@ -92,12 +98,16 @@ fun HomeScreen(
     LaunchedEffect(online) {
         if (online) runCatching { laptopSessions() }.onSuccess { rows -> laptop = rows.filter { it.savedId != null }.take(LAPTOP_COUNT) }
     }
+    var renaming by remember { mutableStateOf(false) }
+    if (renaming && onRename != null) NicknameSheet(m.machineName ?: "your computer", nickname, onDismiss = { renaming = false }, onSave = onRename)
     RcScreen(
         onRefresh = { if (state.conn is dev.remotecontrol.model.Conn.Online) runCatching { Store.refreshUsage() } else Store.reconnect() },
         header = {
             Column(Modifier.padding(start = Rc.gutter, end = Rc.gutter, top = 8.dp, bottom = 4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(m.machineName ?: "Your computer", style = RcType.sheet16.copy(fontSize = RcType.sheet16.fontSize * 1.06f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(nickname ?: m.machineName ?: "Your computer", style = RcType.sheet16, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false).testTag("home-computer-name")
+                            .then(if (onRename != null) Modifier.combinedClickable( onLongClickLabel = "Rename computer", onLongClick = { renaming = true }, onClick = {}) else Modifier))
                     StatusDot(connDot(m.conn))
                     androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
                     IconBtn(R.drawable.ic_search, "Search", onSearch)
@@ -109,10 +119,10 @@ fun HomeScreen(
             Column {
                 val project = lastProject?.let { File(it).name }
                 Row(
-                    Modifier.padding(horizontal = 14.dp, vertical = 8.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Rc.raised)
-                        .clickable(onClick = onNewSession).padding(horizontal = 14.dp, vertical = 13.dp),
+                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Rc.raised)
+                        .clickable(onClick = onNewSession).padding(horizontal = 16.dp, vertical = 13.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     RcIcon(R.drawable.ic_folder, tint = Rc.faint)
                     Text(project?.let { "New task in $it…" } ?: "Start a new task…", style = RcType.body13.copy(color = Rc.faint), modifier = Modifier.weight(1f), maxLines = 1)
@@ -136,7 +146,7 @@ fun HomeScreen(
                                 subtitleMono = req != null,
                                 divider = i > 0,
                                 leading = { StatusDot(SessionState.needs_you) },
-                                trailing = { Text("Review", style = RcType.label13.copy(color = Rc.accentHi, fontSize = RcType.small11_5.fontSize * 1.05f)) },
+                                trailing = { Text("Review", style = RcType.label13.copy(color = Rc.accentHi)) },
                                 onClick = { onOpen(s.id) },
                             )
                         }
@@ -145,11 +155,11 @@ fun HomeScreen(
             }
             item { SectionTitle("Working now") }
             item {
-                if (m.running.isEmpty()) EmptyState("Nothing running. Start a task below.")
+                if (m.running.isEmpty()) EmptyState("Nothing running.", action = "Start a session", onAction = onNewSession)
                 else Group(Modifier.testTag("home-running")) {
                     m.running.forEachIndexed { i, s ->
                         GroupItem(s.title, subtitle = activity(s), divider = i > 0, leading = { StatusDot(s.state) },
-                            trailing = { DeltaText(s.added, s.removed) }, onClick = { onOpen(s.id) })
+                            trailing = { StatusWord(s.state); DeltaText(s.added, s.removed) }, onClick = { onOpen(s.id) })
                     }
                 }
             }
@@ -200,8 +210,8 @@ fun HomeScreen(
             nextRunText(state.machine?.nextRun, scheduleTimeZone)?.let { next ->
                 item {
                     Row(
-                        Modifier.fillMaxWidth().padding(horizontal = Rc.gutter).padding(top = 10.dp).testTag("next-run").clip(RoundedCornerShape(12.dp)).background(Rc.raised)
-                            .clickable(onClick = onOpenSchedules).padding(horizontal = 12.dp, vertical = 10.dp),
+                        Modifier.fillMaxWidth().padding(horizontal = Rc.gutter).padding(top = 12.dp).testTag("next-run").clip(RoundedCornerShape(12.dp)).background(Rc.raised)
+                            .clickable(onClick = onOpenSchedules).padding(horizontal = 12.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         RcIcon(R.drawable.ic_clock, tint = Rc.faint, size = 14.dp)
@@ -287,7 +297,7 @@ private fun RecapCard(items: List<RecapItem>, onOpen: (String) -> Unit, onDismis
                         .padding(horizontal = Rc.itemPadH, vertical = Rc.itemPadV),
                     horizontalArrangement = Arrangement.spacedBy(11.dp),
                 ) {
-                    StatusDot(if (it.needsYou) SessionState.needs_you else st, Modifier.padding(top = 3.dp), pulse = false)
+                    StatusDot(if (it.needsYou) SessionState.needs_you else st, Modifier.padding(top = 4.dp), pulse = false)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(it.title, style = RcType.label13, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("${it.project} · ${recapStateWords(it.state, it.needsYou)}", style = RcType.small11_5.copy(color = if (it.needsYou) Rc.amber else Rc.soft), maxLines = 1)
@@ -323,12 +333,12 @@ fun verb(kind: String) = when (kind) { "execute" -> "run"; "edit" -> "edit"; "de
 @Composable
 private fun ComputerHealth(st: dev.remotecontrol.model.MachineStats, latency: Int?) {
     Group {
-        Row(Modifier.fillMaxWidth().padding(horizontal = Rc.itemPadH, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = Rc.itemPadH, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Meter("CPU", st.cpu, Modifier.weight(1f))
             Meter("Memory", st.mem, Modifier.weight(1f))
             st.battery?.let { Meter(if (st.charging == true) "Battery ⚡" else "Battery", it, Modifier.weight(1f), warnBelow = 20) }
         }
-        Row(Modifier.fillMaxWidth().padding(start = Rc.itemPadH, end = Rc.itemPadH, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth().padding(start = Rc.itemPadH, end = Rc.itemPadH, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("up ${uptime(st.uptimeS)}", style = RcType.small11_5)
             latency?.let { Text("$it ms", style = RcType.small11_5) }
         }
@@ -339,7 +349,7 @@ private fun ComputerHealth(st: dev.remotecontrol.model.MachineStats, latency: In
 private fun Meter(label: String, pct: Int, modifier: Modifier = Modifier, warnBelow: Int? = null) {
     val v by androidx.compose.animation.core.animateFloatAsState(pct.coerceIn(0, 100) / 100f, dev.remotecontrol.ui.theme.Motion.soft, label = label)
     val warn = (warnBelow != null && pct < warnBelow) || (warnBelow == null && pct >= 90)
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.Bottom) {
             androidx.compose.animation.AnimatedContent(pct, label = "n") { n -> Text("$n%", style = RcType.label13) }
             Spacer(Modifier.size(5.dp))

@@ -91,12 +91,16 @@ object Rc {
     val synType get() = palette.synType
 
     // layout
-    val gutter = 18.dp
+    val gutter = 16.dp
     val groupRadius = 16.dp
     val controlRadius = 12.dp
     val sheetRadius = 22.dp
     val icon = 16.dp
     val iconStroke = 1.6.dp
-    val itemPadV = 11.dp
-    val itemPadH = 14.dp
+    val itemPadV = 12.dp
+    val itemPadH = 16.dp
+    /** Spacing steps on the 4/8 grid; use these instead of one-off dp values. */
+    val space = Space
 }
+
+object Space { val xs = 4.dp; val s = 8.dp; val m = 12.dp; val l = 16.dp; val xl = 24.dp }

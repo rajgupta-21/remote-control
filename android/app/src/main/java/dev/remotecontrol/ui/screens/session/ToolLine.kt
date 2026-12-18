@@ -4,6 +4,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
@@ -51,8 +52,45 @@ fun toolIcon(t: Item.Tool): Int = when {
     }
 }
 
-/** The text a tool line shows: its title, or "Started agent X" for a sub-agent. */
-fun toolTitle(t: Item.Tool): String = t.subAgent?.let { "Started agent $it" } ?: t.title
+/** The text a tool line shows: "Started agent X" for a sub-agent, the command for a generically named shell step, else its title. */
+fun toolTitle(t: Item.Tool): String = t.subAgent?.let { "Started agent $it" } ?: commandSummary(t) ?: t.title
+
+/** Titles some CLIs give every shell step (kiro-cli: "Run Command"), which say nothing on their own. */
+private val GENERIC_SHELL = setOf("run command", "shell", "bash", "execute", "terminal")
+
+/** The command to show instead of a generic shell title; null when the title already says something or no command came. */
+fun commandSummary(t: Item.Tool): String? =
+    t.command?.trim()?.takeIf { t.kind == "execute" && it.isNotEmpty() && t.title.trim().lowercase() in GENERIC_SHELL }
+
+/** Three or more finished tool steps in a row, shown as one line ("Ran 3 commands · read 1 file") that opens on tap. */
+data class ToolGroup(val tools: List<Item.Tool>) {
+    val id: String get() = "group-" + tools.first().id
+    fun summary(): String {
+        fun n(k: Int, one: String, many: String) = "$k ${if (k == 1) one else many}"
+        val ran = tools.count { it.kind == "execute" }
+        val read = tools.count { it.kind == "read" || it.kind == "search" }
+        val other = tools.size - ran - read
+        return listOfNotNull(
+            if (ran > 0) "Ran " + n(ran, "command", "commands") else null,
+            if (read > 0) (if (ran > 0) "read " else "Read ") + n(read, "file", "files") else null,
+            if (other > 0) (if (ran + read > 0) "" else "Used ") + n(other, "other step", "other steps") else null,
+        ).joinToString(" · ")
+    }
+}
+
+private fun groupable(i: Item) = i is Item.Tool && i.subAgent == null && i.status == "completed"
+
+/** The chat's rows: runs of [GROUP_MIN]+ finished tool steps fold into a [ToolGroup]; failed, running and agent steps stay visible. */
+fun groupTools(items: List<Item>): List<Any> {
+    val out = ArrayList<Any>(items.size)
+    var run = ArrayList<Item.Tool>()
+    fun flush() { if (run.size >= GROUP_MIN) out += ToolGroup(run) else out.addAll(run); run = ArrayList() }
+    for (i in items) if (groupable(i)) run += i as Item.Tool else { flush(); out += i }
+    flush()
+    return out
+}
+
+private const val GROUP_MIN = 3
 
 private val FILE_NAME = Regex("""^[\w.@~+-]*\w\.[A-Za-z][A-Za-z0-9]{0,7}$""")
 
@@ -71,7 +109,7 @@ fun toolCopyChoices(t: Item.Tool): List<CopyChoice> {
         if (name.isNotEmpty() && name != p) out += CopyChoice("Copy file name", name)
         out += CopyChoice("Copy path", p)
     } else if (paths.size > 1) out += CopyChoice("Copy paths", paths.joinToString("\n"))
-    if (t.kind == "execute") t.title.trim().removeSurrounding("`").trim().takeIf { it.isNotEmpty() }?.let { out += CopyChoice("Copy command", it) }
+    if (t.kind == "execute") (t.command ?: t.title).trim().removeSurrounding("`").trim().takeIf { it.isNotEmpty() }?.let { out += CopyChoice("Copy command", it) }
     out += CopyChoice("Copy full title", toolTitle(t))
     return out.distinctBy { it.text }
 }
@@ -105,7 +143,7 @@ fun ToolLine(t: Item.Tool, active: Boolean) {
                 RcIcon(toolIcon(t), tint = if (failed) Rc.coral else Rc.faint, size = 14.dp)
                 Text(
                     title,
-                    style = RcType.small11_5.copy(color = if (failed) Rc.coral else Rc.soft, fontSize = RcType.small11_5.fontSize * 1.04f),
+                    style = (if (t.command != null && commandSummary(t) != null) RcType.mono10 else RcType.small11_5).copy(color = if (failed) Rc.coral else Rc.soft),
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false).shimmer(active),
                 )
@@ -121,5 +159,21 @@ fun ToolLine(t: Item.Tool, active: Boolean) {
                 if (!all && lines.size > shown.size) Text("Show all ${lines.size} lines", style = RcType.small11_5.copy(color = Rc.accentHi), modifier = Modifier.padding(top = 6.dp).clickable { all = true })
             }
         }
+    }
+}
+
+/** A folded run of tool steps: one quiet line; tap to show each step. */
+@Composable
+fun ToolGroupLine(g: ToolGroup, activeId: String?) {
+    var open by remember(g.id) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().animateContentSize().testTag("tool-group")) {
+        Row(
+            Modifier.fillMaxWidth().clickable(onClickLabel = if (open) "Hide steps" else "Show steps") { open = !open }.padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            RcIcon(if (open) R.drawable.ic_chev_up else R.drawable.ic_chev, tint = Rc.faint, size = 14.dp)
+            Text(g.summary(), style = RcType.small11_5, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (open) Column(Modifier.padding(start = 22.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) { g.tools.forEach { ToolLine(it, active = it.id == activeId) } }
     }
 }

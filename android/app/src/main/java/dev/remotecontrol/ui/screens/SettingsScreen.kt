@@ -221,7 +221,7 @@ fun SettingsScreen(
             Group {
                 GroupItem("Theme", trailing = { Value(appearance.theme.label()) }, onClick = { picker = "theme" })
                 GroupItem("Text size", divider = true, trailing = { Value(appearance.textSize.label()) }, onClick = { picker = "text" })
-                GroupItem("Code font size", divider = true, trailing = { Value("${appearance.codeSp}") }, onClick = { picker = "code" })
+                GroupItem("Code font size", divider = true, trailing = { Value(listOf("Small", "Default", "Large")[(appearance.codeSp - 10).coerceIn(0, 2)]) }, onClick = { picker = "code" })
                 GroupItem("Haptics", divider = true, trailing = { RcSwitch(appearance.haptics) { onAppearance(appearance.copy(haptics = it)) } })
             }
             SectionTitle("Coding tools")
@@ -271,7 +271,7 @@ fun SettingsScreen(
     when (picker) {
         "theme" -> Choices("Theme", ThemePref.entries.map { it.label() }, ThemePref.entries.indexOf(appearance.theme), { picker = null }) { onAppearance(appearance.copy(theme = ThemePref.entries[it])) }
         "text" -> Choices("Text size", TextSize.entries.map { it.label() }, TextSize.entries.indexOf(appearance.textSize), { picker = null }) { onAppearance(appearance.copy(textSize = TextSize.entries[it])) }
-        "code" -> Choices("Code font size", listOf("10", "11", "12"), appearance.codeSp - 10, { picker = null }) { onAppearance(appearance.copy(codeSp = 10 + it)) }
+        "code" -> Choices("Code font size", listOf("Small", "Default", "Large"), appearance.codeSp - 10, { picker = null }) { onAppearance(appearance.copy(codeSp = 10 + it)) }
         "ask" -> Choices("Ask before", ASK_LABELS.map { it.second }, ASK_LABELS.indexOfFirst { it.first == askDefault }, { picker = null }) { onAskDefault(ASK_LABELS[it].first) }
     }
     if (updateOpen) updateSheet { updateOpen = false; onUpdateClosed() }
@@ -292,7 +292,7 @@ private fun TextSize.label() = when (this) { TextSize.small -> "Small"; TextSize
 @Composable private fun Value(text: String) = Text(text, style = RcType.small11_5)
 
 @Composable private fun Caption(text: String) =
-    Text(text, style = RcType.small11_5.copy(color = Rc.faint), modifier = Modifier.padding(horizontal = Rc.gutter + 4.dp).padding(top = 7.dp))
+    Text(text, style = RcType.small11_5.copy(color = Rc.faint), modifier = Modifier.padding(horizontal = Rc.gutter + 4.dp).padding(top = 8.dp))
 
 @Composable
 private fun Choices(title: String, options: List<String>, selected: Int, onDismiss: () -> Unit, onPick: (Int) -> Unit) {

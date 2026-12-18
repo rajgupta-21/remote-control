@@ -185,4 +185,10 @@ class ReducerTest {
         st = reduce(st, f(Event.QuestionResolved("r1")))
         assertEquals(0, st.s1().questions.size)
     }
+
+    @Test fun toolKeepsTheShellCommandFromRawInput() {
+        var st = start()
+        st = reduce(st, f(acp("""{"sessionUpdate":"tool_call","toolCallId":"c1","title":"Run Command","kind":"execute","status":"in_progress","rawInput":{"command":"ls android/app"}}""")))
+        assertEquals("ls android/app", (st.s1().timeline.single() as Item.Tool).command)
+    }
 }

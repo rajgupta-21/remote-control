@@ -1,5 +1,8 @@
 package dev.remotecontrol.ui.components
 
+import org.junit.Assert.assertTrue
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
@@ -61,5 +64,24 @@ class ComponentsTest {
     @Test fun statusDotsRender() {
         rule.smallPhone { Column { SessionState.entries.forEach { StatusDot(it, Modifier.testTag("dot-$it")) } } }
         rule.onNodeWithTag("dot-working").assertIsDisplayed()
+    }
+
+    @Test fun iconButtonsAreAtLeast48dp() {
+        rule.smallPhone { IconBtn(dev.remotecontrol.R.drawable.ic_more, "More", {}, Modifier.testTag("ib")) }
+        val b = rule.onNodeWithTag("ib").getBoundsInRoot()
+        assertTrue(b.right - b.left >= 48.dp && b.bottom - b.top >= 48.dp)
+    }
+
+    @Test fun emptyStateOffersTheNextStep() {
+        var n = 0
+        rule.smallPhone { EmptyState("Nothing running", action = "Start a session", onAction = { n++ }) }
+        rule.onNodeWithText("Start a session").performClick()
+        assertEquals(1, n)
+    }
+
+    @Test fun statusDotCanSayWhatNeedsAttention() {
+        rule.smallPhone { Column { StatusDot(SessionState.needs_you, label = true); StatusDot(SessionState.error, label = true); StatusDot(SessionState.done, label = true) } }
+        rule.onNodeWithText("needs you").assertIsDisplayed()
+        rule.onNodeWithText("failed").assertIsDisplayed()
     }
 }

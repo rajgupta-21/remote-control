@@ -91,7 +91,8 @@ fun ChatTab(s: SessionUi, modifier: Modifier = Modifier, sendNow: ((queueId: Str
     }
     val last = s.timeline.lastOrNull()
     val lastKey = last?.let { it.id + ((it as? Item.AgentText)?.length ?: 0) }
-    val total = s.timeline.size + 1 // + the working-line slot
+    val rows = remember(s.timeline) { groupTools(s.timeline) }
+    val total = rows.size + 1 // + the working-line slot
     // Scroll to the very end (offset past the last item is clamped), so a long final message shows its end.
     LaunchedEffect(lastKey, total, follow, working) { if (follow && s.timeline.isNotEmpty()) list.scrollToItem(total - 1, Int.MAX_VALUE) }
 
@@ -100,8 +101,9 @@ fun ChatTab(s: SessionUi, modifier: Modifier = Modifier, sendNow: ((queueId: Str
     androidx.compose.runtime.CompositionLocalProvider(dev.remotecontrol.md.LocalPathOpener provides opener) {
     Box(modifier.fillMaxSize()) {
     LazyColumn(Modifier.fillMaxSize().testTag("chat-list"), state = list, contentPadding = PaddingValues(horizontal = Rc.gutter, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(s.timeline, key = { it.id }) { item ->
+        items(rows, key = { r -> if (r is ToolGroup) r.id else (r as Item).id }) { item ->
             when (item) {
+                is ToolGroup -> ToolGroupLine(item, s.activeToolId)
                 is Item.UserMsg -> UserBubble(item.text, item.attachments)
                 is Item.Queued -> QueuedBubble(
                     item.text,
@@ -130,6 +132,7 @@ fun ChatTab(s: SessionUi, modifier: Modifier = Modifier, sendNow: ((queueId: Str
                 is Item.Memory -> AiLine(memoryLine(item.items.size), onClick = { memoryOpen = item.items }, tag = "memory-line")
                 is Item.Limit -> AiLine(limitLine(item.resetsAt))
                 is Item.Failover -> AiLine(failoverLine(item.from, item.to), onClick = { onOpenSession(item.sessionId) }, tag = "failover-line")
+                else -> Unit
             }
         }
         item(key = "working") {
