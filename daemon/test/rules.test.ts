@@ -48,7 +48,7 @@ test('a stale version is refused instead of overwriting an edit made on the comp
   utimesSync(p, later, later);
   assert.throws(() => writeRules('global', cwd, 'two\n', first.mtime, home), { name: 'ConflictError' });
   assert.equal(readFileSync(p, 'utf8'), 'edited on the laptop\n');
-  assert.equal(readRules('global', cwd, home).mtime, statSync(p).mtimeMs);
+  assert.equal(readRules('global', cwd, home).mtime, Math.floor(statSync(p).mtimeMs));
 });
 
 test('a rule added from the phone goes under one heading, created once', () => {
