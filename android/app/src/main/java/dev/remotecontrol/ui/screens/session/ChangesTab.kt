@@ -44,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.unit.dp
 import dev.remotecontrol.R
+import androidx.compose.ui.platform.testTag
 import dev.remotecontrol.model.SessionUi
 import dev.remotecontrol.net.RcException
 import dev.remotecontrol.state.Store
@@ -66,8 +67,17 @@ fun groupByFolder(files: List<ChangeFile>): List<Pair<String, List<ChangeFile>>>
 }
 
 @Composable
-fun ChangesTab(s: SessionUi, onAsk: (String) -> Unit, onOpen: (String) -> Unit = {}, onSendReview: (String) -> Unit = {}) {
+fun ChangesTab(
+    s: SessionUi, onAsk: (String) -> Unit, onOpen: (String) -> Unit = {}, onSendReview: (String) -> Unit = {},
+    /** The branch row opens the full repository (Status · History · Branches · Stashes). */
+    onOpenRepository: () -> Unit = {},
+    loadStatus: suspend () -> dev.remotecontrol.model.RepoStatus = { Store.gitStatus(s.summary.id) },
+) {
     val id = s.summary.id
+    var repo by remember { mutableStateOf<dev.remotecontrol.model.RepoStatus?>(null) }
+    LaunchedEffect(id, s.lastSeq / 20) {
+        repo = try { loadStatus() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null } // no row when git can't answer
+    }
     var otherHere by remember { mutableStateOf(false) }
     var confirmDiscard by remember { mutableStateOf(false) }
     var priorPaths by remember { mutableStateOf<List<String>?>(null) }
@@ -84,6 +94,18 @@ fun ChangesTab(s: SessionUi, onAsk: (String) -> Unit, onOpen: (String) -> Unit =
     val done = mine.count { it.path in reviewed }
     Column(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 10.dp)) {
+            repo?.let { r ->
+                item {
+                    Group(Modifier.padding(bottom = 8.dp)) {
+                        dev.remotecontrol.ui.components.GroupItem(
+                            r.branch ?: "Repository", subtitle = dev.remotecontrol.ui.screens.session.git.branchLine(r),
+                            leading = { dev.remotecontrol.ui.components.RcIcon(R.drawable.ic_branch, tint = Rc.faint) },
+                            trailing = { dev.remotecontrol.ui.components.RcIcon(R.drawable.ic_right, tint = Rc.faint, size = 14.dp) },
+                            modifier = Modifier.testTag("repo-row"), onClick = onOpenRepository,
+                        )
+                    }
+                }
+            }
             item {
                 val add = shown.sumOf { it.added }; val rem = shown.sumOf { it.removed }
                 Row(Modifier.fillMaxWidth().padding(horizontal = Rc.gutter, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
