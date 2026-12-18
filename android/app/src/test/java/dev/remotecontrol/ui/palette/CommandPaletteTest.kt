@@ -39,7 +39,7 @@ class CommandPaletteTest {
         var got: PaletteAction? = null
         open("s1", onAction = { got = it })
         rule.onNodeWithTag("palette-input").performTextInput("git")
-        rule.onNodeWithText("Open Git").performClick()
+        rule.onNodeWithText("Open Git repository").performClick()
         assertEquals(PaletteAction.OpenTab("s1", "git"), got)
     }
 

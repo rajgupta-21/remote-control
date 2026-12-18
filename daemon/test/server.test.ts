@@ -314,7 +314,7 @@ test('hello advertises the new features; setLidTimeout accepts only the offered 
   const { srv, config } = await boot();
   const c = await connect(srv.port);
   const r = await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
-  assert.deepEqual([...r.machine.features].sort(), ['boardAi', 'boardShare', 'boards', 'lidTimeout', 'newSessionTitle', 'questions', 'recap', 'schedules', 'sendNow', 'update', 'webhooks', 'globalLists', 'knowledge', 'notes', 'memoryLine', 'contextMeter', 'failover', 'codeMap', 'containers'].sort());
+  assert.deepEqual([...r.machine.features].sort(), ['boardAi', 'boardShare', 'boards', 'lidTimeout', 'newSessionTitle', 'questions', 'recap', 'schedules', 'sendNow', 'update', 'webhooks', 'globalLists', 'knowledge', 'notes', 'memoryLine', 'contextMeter', 'failover', 'codeMap', 'containers', 'rules'].sort());
   assert.equal(r.machine.version.package, '0.1.0');
   assert.match(r.machine.version.commit, /^[0-9a-f]{7,40}$/);
   assert.equal((await c.req('setLidTimeout', { minutes: 30 })).ok, true);
@@ -322,6 +322,18 @@ test('hello advertises the new features; setLidTimeout accepts only the offered 
   assert.equal((await c.req('setLidTimeout', { minutes: 0 })).ok, true);
   assert.equal(config.lidTimeoutMin, undefined);
   assert.equal((await c.req('setLidTimeout', { minutes: 7 })).error.code, 'bad_request');
+  c.ws.terminate();
+  await srv.close();
+});
+
+test('rules requests are wired and refuse a bad project or memory name without touching files', async () => {
+  const { srv, config } = await boot();
+  const c = await connect(srv.port);
+  await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
+  assert.equal((await c.req('rulesList', { project: 'relative/dir' })).error?.code, 'bad_request');
+  assert.equal((await c.req('rulesRead', { scope: 'nope', project: '/' })).error?.code, 'bad_request');
+  assert.equal((await c.req('memoryDelete', { project: '/', file: '../x.md' })).error?.code, 'bad_request');
+  assert.equal((await c.req('rulesAdd', { project: '/', text: '  ' })).error?.code, 'bad_request');
   c.ws.terminate();
   await srv.close();
 });

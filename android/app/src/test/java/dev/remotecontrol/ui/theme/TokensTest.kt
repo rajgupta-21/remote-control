@@ -60,15 +60,26 @@ class TokensTest {
 
     @Test fun textAndCodeSizeScale() {
         Rc.textScale = TextSize.large.scale
-        assertEquals((13 * 1.12f).sp, RcType.body13.fontSize)
+        assertEquals((15 * 1.12f).sp, RcType.body13.fontSize)
         Rc.codeSp = 12
-        assertEquals(12.sp, RcType.mono11.fontSize)
+        assertEquals(13.5.sp, RcType.mono11.fontSize)
     }
 
     @Test fun layoutTokens() {
-        assertEquals(18.dp, Rc.gutter)
+        assertEquals(16.dp, Rc.gutter) // on the 4/8 grid (was 18)
         assertEquals(16.dp, Rc.groupRadius)
         assertEquals(12.dp, Rc.controlRadius)
         assertEquals(16.dp, Rc.icon)
+    }
+
+    @Test fun readableTypeScale() {
+        assertEquals(15f, RcType.body13.fontSize.value)
+        assertEquals(13f, RcType.small11_5.fontSize.value)
+        assertEquals(12f, RcType.nav10_5.fontSize.value)
+        assertEquals(12.5f, RcType.mono11.fontSize.value) // code size setting at its default (11) + 1.5
+    }
+
+    @Test fun spacingStepsAreOnTheFourGrid() {
+        assertEquals(listOf(4f, 8f, 12f, 16f, 24f), listOf(Rc.space.xs, Rc.space.s, Rc.space.m, Rc.space.l, Rc.space.xl).map { it.value })
     }
 }

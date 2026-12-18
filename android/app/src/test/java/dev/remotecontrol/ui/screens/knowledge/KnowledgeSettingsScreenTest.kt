@@ -78,7 +78,8 @@ class KnowledgeSettingsScreenTest {
         val src = FakeKnowledge(KSettings(enabled = true))
         show(src)
         waitForTag("kset-notes")
-        rule.onNodeWithTag("kset-notes").performClick()
+        rule.onNodeWithTag("kset-notes").performScrollTo().performClick()
+        rule.onNodeWithTag("kset-update").performScrollTo()
         rule.onNodeWithText("Daily").performClick()
         rule.onNodeWithTag("kset-memory").performScrollTo().performClick()
         rule.waitUntil(3_000) { src.calls.count { it.startsWith("set:") } == 3 }
@@ -162,18 +163,16 @@ class KnowledgeSettingsScreenTest {
     @Test fun settingsRowOnlyWithTheFeature() {
         var opened = 0
         rule.smallPhone {
-            SettingsScreen(state, NotifyPrefs(), Appearance(), AskBefore.risky, onPair = {}, onNavigate = {}, onNotify = {}, onAppearance = {}, onAskDefault = {}, onKnowledge = { opened++ })
+            SettingsScreen(state, NotifyPrefs(), Appearance(), AskBefore.risky, onPair = {}, onBack = {}, onNotify = {}, onAppearance = {}, onAskDefault = {}, onKnowledge = { opened++ })
         }
         rule.onNodeWithTag("knowledge-settings").performScrollTo().performClick()
         assertEquals(1, opened)
-        rule.onNodeWithTag("tab-Knowledge").assertExists()
     }
 
     @Test fun noSettingsRowForAnOlderComputer() {
         rule.smallPhone {
-            SettingsScreen(state.copy(machine = Machine("m", "mac")), NotifyPrefs(), Appearance(), AskBefore.risky, onPair = {}, onNavigate = {}, onNotify = {}, onAppearance = {}, onAskDefault = {})
+            SettingsScreen(state.copy(machine = Machine("m", "mac")), NotifyPrefs(), Appearance(), AskBefore.risky, onPair = {}, onBack = {}, onNotify = {}, onAppearance = {}, onAskDefault = {})
         }
         rule.onNodeWithTag("knowledge-settings").assertDoesNotExist()
-        rule.onNodeWithTag("tab-Knowledge").assertDoesNotExist()
     }
 }

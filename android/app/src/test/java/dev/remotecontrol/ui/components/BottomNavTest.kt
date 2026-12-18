@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -23,7 +24,7 @@ class BottomNavTest {
     @get:Rule val rule = createComposeRule()
 
     @Test fun tabsHaveEqualWidthsAndFullLabelsAtLargeFont() {
-        rule.smallPhone(fontScale = 1.3f) { BottomNav(Tab.Home, onSelect = {}, knowledge = true) }
+        rule.smallPhone(fontScale = 1.3f) { BottomNav(Tab.Home, onSelect = {}) }
         val widths = Tab.entries.map { t ->
             val b = rule.onNodeWithTag("tab-${t.name}").getBoundsInRoot()
             assertTrue("${t.label} tab is shorter than 48dp", b.bottom - b.top >= 48.dp)
@@ -40,11 +41,10 @@ class BottomNavTest {
         }
     }
 
-    @Test fun knowledgeTabOnlyWhenTheComputerHasIt() {
-        assertFalse(Tab.Knowledge in navTabs(knowledge = false))
-        assertTrue(navTabs(knowledge = true).let { it.indexOf(Tab.Knowledge) == it.indexOf(Tab.Design) + 1 && it.last() == Tab.Settings })
+    @Test fun fourFixedTabs() {
+        assertEquals(listOf("Home", "Sessions", "Library", "Computer"), Tab.entries.map { it.label })
         rule.smallPhone { BottomNav(Tab.Home, onSelect = {}) }
-        rule.onNodeWithTag("tab-Settings").assertExists()
-        rule.onNodeWithTag("tab-Knowledge").assertDoesNotExist()
+        rule.onNodeWithTag("tab-Library").assertExists()
+        rule.onNodeWithTag("tab-Settings").assertDoesNotExist()
     }
 }

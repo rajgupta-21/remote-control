@@ -83,6 +83,8 @@ sealed interface Item {
         val removed: Int? = null,
         val output: String? = null,
         val subAgent: String? = null,
+        /** The shell command of an `execute` tool (ACP `rawInput.command`), when the CLI sends it. */
+        val command: String? = null,
     ) : Item
 
     data class PlanItem(override val id: String, val entries: List<PlanEntry>) : Item

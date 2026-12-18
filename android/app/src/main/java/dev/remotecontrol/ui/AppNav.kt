@@ -57,7 +57,17 @@ object Routes {
     const val HOME = "home"
     const val SESSIONS = "sessions"
     const val DESIGN = "design"
+    /** Pushed from the Computer tab's gear (not a tab). */
     const val SETTINGS = "settings"
+    const val COMPUTER = "computer"
+    /** Library → Rules (feature `rules`): the list, one rules file's editor, one remembered thing. */
+    const val RULES = "rules"
+    const val RULES_EDIT = "rules/edit?scope={scope}&project={project}"
+    const val RULES_MEMORY = "rules/memory?project={project}&file={file}"
+    fun rulesEdit(scope: String, project: String) = "rules/edit?scope=${android.net.Uri.encode(scope)}&project=${android.net.Uri.encode(project)}"
+    fun rulesMemory(project: String, file: String) = "rules/memory?project=${android.net.Uri.encode(project)}&file=${android.net.Uri.encode(file)}"
+    /** Schedules, reached from the Computer tab and Home's next-run row. */
+    const val SCHEDULES = "schedules"
     const val SESSION = "session/{id}"
     const val PAIR = "pair"
     const val PAIR_MANUAL = "pair/manual"
@@ -68,7 +78,7 @@ object Routes {
     fun noteEdit(project: String, id: String?, title: String?) =
         "knowledge/edit?project=${android.net.Uri.encode(project)}" + (id?.let { "&id=${android.net.Uri.encode(it)}" } ?: "") + (title?.let { "&title=${android.net.Uri.encode(it)}" } ?: "")
     fun session(id: String) = "session/$id"
-    // Containers (feature `containers`): reached from Settings → Computer → Containers, not a bottom tab.
+    // Containers (feature `containers`): reached from the Computer tab, not a bottom tab.
     const val CONTAINERS = "containers"
     const val CONTAINER = "container/{id}"
     const val COMPOSE = "compose/{name}"
@@ -134,8 +144,6 @@ fun AppNav(startSession: String? = null) {
         if (hasNextRun && online && scheduleZone == null) scheduleZone = try { dev.remotecontrol.ui.screens.StoreSchedules.list().timeZone.ifBlank { null } }
             catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
     }
-    /** Home's next-run row opens Sessions on this segment. */
-    var sessionsTab by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(error) { if (error != null) { delay(3500); Store.errors.value = null } }
 
     // Wait for the saved computers before the first screen, so the picker decision is made once, with real data.
@@ -155,7 +163,16 @@ fun AppNav(startSession: String? = null) {
     val start = Routes.HOME
     val open: (String) -> Unit = { id -> scope.launch { nav.navigate(Routes.session(id)) } }
     val go: (Tab) -> Unit = { t ->
-        val r = when (t) { Tab.Home -> Routes.HOME; Tab.Sessions -> Routes.SESSIONS; Tab.Design -> Routes.DESIGN; Tab.Knowledge -> Routes.KNOWLEDGE; Tab.Settings -> Routes.SETTINGS }
+        val r = when (t) { Tab.Home -> Routes.HOME; Tab.Sessions -> Routes.SESSIONS; Tab.Library -> Routes.DESIGN; Tab.Computer -> Routes.COMPUTER }
+        nav.navigate(r) { popUpTo(Routes.HOME) { saveState = true }; launchSingleTop = true; restoreState = true }
+    }
+    /** Library's Boards ⇄ Knowledge switch: two routes under one tab, each keeping its scroll and state. */
+    val librarySection: (dev.remotecontrol.ui.screens.LibrarySection) -> Unit = { sec ->
+        val r = when (sec) {
+            dev.remotecontrol.ui.screens.LibrarySection.Knowledge -> Routes.KNOWLEDGE
+            dev.remotecontrol.ui.screens.LibrarySection.Rules -> Routes.RULES
+            dev.remotecontrol.ui.screens.LibrarySection.Boards -> Routes.DESIGN
+        }
         nav.navigate(r) { popUpTo(Routes.HOME) { saveState = true }; launchSingleTop = true; restoreState = true }
     }
     // Knowledge note actions: open the chat (live, or resume the saved one), a file in a session's Files tab, a design,
@@ -174,7 +191,7 @@ fun AppNav(startSession: String? = null) {
         openDesign = { n ->
             val cwd = n.cwd ?: n.id.substringAfter(':').substringBefore('#')
             designOpen = dev.remotecontrol.ui.screens.design.DesignOpen(cwd, n.artifactId, n.boardId, n.label)
-            go(Tab.Design)
+            go(Tab.Library)
         },
         ask = { n, prompt ->
             askProject = n.cwd; askTask = prompt
@@ -202,7 +219,9 @@ fun AppNav(startSession: String? = null) {
             ) {
                 composable(Routes.HOME) { HomeScreen(state, pickedProject ?: lastProject, lastTool, onOpen = open, onNewSession = { if (state.conn is Conn.Unpaired) connect() else sheet = true }, onNavigate = go, onSearch = { palette = "" },
                     recap = recapItems, onDismissRecap = { Store.recap.dismiss() }, scheduleTimeZone = scheduleZone,
-                    onOpenSchedules = { sessionsTab = dev.remotecontrol.ui.screens.SCHEDULES_TAB; go(Tab.Sessions) }) }
+                    onOpenSchedules = { nav.navigate(Routes.SCHEDULES) },
+                    nickname = computers.firstOrNull { it.pairing.id == active?.id }?.nickname,
+                    onRename = active?.id?.let { id -> { name: String? -> Store.launch { Store.renameComputer(id, name) } } }) }
                 composable(Routes.CONTAINERS) {
                     dev.remotecontrol.ui.screens.containers.ContainersScreen(state, onBack = { nav.popBackStack() },
                         onOpenContainer = { nav.navigate(Routes.container(it)) }, onOpenProject = { nav.navigate(Routes.compose(it)) },
@@ -219,11 +238,11 @@ fun AppNav(startSession: String? = null) {
                 }
                 composable(Routes.TERMINAL) { e -> dev.remotecontrol.ui.screens.containers.TerminalScreen(e.arguments?.getString("id") ?: "", onBack = { nav.popBackStack() }) }
                 composable(Routes.DESIGN) { dev.remotecontrol.ui.screens.design.DesignScreen(state, pickedProject ?: lastProject, onNavigate = go, onOpenSession = open,
-                    openRequest = designOpen, onOpenRequestDone = { designOpen = null }) }
+                    openRequest = designOpen, onOpenRequestDone = { designOpen = null }, onSection = librarySection) }
                 composable(Routes.KNOWLEDGE) {
                     dev.remotecontrol.ui.screens.knowledge.KnowledgeScreen(state, onNavigate = go, onOpenSettings = { nav.navigate(Routes.KNOWLEDGE_SETTINGS) }, actions = noteActions,
                         openNote = knowledgeOpen, onOpenNoteDone = { knowledgeOpen = null },
-                        onEditNote = { project, id, title -> nav.navigate(Routes.noteEdit(project, id, title)) })
+                        onEditNote = { project, id, title -> nav.navigate(Routes.noteEdit(project, id, title)) }, onSection = librarySection)
                 }
                 composable(
                     Routes.NOTE_EDIT,
@@ -236,17 +255,49 @@ fun AppNav(startSession: String? = null) {
                         onDone = { saved -> if (saved != null) knowledgeOpen = saved; nav.popBackStack() },
                     )
                 }
-                composable(Routes.KNOWLEDGE_SETTINGS) { dev.remotecontrol.ui.screens.knowledge.KnowledgeSettingsScreen(state, onBack = { if (!nav.popBackStack()) go(Tab.Settings) }) }
+                composable(Routes.KNOWLEDGE_SETTINGS) { dev.remotecontrol.ui.screens.knowledge.KnowledgeSettingsScreen(state, onBack = { if (!nav.popBackStack()) go(Tab.Computer) }) }
                 composable(Routes.SESSIONS) { SessionsScreen(state, onOpen = open, onNew = { if (state.conn is Conn.Unpaired) connect() else sheet = true }, onNavigate = go,
                     board = sessionsBoard, onBoardChange = { on -> Store.launch { Store.prefs.setSessionsBoard(on) } },
-                    requestedTab = sessionsTab, onTabRequestDone = { sessionsTab = null }) }
+                ) }
+                composable(Routes.RULES) {
+                    dev.remotecontrol.ui.screens.rules.RulesScreen(state, pickedProject ?: lastProject, onNavigate = go, onSection = librarySection,
+                        onOpenRules = { scope, project -> nav.navigate(Routes.rulesEdit(scope, project)) },
+                        onOpenMemory = { project, file -> nav.navigate(Routes.rulesMemory(project, file)) })
+                }
+                composable(Routes.RULES_EDIT, arguments = listOf("scope", "project").map { k -> androidx.navigation.navArgument(k) { type = androidx.navigation.NavType.StringType; defaultValue = "" } }) { e ->
+                    val tools = state.machine?.clis.orEmpty().filter { it.installed }.map { it.name }
+                    dev.remotecontrol.ui.screens.rules.RuleEditorScreen(e.arguments?.getString("scope") ?: "global", e.arguments?.getString("project") ?: "",
+                        dev.remotecontrol.rules.StoreRules, followedBy = tools, onBack = { nav.popBackStack() })
+                }
+                composable(Routes.RULES_MEMORY, arguments = listOf("project", "file").map { k -> androidx.navigation.navArgument(k) { type = androidx.navigation.NavType.StringType; defaultValue = "" } }) { e ->
+                    dev.remotecontrol.ui.screens.rules.MemoryScreen(e.arguments?.getString("project") ?: "", e.arguments?.getString("file") ?: "",
+                        dev.remotecontrol.rules.StoreRules, onBack = { nav.popBackStack() })
+                }
+                composable(Routes.COMPUTER) {
+                    dev.remotecontrol.ui.screens.ComputerScreen(
+                        state, onNavigate = go,
+                        onSettings = { nav.navigate(Routes.SETTINGS) },
+                        onContainers = { nav.navigate(Routes.CONTAINERS) },
+                        onSchedules = { nav.navigate(Routes.SCHEDULES) },
+                        onPair = { nav.navigate(Routes.PAIR) },
+                        onSwitchComputer = { if (computers.isEmpty()) nav.navigate(Routes.PAIR) else picker = true },
+                        nickname = computers.firstOrNull { it.pairing.id == active?.id }?.nickname,
+                        scheduleTimeZone = scheduleZone,
+                    )
+                }
+                composable(Routes.SCHEDULES) {
+                    dev.remotecontrol.ui.components.RcScreen(header = { dev.remotecontrol.ui.components.TopBar("Schedules", onBack = { nav.popBackStack() }) }) {
+                        dev.remotecontrol.ui.screens.SchedulesPane(state.machine?.clis.orEmpty(), open,
+                            webhooks = state.machine?.has(dev.remotecontrol.model.Feature.WEBHOOKS) == true, tunnelUrl = state.machine?.tunnel?.url)
+                    }
+                }
                 composable(Routes.SETTINGS) {
                     val notify by Store.prefs.notify.collectAsState(initial = dev.remotecontrol.model.NotifyPrefs())
                     val voiceSettings by Store.prefs.voice.collectAsState(initial = dev.remotecontrol.voice.VoiceSettings())
                     val look by Store.prefs.appearance.collectAsState(initial = dev.remotecontrol.data.Appearance())
                     SettingsScreen(
                         state, notify, look, askDefault,
-                        onPair = { nav.navigate(Routes.PAIR) }, onNavigate = go,
+                        onPair = { nav.navigate(Routes.PAIR) }, onBack = { nav.popBackStack() },
                         onNotify = { n -> Store.launch { Store.prefs.setNotify(n) } },
                         onAppearance = { a -> Store.launch { Store.prefs.setTheme(a.theme); Store.prefs.setTextSize(a.textSize); Store.prefs.setCodeSize(a.codeSp); Store.prefs.setHaptics(a.haptics) } },
                         onAskDefault = { v -> Store.launch { Store.prefs.setAskBefore(v.name) } },
@@ -256,7 +307,6 @@ fun AppNav(startSession: String? = null) {
                         onSwitch = { id -> Store.launch { Store.choose(id) } },
                         onForget = { id -> Store.launch { Store.forget(id) } },
                         onKnowledge = { nav.navigate(Routes.KNOWLEDGE_SETTINGS) },
-                        onContainers = { nav.navigate(Routes.CONTAINERS) },
                     )
                 }
                 composable(Routes.SESSION) { e -> SessionScreen(state, e.arguments?.getString("id") ?: "", onBack = { nav.popBackStack() }, onSearch = { palette = it },
@@ -286,7 +336,7 @@ fun AppNav(startSession: String? = null) {
                 when (a) {
                     dev.remotecontrol.ui.palette.PaletteAction.NewSession -> sheet = true
                     dev.remotecontrol.ui.palette.PaletteAction.Sessions -> go(Tab.Sessions)
-                    dev.remotecontrol.ui.palette.PaletteAction.Settings -> go(Tab.Settings)
+                    dev.remotecontrol.ui.palette.PaletteAction.Settings -> nav.navigate(Routes.SETTINGS)
                     is dev.remotecontrol.ui.palette.PaletteAction.OpenSession -> when {
                         a.id == from -> Unit
                         a.id in state.sessions || a.savedId == null -> open(a.id)

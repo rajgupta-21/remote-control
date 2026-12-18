@@ -94,6 +94,8 @@ internal val WIDTHS = listOf("Fit" to 0, "Phone" to 390, "Tablet" to 768, "Lapto
 @Composable
 fun DesignScreen(
     state: AppState, lastProject: String?, onNavigate: (Tab) -> Unit, onOpenSession: (String) -> Unit,
+    /** Library → Knowledge. */
+    onSection: (dev.remotecontrol.ui.screens.LibrarySection) -> Unit = {},
     boardsSource: dev.remotecontrol.ui.screens.board.BoardsSource? = null,
     /** Open this design or board on arrival (from a knowledge note); [onOpenRequestDone] clears it. */
     openRequest: DesignOpen? = null,
@@ -164,10 +166,12 @@ fun DesignScreen(
         header = {
             Column(Modifier.padding(horizontal = Rc.gutter).padding(top = 8.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Design", style = RcType.title22, modifier = Modifier.weight(1f))
+                    Text("Library", style = RcType.title22, modifier = Modifier.weight(1f))
                     if (showBoards) IconBtn(R.drawable.ic_plus, "New board", { if (cwd != null && online) creatingBoard = true else if (!online) Store.errors.value = "Connect a computer to make a board" }, Modifier.testTag("new-board"))
                     else IconBtn(R.drawable.ic_plus, "New design", { if (cwd != null && online) creating = true else if (!online) Store.errors.value = "Connect a computer to design" })
                 }
+                dev.remotecontrol.ui.screens.LibrarySections(dev.remotecontrol.ui.screens.LibrarySection.Boards,
+                    dev.remotecontrol.ui.screens.librarySections(state.machine), onSection)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (canListAll) Chip("All projects", selected = all, modifier = Modifier.testTag("design-all")) { allPicked = true }
                     projects.forEach { p -> Chip(File(p).name, icon = R.drawable.ic_folder, selected = !all && p == cwd) { cwd = p; allPicked = false } }
@@ -177,7 +181,7 @@ fun DesignScreen(
                 if (hasBoards) Box(Modifier.testTag("design-switch")) { Segmented(listOf("Designs", "Boards"), section) { section = it } }
             }
         },
-        bottom = { BottomNav(Tab.Design, onNavigate, knowledge = state.machine?.has(dev.remotecontrol.model.Feature.KNOWLEDGE) == true) },
+        bottom = { BottomNav(Tab.Library, onNavigate) },
     ) {
         if (showBoards) {
             dev.remotecontrol.ui.screens.board.BoardsPane(

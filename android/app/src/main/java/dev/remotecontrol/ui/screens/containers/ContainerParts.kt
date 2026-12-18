@@ -184,7 +184,7 @@ fun JobCard(job: ContainerJob, onDismiss: (() -> Unit)? = null) {
                 Text(it, style = RcType.mono10.copy(color = Rc.soft), maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
-        if (!job.running && onDismiss != null) Text("OK", style = RcType.tiny11.copy(color = fg), modifier = Modifier.clickable(onClick = onDismiss).padding(6.dp))
+        if (!job.running && onDismiss != null) Text("Dismiss", style = RcType.tiny11.copy(color = fg), modifier = Modifier.clickable(onClick = onDismiss).padding(6.dp))
     }
 }
 

@@ -97,17 +97,27 @@ class SchedulesScreenTest {
 
     // ---- where it lives ----
 
-    @Test fun sessionsTabHidesSchedulesWithoutTheFeature() {
-        rule.smallPhone { SessionsScreen(AppState(machine = Machine("m", "mac")), onOpen = {}, onNew = {}, onNavigate = {}, schedules = FakeSchedules(listed)) }
-        rule.onNodeWithText("Worktrees").assertIsDisplayed()
-        rule.onAllNodesWithText("Schedules").assertCountEquals(0)
+    @Test fun scheduledFilterOnlyWithTheFeature() {
+        rule.smallPhone { SessionsScreen(AppState(machine = Machine("m", "mac")), onOpen = {}, onNew = {}, onNavigate = {}) }
+        rule.onNodeWithTag("filter-Worktrees").assertIsDisplayed()
+        rule.onAllNodesWithTag("filter-Scheduled").assertCountEquals(0)
     }
 
-    @Test fun sessionsTabShowsSchedulesWithTheFeature() {
-        rule.smallPhone { SessionsScreen(AppState(machine = Machine("m", "mac", features = listOf(Feature.SCHEDULES))), onOpen = {}, onNew = {}, onNavigate = {}, schedules = FakeSchedules(listed)) }
-        rule.onNodeWithText("Schedules").performClick()
-        waitForText("Nightly tests")
-        rule.onNodeWithText("Every day at 02:00").assertIsDisplayed()
+    @Test fun scheduledFilterListsSessionsASchedulesStarted() {
+        val ran = SessionSummary("a", "Run of nightly", "/p/shop", "shop", cli = "claude", state = SessionState.done, createdAt = "x", updatedAt = "2026-12-18T10:00:00Z",
+            schedule = ScheduleTag("s1", "Nightly tests", "r1"))
+        val plain = SessionSummary("b", "Plain one", "/p/shop", "shop", cli = "claude", state = SessionState.idle, createdAt = "x", updatedAt = "2026-12-18T11:00:00Z")
+        rule.smallPhone { SessionsScreen(AppState(machine = Machine("m", "mac", features = listOf(Feature.SCHEDULES)), sessions = mapOf("a" to SessionUi(ran), "b" to SessionUi(plain))), onOpen = {}, onNew = {}, onNavigate = {}) }
+        rule.onNodeWithTag("filter-Scheduled").performClick()
+        rule.onNodeWithText("Run of nightly").assertIsDisplayed()
+        rule.onNodeWithText("Plain one").assertDoesNotExist()
+    }
+
+    @Test fun scheduledSessionsNewestFirst() {
+        fun s(id: String, at: String, tag: Boolean) = SessionSummary(id, id, "/p", "p", cli = "claude", state = SessionState.done, createdAt = "x", updatedAt = at,
+            schedule = if (tag) ScheduleTag("s1", "N", "r") else null)
+        val out = scheduledSessions(listOf(s("a", "2026-12-18T09:00:00Z", false), s("b", "2026-12-18T10:00:00Z", true), s("c", "2026-12-18T11:00:00Z", true)))
+        assertEquals(listOf("c", "b"), out.map { it.id })
     }
 
     @Test fun sessionRowsShowTheirScheduleTag() {

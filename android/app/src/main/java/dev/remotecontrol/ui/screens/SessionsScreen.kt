@@ -1,5 +1,8 @@
 package dev.remotecontrol.ui.screens
 
+import dev.remotecontrol.ui.components.Chip
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,6 +46,7 @@ import dev.remotecontrol.ui.components.RcScreen
 import dev.remotecontrol.ui.components.SectionTitle
 import dev.remotecontrol.ui.components.Segmented
 import dev.remotecontrol.ui.components.StatusDot
+import dev.remotecontrol.ui.components.StatusWord
 import dev.remotecontrol.ui.components.Tab
 import dev.remotecontrol.ui.sessionMeta
 import dev.remotecontrol.ui.theme.Rc
@@ -54,24 +58,19 @@ import kotlinx.coroutines.launch
 @Composable
 fun SessionsScreen(
     state: AppState, onOpen: (String) -> Unit, onNew: () -> Unit, onNavigate: (Tab) -> Unit, worktrees: WorktreeSource = StoreWorktrees,
-    schedules: SchedulesSource = StoreSchedules,
     /** Active segment shown as a board (columns) instead of a list; remembered in Prefs by the caller. */
     board: Boolean = false,
     onBoardChange: (Boolean) -> Unit = {},
-    /** Open this segment once (Home's "Next scheduled run" opens Schedules), then [onTabRequestDone]. */
-    requestedTab: Int? = null,
-    onTabRequestDone: () -> Unit = {},
 ) {
     var kept by remember { mutableStateOf<List<dev.remotecontrol.model.KeptWorktree>>(emptyList()) }
     var finishing by remember { mutableStateOf<dev.remotecontrol.model.KeptWorktree?>(null) }
     var reload by remember { mutableIntStateOf(0) }
     var tabSaved by rememberSaveable { mutableIntStateOf(0) }
-    /** Schedules is the 4th segment, only on computers that have them (an old daemon shows the first three). */
+    /** The Scheduled filter only on computers that run schedules (an old daemon shows the first three). */
     val hasSchedules = state.machine?.has(dev.remotecontrol.model.Feature.SCHEDULES) == true
-    val tab = if (tabSaved == SCHEDULES_TAB && !hasSchedules) 0 else tabSaved
-    var schedulesReload by remember { mutableIntStateOf(0) }
+    val filters = SessionFilter.entries.filter { it != SessionFilter.Scheduled || hasSchedules }
+    val tab = if (tabSaved >= filters.size) 0 else tabSaved
     var query by rememberSaveable { mutableStateOf("") }
-    LaunchedEffect(requestedTab) { if (requestedTab != null) { tabSaved = requestedTab; onTabRequestDone() } }
     LaunchedEffect(tab) { if (tab == 1) Store.launch { Store.listSaved() } }
     LaunchedEffect(tab, reload) { if (tab == 2) kept = runCatching { worktrees.list() }.getOrDefault(kept) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -94,9 +93,9 @@ fun SessionsScreen(
     val boardSessions = state.sessions.values.map { it.summary }.filter { match(it.title, it.project) }
 
     RcScreen(
-        onRefresh = { if (tab == SCHEDULES_TAB) schedulesReload++ else { runCatching { Store.listSaved() }; if (tab == 2) kept = runCatching { worktrees.list() }.getOrDefault(kept) } },
+        onRefresh = { runCatching { Store.listSaved() }; if (tab == 2) kept = runCatching { worktrees.list() }.getOrDefault(kept) },
         header = {
-            Column(Modifier.padding(horizontal = Rc.gutter).padding(top = 8.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.padding(horizontal = Rc.gutter).padding(top = 8.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Sessions", style = RcType.title22, modifier = Modifier.weight(1f))
                     if (tab == 0) IconBtn(if (board) R.drawable.ic_list else R.drawable.ic_kanban, if (board) "Show as list" else "Show as board",
@@ -104,7 +103,7 @@ fun SessionsScreen(
                     IconBtn(R.drawable.ic_plus, "New session", onNew)
                 }
                 Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Rc.raised).padding(horizontal = 12.dp, vertical = 10.dp),
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Rc.raised).padding(horizontal = 12.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     RcIcon(R.drawable.ic_search, tint = Rc.faint, size = 14.dp)
@@ -114,18 +113,39 @@ fun SessionsScreen(
                             modifier = Modifier.fillMaxWidth().testTag("sessions-search"))
                     }
                 }
-                Segmented(listOf("Active ${live.size}".trim(), "All", "Worktrees") + (if (hasSchedules) listOf("Schedules") else emptyList()), tab, Modifier.testTag("sessions-tabs")) { tabSaved = it }
+                Row(Modifier.horizontalScroll(rememberScrollState()).testTag("sessions-filters"), horizontalArrangement = Arrangement.spacedBy(Rc.space.s)) {
+                    filters.forEachIndexed { i, f ->
+                        val label = when (f) { SessionFilter.Active -> "Active ${live.size}"; else -> f.label }
+                        Chip(label, Modifier.testTag("filter-${f.name}"), selected = i == tab) { tabSaved = i }
+                    }
+                }
             }
         },
-        bottom = { BottomNav(Tab.Sessions, onNavigate, knowledge = state.machine?.has(dev.remotecontrol.model.Feature.KNOWLEDGE) == true) },
+        bottom = { BottomNav(Tab.Sessions, onNavigate) },
     ) {
         if (tab == 1) { AllSessionsPane(query, onOpen); return@RcScreen }
         if (tab == 0 && board) { SessionBoard(boardSessions, onOpen); return@RcScreen }
-        if (tab == SCHEDULES_TAB) { SchedulesPane(state.machine?.clis.orEmpty(), onOpen, schedules, schedulesReload,
-            webhooks = state.machine?.has(dev.remotecontrol.model.Feature.WEBHOOKS) == true, tunnelUrl = state.machine?.tunnel?.url); return@RcScreen }
+        if (filters.getOrNull(tab) == SessionFilter.Scheduled) {
+            val ran = scheduledSessions(state.sessions.values.map { it.summary }.filter { match(it.title, it.project) })
+            LazyColumn(Modifier.fillMaxSize()) {
+                if (ran.isEmpty()) item { EmptyState(if (q.isEmpty()) "No sessions started by a schedule yet." else "Nothing matches “$q”.") }
+                ran.groupBy { it.project }.forEach { (project, list) ->
+                    item { SectionTitle(project) }
+                    item {
+                        Group {
+                            list.forEachIndexed { i, s ->
+                                GroupItem(s.title, subtitle = sessionMeta(s), divider = i > 0, leading = { StatusDot(s.state) },
+                                    trailing = { s.schedule?.let { ScheduleTagChip(it.name) }; StatusWord(s.state) }, onClick = { onOpen(s.id) })
+                            }
+                        }
+                    }
+                }
+            }
+            return@RcScreen
+        }
         LazyColumn(Modifier.fillMaxSize()) {
             if (tab == 0) {
-                if (live.isEmpty()) item { EmptyState(if (q.isEmpty()) "No active sessions. Start one with +." else "Nothing matches “$q”.") }
+                if (live.isEmpty()) item { if (q.isEmpty()) EmptyState("Nothing running right now.", action = "Start a session", onAction = onNew) else EmptyState("Nothing matches “$q”.") }
                 live.groupBy { it.project }.forEach { (project, list) ->
                     item { SectionTitle(project) }
                     item {
@@ -134,7 +154,7 @@ fun SessionsScreen(
                                 GroupItem(s.title, subtitle = sessionMeta(s), divider = i > 0, leading = { StatusDot(s.state) },
                                     trailing = {
                                         s.schedule?.let { ScheduleTagChip(it.name) }
-                                        if (s.state == SessionState.needs_you) Text("Review", style = RcType.tiny11.copy(color = Rc.accentHi))
+                                        StatusWord(s.state)
                                     },
                                     onClick = { onOpen(s.id) })
                             }
@@ -149,7 +169,7 @@ fun SessionsScreen(
                     Group {
                         wtSessions.forEachIndexed { i, s ->
                             val w = s.worktree!!
-                            GroupItem(s.title, subtitle = "${w.branch} · from ${w.base} · ${s.project}", divider = i > 0, leading = { StatusDot(s.state) }, onClick = { onOpen(s.id) })
+                            GroupItem(s.title, subtitle = "${w.branch} · from ${w.base} · ${s.project}", divider = i > 0, leading = { StatusDot(s.state) }, trailing = { StatusWord(s.state) }, onClick = { onOpen(s.id) })
                         }
                     }
                 }
@@ -200,15 +220,19 @@ fun SessionsScreen(
     }
 }
 
-/** Index of the Schedules segment (for [SessionsScreen]'s requestedTab). */
-const val SCHEDULES_TAB = 3
+/** The Sessions filter chips (board screen 3). Schedules themselves are managed from the Computer tab. */
+enum class SessionFilter(val label: String) { Active("Active"), All("All"), Worktrees("Worktrees"), Scheduled("Scheduled") }
+
+/** Sessions a schedule started, newest first. */
+fun scheduledSessions(all: Collection<dev.remotecontrol.model.SessionSummary>): List<dev.remotecontrol.model.SessionSummary> =
+    all.filter { it.schedule != null }.sortedByDescending { it.updatedAt }
 
 /** Small tag on a session started by a schedule. */
 @Composable
 fun ScheduleTagChip(name: String) {
     Row(
-        Modifier.testTag("schedule-tag").clip(RoundedCornerShape(999.dp)).background(Rc.raised2).padding(horizontal = 7.dp, vertical = 3.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp),
+        Modifier.testTag("schedule-tag").clip(RoundedCornerShape(999.dp)).background(Rc.raised2).padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         RcIcon(R.drawable.ic_clock, tint = Rc.soft, size = 10.dp)
         Text(name, style = RcType.tiny11.copy(color = Rc.soft), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,

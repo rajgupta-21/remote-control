@@ -60,15 +60,27 @@ fun sessionSubtitle(s: SessionSummary, clis: List<CliInfo>): String {
     return listOfNotNull(s.project, s.branch, tool).joinToString(" · ")
 }
 
-/** The session's tab strip. Sub-agents are not a tab: they appear in the chat and open from there. */
+/** The session's tab strip: Chat · Changes · Files. Sub-agents open from the chat; Preview, Terminal and the repository from the header. */
 fun sessionTabs(u: SessionUi): List<TabSpec> = listOf(
     TabSpec("chat", "Chat"),
     TabSpec("changes", "Changes", count = u.changes.count { it.fromSession }),
-    TabSpec("git", "Git"),
-    TabSpec("preview", "Preview"),
-    TabSpec("terminal", "Terminal"),
     TabSpec("files", "Files"),
 )
+
+/** Tools that open full-screen on top of a tab and close back to it. */
+enum class SessionTool(val title: String) { Preview("Preview"), Terminal("Terminal"), Repository("Repository") }
+
+/**
+ * Where an older tab key lands now (saved `lastTab`, palette "Open …", Home's preview row): the tab to show and the
+ * tool to open over it. Unknown keys fall back to the chat.
+ */
+fun routeTab(key: String): Pair<String, SessionTool?> = when (key) {
+    "chat", "changes", "files" -> key to null
+    "preview" -> "chat" to SessionTool.Preview
+    "terminal" -> "chat" to SessionTool.Terminal
+    "git" -> "changes" to SessionTool.Repository
+    else -> "chat" to null
+}
 
 /** Short name of the agent for copy like "Tell Claude what to do instead". */
 fun agentName(cli: String): String = when (cli) { "claude" -> "Claude"; "kiro" -> "kiro"; else -> "the agent" }
@@ -84,7 +96,7 @@ fun SessionScreen(
         RcScreen(header = { TopBar("Session", onBack = onBack) }) {
             dev.remotecontrol.ui.components.ErrorState(
                 "Session not found",
-                "This session is no longer on your computer — it ended, or the computer restarted. Past sessions can be resumed from Sessions → History.",
+                "This session is no longer on your computer — it ended, or the computer restarted. Past sessions can be resumed from Sessions → All.",
                 icon = dev.remotecontrol.R.drawable.ic_history,
                 primary = dev.remotecontrol.ui.components.ErrorAction("Back to sessions", onBack),
             )
@@ -99,7 +111,9 @@ fun SessionScreen(
         if (lastFailover != null && lastFailover.id != failoverAtOpen && s.caughtUp && state.sessions.containsKey(lastFailover.sessionId)) onSwitch(lastFailover.sessionId)
     }
     val contextMeter = state.machine?.has(dev.remotecontrol.model.Feature.CONTEXT_METER) == true
-    var tab by rememberSaveable(id) { mutableStateOf(Store.lastTab[id] ?: "chat") }
+    val opening = remember(id) { routeTab(Store.lastTab[id] ?: "chat") }
+    var tab by rememberSaveable(id) { mutableStateOf(opening.first) }
+    var tool by rememberSaveable(id) { mutableStateOf(opening.second) }
     androidx.compose.runtime.SideEffect { Store.lastTab[id] = tab }
     var switching by remember { mutableStateOf(false) }
     if (switching) dev.remotecontrol.ui.screens.SessionSwitcherSheet(id, onPick = { switching = false; onSwitch(it) }, onDismiss = { switching = false })
@@ -159,13 +173,13 @@ fun SessionScreen(
     LaunchedEffect(id) {
         Store.paletteRequest.collect { a ->
             when (a) {
-                is dev.remotecontrol.ui.palette.PaletteAction.OpenTab -> if (a.sessionId == id) { diffAt = null; fileAt = null; commitAt = null; agentAt = null; tab = a.tab; Store.paletteRequest.value = null }
+                is dev.remotecontrol.ui.palette.PaletteAction.OpenTab -> if (a.sessionId == id) { diffAt = null; fileAt = null; commitAt = null; agentAt = null; routeTab(a.tab).let { (t, tl) -> tab = t; tool = tl }; Store.paletteRequest.value = null }
                 is dev.remotecontrol.ui.palette.PaletteAction.OpenFile -> if (a.sessionId == id) { fileAt = a.path; fileLine = null; Store.paletteRequest.value = null }
                 else -> Unit
             }
         }
     }
-    val toChat: (String) -> Unit = { text -> draft = text; diffAt = null; fileAt = null; tab = "chat" }
+    val toChat: (String) -> Unit = { text -> draft = text; diffAt = null; fileAt = null; tool = null; tab = "chat" }
     val mention: (String) -> Unit = { ref -> draft = (draft.trimEnd() + " @" + ref + " ").trimStart(); fileAt = null; tab = "chat" }
     val dock: (@Composable () -> Unit)? = when {
         s.pending.isNotEmpty() -> ({
@@ -201,6 +215,25 @@ fun SessionScreen(
         FileViewScreen(id, path, fileLine, onClose = { fileAt = null }, onAsk = toChat, onAttach = mention, dock = dock)
         return
     }
+    // Preview, Terminal and the full repository: full screen over the tab they were opened from; Back returns to it.
+    tool?.let { t ->
+        androidx.activity.compose.BackHandler { tool = null }
+        RcScreen(header = { TopBar(t.title, subtitle = sum.title, onBack = { tool = null }) }, bottom = { dock?.invoke() }) {
+            Box(Modifier.fillMaxSize().testTag("tool-${t.name.lowercase()}")) {
+                when (t) {
+                    SessionTool.Preview -> dev.remotecontrol.ui.screens.session.preview.PreviewTab(id, agentName(sum.cli), state.machine?.devServers.orEmpty(), onAsk = toChat,
+                        onScreenshot = { pv, att -> outgoing += pv to att; tool = null; tab = "chat" },
+                        boardCwd = sum.cwd.takeIf { state.machine?.has(dev.remotecontrol.model.Feature.BOARDS) == true })
+                    SessionTool.Terminal -> dev.remotecontrol.ui.screens.session.term.TerminalTab(id, onAsk = toChat, onOpenFile = { p, n -> fileAt = p; fileLine = n })
+                    SessionTool.Repository -> {
+                        val uri = androidx.compose.ui.platform.LocalUriHandler.current
+                        dev.remotecontrol.ui.screens.session.git.GitTab(id, agentName(sum.cli), onOpenDiff = { diffAt = it }, onAsk = toChat, onOpenCommit = { commitAt = it }, onOpenUrl = { runCatching { uri.openUri(it) } })
+                    }
+                }
+            }
+        }
+        return
+    }
 
     RcScreen(
         maxBottomFraction = if (s.pending.isNotEmpty() || s.questions.isNotEmpty()) APPROVAL_BOTTOM_FRACTION else 0.45f,
@@ -210,6 +243,8 @@ fun SessionScreen(
                     if (contextMeter) s.context?.let { c -> ContextMeter(c.fraction) }
                     if (canAddToGraph) IconBtn(R.drawable.ic_graph, "Add chat to knowledge graph", { addingToGraph = true },
                         Modifier.testTag("add-to-graph"), tint = if (addingToGraph) Rc.accent else Rc.soft)
+                    IconBtn(R.drawable.ic_globe, "Preview", { tool = SessionTool.Preview }, Modifier.testTag("open-preview"))
+                    IconBtn(R.drawable.ic_term, "Terminal", { tool = SessionTool.Terminal }, Modifier.testTag("open-terminal"))
                     IconBtn(R.drawable.ic_search, "Search", { onSearch(id) })
                     Box {
                         IconBtn(R.drawable.ic_more, "More", { menu = true })
@@ -257,14 +292,8 @@ fun SessionScreen(
                 "changes" -> ChangesTab(
                     s, onAsk = { text -> draft = text; tab = "chat" }, onOpen = { diffAt = it },
                     onSendReview = { text -> tab = "chat"; Store.launch { Store.prompt(id, text); Store.clearComments(id) } },
+                    onOpenRepository = { tool = SessionTool.Repository },
                 )
-                "git" -> {
-                    val uri = androidx.compose.ui.platform.LocalUriHandler.current
-                    dev.remotecontrol.ui.screens.session.git.GitTab(id, agentName(sum.cli), onOpenDiff = { diffAt = it }, onAsk = toChat, onOpenCommit = { commitAt = it }, onOpenUrl = { runCatching { uri.openUri(it) } })
-                }
-                "preview" -> dev.remotecontrol.ui.screens.session.preview.PreviewTab(id, agentName(sum.cli), state.machine?.devServers.orEmpty(), onAsk = toChat, onScreenshot = { pv, att -> outgoing += pv to att; tab = "chat" },
-                    boardCwd = sum.cwd.takeIf { state.machine?.has(dev.remotecontrol.model.Feature.BOARDS) == true })
-                "terminal" -> dev.remotecontrol.ui.screens.session.term.TerminalTab(id, onAsk = toChat, onOpenFile = { p, n -> fileAt = p; fileLine = n })
                 "files" -> FilesTab(id, s.changes, onOpenFile = { p, l -> fileAt = p; fileLine = l }, onAsk = toChat, onAttach = mention)
             }
         }

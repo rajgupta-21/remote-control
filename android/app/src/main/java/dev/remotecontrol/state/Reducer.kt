@@ -162,7 +162,9 @@ private fun toolFrom(u: SessionUi, up: JsonObject, old: Item.Tool?): Item.Tool {
         }
     }
     val paths = (old?.paths.orEmpty() + locs.orEmpty() + diffPaths).distinct()
-    return Item.Tool(id, kind, title, status, paths, added, removed, output, old?.subAgent ?: subAgentName(up, title))
+    val raw = up["rawInput"].obj()
+    val command = raw?.str("command") ?: raw?.get("command").arr()?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }?.joinToString(" ")?.ifBlank { null }
+    return Item.Tool(id, kind, title, status, paths, added, removed, output, old?.subAgent ?: subAgentName(up, title), command ?: old?.command)
 }
 
 /**

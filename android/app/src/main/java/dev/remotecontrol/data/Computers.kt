@@ -5,19 +5,26 @@ import kotlinx.serialization.Serializable
 
 /** A paired computer remembered on this phone. [os] is learned from the daemon's hello. */
 @Serializable
-data class SavedComputer(val pairing: Pairing, val lastUsedAt: Long = 0, val os: String? = null)
+data class SavedComputer(val pairing: Pairing, val lastUsedAt: Long = 0, val os: String? = null, val nickname: String? = null) {
+    /** What the app calls this computer: your nickname, else the name it paired with. */
+    val label: String get() = nickname ?: pairing.name
+}
 
 /** Pure list operations for the saved computers (newest use first, one entry per computer id). */
 object Computers {
     fun upsert(list: List<SavedComputer>, p: Pairing, now: Long): List<SavedComputer> {
         val old = list.firstOrNull { it.pairing.id == p.id }
-        return sorted(list.filter { it.pairing.id != p.id } + SavedComputer(p, now, old?.os))
+        return sorted(list.filter { it.pairing.id != p.id } + SavedComputer(p, now, old?.os, old?.nickname))
     }
 
     fun touch(list: List<SavedComputer>, id: String, now: Long, os: String? = null): List<SavedComputer> =
         sorted(list.map { if (it.pairing.id == id) it.copy(lastUsedAt = now, os = os ?: it.os) else it })
 
     fun forget(list: List<SavedComputer>, id: String): List<SavedComputer> = list.filter { it.pairing.id != id }
+
+    /** A nickname kept on this phone only; blank removes it. */
+    fun rename(list: List<SavedComputer>, id: String, name: String?): List<SavedComputer> =
+        list.map { if (it.pairing.id == id) it.copy(nickname = name?.trim()?.ifEmpty { null }) else it }
 
     /** Older app versions stored a single pairing; bring it into the list (once). */
     fun migrate(list: List<SavedComputer>, legacy: Pairing?): List<SavedComputer> =

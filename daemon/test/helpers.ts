@@ -34,7 +34,7 @@ export const TEMP_PREFIXES = [
   'rc-log-', 'rc-logs-', 'rc-mem-home-', 'rc-mem-proj-', 'rc-mcp-cwd-', 'rc-mcp-git-', 'rc-mcp-home-', 'rc-nogit-', 'rc-none-', 'rc-notes-', 'rc-out-', 'rc-personal-',
   'rc-pkg-', 'rc-pol-', 'rc-proj-', 'rc-real-', 'rc-repo-', 'rc-s-', 'rc-sched-proj-', 'rc-search-', 'rc-sess-', 'rc-share-', 'rc-srv-',
   'rc-srv-home-', 'rc-srv-mcp-', 'rc-test-', 'rc-trig-', 'rc-upd-', 'rc-upd-broken-', 'rc-upd-lone-', 'rc-upd-plain-', 'rc-upd-sweep-',
-  'rc-usage-', 'rc-vault-', 'rc-ver-', 'rc-ver-git-', 'rc-write-', 'rc-wt-', 'rc-wts-',
+  'rc-rules-home-', 'rc-rules-proj-', 'rc-usage-', 'rc-vault-', 'rc-ver-', 'rc-ver-git-', 'rc-write-', 'rc-wt-', 'rc-wts-',
 ];
 
 /** Removes leftovers of crashed test runs: folders in [base] starting with a test prefix and untouched for [maxAgeMs]. Never throws. */

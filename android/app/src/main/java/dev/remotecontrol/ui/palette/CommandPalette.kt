@@ -59,7 +59,7 @@ object StorePalette : PaletteSource {
     override suspend fun files(sessionId: String, q: String) = Store.searchFiles(sessionId, q)
 }
 
-private val TABS = listOf("chat" to "Chat", "changes" to "Changes", "git" to "Git", "preview" to "Preview", "terminal" to "Terminal", "files" to "Files")
+private val TABS = listOf("chat" to "Chat", "changes" to "Changes", "files" to "Files", "git" to "Git repository", "preview" to "Preview", "terminal" to "Terminal")
 
 /** Search everything: actions, sessions (on the phone and in past logs) and files in the open session. */
 @Composable

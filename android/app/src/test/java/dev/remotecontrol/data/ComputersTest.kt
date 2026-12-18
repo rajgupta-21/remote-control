@@ -45,4 +45,12 @@ class ComputersTest {
         assertEquals("last used 3 d ago", Computers.lastUsed(now - 3 * 24 * 3_600_000, now))
         assertEquals("never used", Computers.lastUsed(0, now))
     }
+
+    @Test fun nicknameIsKeptAcrossRepairingAndBlankRemovesIt() {
+        val list = Computers.upsert(emptyList(), p("work", name = "ACCTHNLTW0603-Raj-Gupta"), now = 1)
+        val named = Computers.rename(list, "work", "  Work laptop ")
+        assertEquals("Work laptop", named.single().nickname)
+        assertEquals("Work laptop", Computers.upsert(named, p("work", "wss://new.trycloudflare.com/v1"), now = 2).single().nickname)
+        assertEquals(null, Computers.rename(named, "work", " ").single().nickname)
+    }
 }

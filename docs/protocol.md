@@ -448,6 +448,22 @@ A local, deterministic index of the code in the folders where sessions run, so t
 
 **Phone.** `knowledgeGraph {repos: true}` adds, for every known project folder with a map (and only `project`'s with `project`), one `repo` node per indexed repo — `id: "repo:<real path>"`, `label` the folder name, `summary` "purpose · stack · N files, M endpoints", `project` the workspace's (or repo's) folder name, `cwd`/`path` the repo — and `depends`/`calls`/`deploys` edges between them, plus `contains` from a repo to the `code` nodes inside it. They are computed per request: never stored in `graph.json` or exported to the vault. Symbols stay out of the phone graph.
 
+## Rules (feature `rules`)
+
+Library → Rules on the phone: the rules both CLIs follow, and what Claude Code remembered about a project. `project` is the project's absolute folder on the computer; `scope` is `"global"` (every project) or `"project"`.
+
+- **Files.** `global` = `~/.claude/CLAUDE.md`, `project` = `<project>/CLAUDE.md`. CLAUDE.md is the source of truth; every save also writes `rc-rules.md` (front matter `inclusion: always`) into `~/.kiro/steering/` or `<project>/.kiro/steering/`, so kiro-cli follows the same rules — including the global ones, which project memory never passes across. Memories are the files in `~/.claude/projects/<slug>/memory/` except the `MEMORY.md` index.
+- **Writes only on a tap.** rc writes these files only when the phone sends `rulesWrite`, `rulesAdd` or `memoryDelete`. Writes go through a temp file in the same folder and a rename.
+
+| Request | Body | Reply |
+|---|---|---|
+| `rulesList` | `{project}` | `{global: RuleFile, project: RuleFile, memories: [{file, name, description, type}]}` — `RuleFile = {path, exists, sections: [heading], mtime?}` |
+| `rulesRead` | `{scope, project}` | `{path, text, mtime?}` (`text` is `""` when the file doesn't exist yet) |
+| `rulesWrite` | `{scope, project, text, baseMtime?}` | `{mtime, warning?}`; error `conflict` when the file changed since `baseMtime`, or exists when no `baseMtime` was sent (nothing is written). `mtime` is whole milliseconds. A symlinked CLAUDE.md is written through the link, keeping its mode. `warning` = CLAUDE.md saved but kiro's copy couldn't be written. `text` ≤ 64 KB |
+| `rulesAdd` | `{project, text}` | `{scope, path}` — appended as `- text` under `## Rules added from the phone` (made once). Goes to the project when the text names the project folder or a top-level file/folder in it, else to every project. No model call |
+| `memoryRead` | `{project, file}` | `{name, type, text}`; `not_found` when gone |
+| `memoryDelete` | `{project, file}` | `{}` — removes the file and the `MEMORY.md` lines linking to it. `file` must be a bare `*.md` name, never `MEMORY.md` (`bad_request`) |
+
 ## Containers (feature `containers`)
 
 The daemon drives the `docker` CLI (JSON output, no shell, no polling of its own): the phone asks `containerList` when Home or

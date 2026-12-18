@@ -34,6 +34,7 @@ import { needsTailwind, tailwindScript, vendorTailwind } from './vendor.ts';
 import { artifactsRoot, attachSession, deleteArtifact, designPrompt, designTokens, listArtifacts, newVersion, readVersion, serveVersion, type ArtifactKind } from './artifacts.ts';
 import { listScripts } from './scripts.ts';
 import { DevServerPoller, listListeners, cwdOf, parentOf } from './ports.ts';
+import * as rules from './rules.ts';
 import { BOARD_FOLDERS_FILE, CLAUDE_BIN, KNOWLEDGE_AI_TIMEOUT_MS, TITLE_AI_TIMEOUT_MS, WEBHOOK_MAX_BODY, ACTIVE_STATES, FEATURES, LID_TIMEOUT_CHOICES, UPDATE_CHECK_EVERY_MS, UPDATE_RESTART_DELAY_MS, NOTICE_REF_MAX, NOTICE_TEXT_MAX, NOTICE_TITLE_MAX, NOTICE_TOPICS, PORTS_POLL_MS, SHARE_TUNNEL_TIMEOUT_MS, SHARE_DNS_WAIT_MS, SHARE_CREATE_BUDGET_MS } from './constants/index.ts';
 import { daemonVersion, DAEMON_DIR } from './version.ts';
 import { clip } from './text.ts';
@@ -414,6 +415,13 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     notesProjects: async () => knowledge.notes.projects(),
     notesCreateProject: async (m) => knowledge.notes.createProject(String(m.name ?? '')),
     // the note's id travels as `noteId`: a body field called `id` would replace the request's own `id` (the reply is matched by it)
+    // ---- rules (feature `rules`): only on a tap in the phone's Library → Rules; see rules.ts ----
+    rulesList: async (m) => rules.rulesList(String(m.project ?? '')),
+    rulesRead: async (m) => rules.readRules(m.scope as rules.RuleScope, String(m.project ?? '')),
+    rulesWrite: async (m) => rules.writeRules(m.scope as rules.RuleScope, String(m.project ?? ''), m.text as string, typeof m.baseMtime === 'number' ? m.baseMtime : undefined),
+    rulesAdd: async (m) => rules.addRule(String(m.project ?? ''), String(m.text ?? '')),
+    memoryRead: async (m) => rules.readMemory(String(m.project ?? ''), String(m.file ?? '')),
+    memoryDelete: async (m) => { rules.deleteMemory(String(m.project ?? ''), String(m.file ?? '')); },
     noteRead: async (m) => knowledge.notes.read(String(m.noteId ?? '')),
     noteSave: async (m) => knowledge.notes.save({
       project: String(m.project ?? ''), title: String(m.title ?? ''), body: m.body as string,
