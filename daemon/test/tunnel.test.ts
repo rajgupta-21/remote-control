@@ -42,7 +42,7 @@ test('runTunnel writes the URL to the state file once cloudflared prints it', as
     return child;
   }) as any;
   const done = runTunnel({ bin: '/x/cloudflared', port: 7420, metricsPort: 7421, stateFile, spawn });
-  assert.deepEqual(child.args, ['/x/cloudflared', 'tunnel', '--url', 'http://127.0.0.1:7420', '--no-autoupdate', '--metrics', '127.0.0.1:7421']);
+  assert.deepEqual(child.args, ['/x/cloudflared', 'tunnel', '--protocol', 'http2', '--url', 'http://127.0.0.1:7420', '--no-autoupdate', '--metrics', '127.0.0.1:7421']);
   child.stderr.write('INF Requesting new quick Tunnel on trycloudflare.com...\n');
   child.stderr.write('INF |  https://a-b.trycloudflare.com  |\n');
   await until(() => existsSync(stateFile));

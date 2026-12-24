@@ -90,7 +90,8 @@ export function runTunnel(o: { bin: string; port: number; metricsPort: number; s
   return new Promise((resolve) => {
     const child: ChildProcess = o.spawn(
       o.bin,
-      ['tunnel', '--url', `http://127.0.0.1:${o.port}`, '--no-autoupdate', '--metrics', `127.0.0.1:${o.metricsPort}`],
+      // HTTP/2 (TCP) instead of the default QUIC (UDP): some Wi-Fi networks drop QUIC, and cloudflared then retries forever.
+      ['tunnel', '--protocol', 'http2', '--url', `http://127.0.0.1:${o.port}`, '--no-autoupdate', '--metrics', `127.0.0.1:${o.metricsPort}`],
       { stdio: ['ignore', 'pipe', 'pipe'] },
     );
     let gone = 0;
