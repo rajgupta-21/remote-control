@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// rc — Remote Control daemon CLI: start | tunnel | supervise | pair | status | install | uninstall
+// rc — Remote Control daemon CLI: start | tunnel | supervise | pair | admin | status | install | uninstall
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, openSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
 import { arch, tmpdir, userInfo } from 'node:os';
@@ -18,8 +18,9 @@ import { makeAsker, type Asker } from '../src/prompt.ts';
 import { TunnelWatch, downloadCloudflared, findCloudflared, runTunnel, whichBin } from '../src/tunnel.ts';
 import { kiroAdapter } from '../src/adapters/kiro.ts';
 import { updateCommand } from '../src/updatecli.ts';
+import { openBrowser, writeLaunch } from '../src/admin/launch.ts';
 import { claudeAdapter } from '../src/adapters/claude.ts';
-import { LOG_FILE, SESSIONS_DIRNAME, SUPERVISE_PID_FILE, SUDOERS_FILE, TUNNEL_METRICS_PORT, TUNNEL_STATE_FILE } from '../src/constants/index.ts';
+import { ADMIN_PORT, LOG_FILE, SESSIONS_DIRNAME, SUPERVISE_PID_FILE, SUDOERS_FILE, TUNNEL_METRICS_PORT, TUNNEL_STATE_FILE } from '../src/constants/index.ts';
 
 const adapters = [kiroAdapter, claudeAdapter];
 const plat = platform();
@@ -47,9 +48,10 @@ async function start() {
   const sessions = new SessionManager({ adapters, dir: join(rcHome(), SESSIONS_DIRNAME) });
   let server: Awaited<ReturnType<typeof startServer>> | null = null;
   const tunnel = watch(() => void server?.broadcastMachine());
-  server = await startServer({ config, sessions, awake, adapters, os: plat.os, tunnel: () => tunnel.status(), restart: () => void stop(75), watchUpdates: !healthCheck });
+  server = await startServer({ config, sessions, awake, adapters, os: plat.os, tunnel: () => tunnel.status(), restart: () => void stop(75), watchUpdates: !healthCheck, admin: !healthCheck });
   if (!healthCheck) tunnel.start();
   console.log(`[rc] listening on 127.0.0.1:${server.port} (${plat.os})`);
+  if (server.adminPort) console.log(`[rc] admin portal on 127.0.0.1:${server.adminPort} (run rc admin to open it)`);
   async function stop(code: number) {
     console.log('[rc] stopping');
     tunnel.stop();
@@ -108,6 +110,27 @@ async function pair(): Promise<boolean> {
   console.log('\nKeep this code private — it lets a phone control this computer.');
   console.log('The address changes when this computer restarts — run rc pair again then.');
   return true;
+}
+
+/** Opens the admin portal: writes a one-time code (valid 60 s) that the page trades for a login. The pairing token is never printed. */
+async function admin() {
+  const config = loadConfig();
+  if (config.adminPortal === false) {
+    console.error('The admin portal is turned off ("adminPortal": false in config.json).');
+    process.exit(1);
+  }
+  const port = config.adminPort ?? ADMIN_PORT;
+  const up = await fetch(`http://localhost:${port}/`, { signal: AbortSignal.timeout(3_000) }).then((r) => r.ok, () => false);
+  if (!up) {
+    console.error(`The admin portal is not answering on port ${port}. Is rc running? Try rc status, then rc supervise.`);
+    console.error('If rc was started before this version was installed, restart it so it loads the portal.');
+    process.exit(1);
+  }
+  const { url } = writeLaunch(rcHome(), port);
+  const opened = openBrowser(url, plat.os);
+  console.log(opened ? 'Opening the admin portal in your browser. This link works once, for 60 seconds:' : 'Open this link in a browser on this computer. It works once, for 60 seconds:');
+  console.log(`\n  ${url}\n`);
+  console.log('Use localhost (not a phone or another computer): the portal only answers on this computer.');
 }
 
 async function status() {
@@ -193,11 +216,12 @@ switch (cmd) {
   case 'tunnel': await tunnel(); break;
   case 'supervise': superviseCmd(); break;
   case 'pair': if (!(await pair())) process.exit(1); break;
+  case 'admin': await admin(); break;
   case 'status': await status(); break;
   case 'install': await install(); break;
   case 'uninstall': await uninstall(); break;
   case 'update': { const code = await updateCommand(process.argv.slice(3), ask); doneAsking(); process.exit(code); }
   default:
-    console.log('Usage: rc <start|tunnel|supervise|pair|status|install|uninstall|update [--check] [--force] [-y]>');
+    console.log('Usage: rc <start|tunnel|supervise|pair|admin|status|install|uninstall|update [--check] [--force] [-y]>');
     process.exit(cmd ? 1 : 0);
 }

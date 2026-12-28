@@ -256,9 +256,10 @@ export function publicResolve(): (host: string) => Promise<unknown> {
 export class PreviewManager extends EventEmitter {
   private readonly byPort = new Map<number, Entry>();
   private readonly opening = new Map<number, Promise<Entry>>();
-  private readonly o: { tunnel: (proxyPort: number) => Promise<PreviewTunnel>; isListening: (port: number) => Promise<boolean> };
+  private readonly o: { tunnel: (proxyPort: number) => Promise<PreviewTunnel>; isListening: (port: number) => Promise<boolean>; denied?: () => number[] };
 
-  constructor(o: { tunnel: (proxyPort: number) => Promise<PreviewTunnel>; isListening: (port: number) => Promise<boolean> }) {
+  /** [denied]: ports a preview may never point at (the daemon itself, cloudflared's metrics, the admin portal). */
+  constructor(o: { tunnel: (proxyPort: number) => Promise<PreviewTunnel>; isListening: (port: number) => Promise<boolean>; denied?: () => number[] }) {
     super();
     this.o = o;
   }
@@ -267,6 +268,7 @@ export class PreviewManager extends EventEmitter {
   list(): PreviewInfo[] { return [...this.byPort.values()].map((e) => ({ previewId: this.id(e.port), port: e.port, url: e.tunnel.url, cookie: e.proxy.cookie })); }
 
   async open(port: number): Promise<PreviewInfo> {
+    if (this.o.denied?.().includes(port)) throw new BadRequest(`port ${port} belongs to rc and cannot be previewed`);
     if (!Number.isInteger(port) || port <= 0 || port > 65535 || !(await this.o.isListening(port))) throw new BadRequest(`nothing is listening on port ${port}`);
     let e = this.byPort.get(port);
     if (e) e.proxy.rotate();

@@ -320,3 +320,62 @@ export const CODEMAP_CACHE_MS = 10 * 60_000;
 export const CODEMAP_OUT_MAX = 6_000;
 /** code_index waits this long for a build before answering "still indexing". */
 export const CODEMAP_INDEX_WAIT_MS = 60_000;
+
+// Admin portal (admin/): a web page on its own loopback-only port, never reachable through the tunnel
+export const ADMIN_PORT = 7422;
+/** Short-lived file `rc admin` writes and the daemon reads once: the hash of the one-time login code. */
+export const ADMIN_LAUNCH_FILE = 'admin-launch.json';
+export const ADMIN_LAUNCH_TTL_MS = 60_000;
+export const ADMIN_SESSION_IDLE_MS = 30 * 60_000;
+export const ADMIN_SESSION_MAX_MS = 8 * 60 * 60_000;
+export const ADMIN_CONFIRM_TTL_MS = 30_000;
+/** Wrong login codes: this many in the window block the exchange for the block time. */
+export const ADMIN_CODE_FAIL_LIMIT = 5;
+export const ADMIN_CODE_FAIL_WINDOW_MS = 10 * 60_000;
+export const ADMIN_CODE_BLOCK_MS = 60_000;
+/** Key of the portal's own AuthGuard: every local caller has the same address, so the address is no key. */
+export const ADMIN_GUARD_KEY = 'admin';
+export const ADMIN_BODY_MAX = 4 * 1024;
+export const ADMIN_REQ_PER_SEC = 20;
+export const ADMIN_REQUEST_TIMEOUT_MS = 10_000;
+export const ADMIN_SSE_MAX = 4;
+export const ADMIN_SSE_HEARTBEAT_MS = 15_000;
+export const ADMIN_SSE_MAX_AGE_MS = 60 * 60_000;
+export const ADMIN_SSE_BUFFER_MAX = 256 * 1024;
+export const ADMIN_SSE_MIN_GAP_MS = 1_000;
+export const ADMIN_AWAKE_POLL_MS = 5_000;
+export const ADMIN_PAUSE_TICK_MS = 5_000;
+export const ADMIN_PAUSE_GAP_MS = 30_000;
+export const ADMIN_PAUSE_KEEP = 20;
+export const ADMIN_SESSION_HEADER = 'x-admin-session';
+/** Request headers that only a proxy adds. A request that carries any of them (even empty) did not come from the browser on this computer. */
+export const ADMIN_DENY_HEADERS = [
+  'cf-connecting-ip', 'cf-ray', 'cf-visitor', 'cf-ipcountry', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'forwarded', 'true-client-ip', 'cdn-loop', 'via',
+];
+export const ADMIN_SECURITY_HEADERS: Record<string, string> = {
+  'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'",
+  'x-frame-options': 'DENY',
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'no-referrer',
+  'cache-control': 'no-store, max-age=0',
+  'cross-origin-opener-policy': 'same-origin',
+  'cross-origin-resource-policy': 'same-origin',
+  'permissions-policy': 'camera=(), microphone=(), geolocation=()',
+};
+export const ADMIN_WEB_DIRNAME = 'admin';
+export const ADMIN_LOG_TAIL_BYTES = 256 * 1024;
+export const ADMIN_LOG_TAIL_LINES = 1000;
+export const ADMIN_LOG_LINE_MAX = 2000;
+/** Ports a public preview tunnel may never point at: the daemon itself, cloudflared's metrics and the portal. */
+export const PREVIEW_DENIED_PORTS_EXTRA = [TUNNEL_METRICS_PORT, ADMIN_PORT];
+export const CONNECTION_HISTORY_FILE = 'connection-history.json';
+export const CONNECTION_HISTORY_MAX = 50;
+/** A token that was just rotated still answers `unauthorized`, but the old phone's retries are not counted as guesses for this long. */
+export const TOKEN_ROTATE_GRACE_MS = 10 * 60_000;
+export const POWERLOG_CACHE_MS = 60_000;
+export const POWERLOG_FAIL_CACHE_MS = 10_000;
+export const POWERLOG_TIMEOUT_MS = 10_000;
+export const POWERLOG_MAX_BYTES = 2 * 1024 * 1024;
+export const POWERLOG_DAYS = 7;
+export const POWERLOG_MAX_EVENTS = 200;
+export const PAIR_REVEAL_MS = 60_000;

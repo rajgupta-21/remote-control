@@ -25,3 +25,7 @@ captures/
 # Secrets / local config
 .env
 .env.*
+
+# App data and local agent state
+.rc/
+.claude/

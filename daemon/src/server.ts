@@ -1,6 +1,6 @@
 import { createServer, type Server } from 'node:http';
 import { spawn } from 'node:child_process';
-import { timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
 import { basename, join, resolve as resolvePath, sep as pathSep } from 'node:path';
 import { homedir } from 'node:os';
@@ -63,6 +63,14 @@ import { Containers, realRun, realStream, type ContainerJob, type DockerRun, typ
 import { whichBin } from './tunnel.ts';
 import type { CliAdapter, CliInfo, Config, Machine, Notice, OsKind, TunnelStatus } from './types/index.ts';
 import { AuthGuard, clientIp } from './authguard.ts';
+import { ClientRegistry } from './clients.ts';
+import { ConnectionHistory } from './connhistory.ts';
+import { requestPath } from './requestpath.ts';
+import { createAdmin, type RunningAdmin } from './admin/index.ts';
+import { AdminBus } from './admin/bus.ts';
+import { PowerLog } from './admin/powerlog.ts';
+import { Timeline } from './admin/timeline.ts';
+import { CriticalBattery } from './admin/battery.ts';
 import {
   CLI_DETECT_CACHE_MS,
   HELLO_TIMEOUT_MS,
@@ -70,6 +78,9 @@ import {
   CLOSE_BAD_JSON,
   CLOSE_UNAUTHORIZED,
   LOCALHOST,
+  LOG_FILE,
+  PREVIEW_DENIED_PORTS_EXTRA,
+  TOKEN_ROTATE_GRACE_MS,
   WS_PING_MS,
   MAX_RECENT_PROJECTS,
   USAGE_DEFAULT_DAYS,
@@ -100,6 +111,12 @@ export type ServerDeps = {
   codeMap?: CodeMapDeps;
   /** The docker CLI (tests: fakes; never real docker). */
   docker?: { run: DockerRun; stream: DockerStream; portFree?: (port: number) => Promise<boolean> };
+  /** Start the admin portal (needs `config.adminPortal !== false`). Off unless asked: tests and `RC_HEALTH_CHECK` runs never open it. `rc start` turns it on. */
+  admin?: boolean;
+  /** The folder for the portal's own files (launch code, address history, timeline); default `~/.remote-control`. */
+  home?: string;
+  /** Test fakes for the portal. */
+  adminOverrides?: { powerLog?: PowerLog; dns?: (host: string) => Promise<boolean>; fetchFn?: typeof fetch; log?: (line: string) => void };
 };
 /** [ws] is the phone that sent the request (log streams belong to it). */
 export type Handler = (msg: any, ctx: ServerDeps, ws?: WebSocket) => Promise<object | void>;
@@ -122,14 +139,25 @@ function tokenOk(given: unknown, expected: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-export type RunningServer = { port: number; address: string; guard: AuthGuard; broadcastMachine(): Promise<void>; /** Sends a phone notification to every signed-in phone. */ notify(n: Notice): void; close(): Promise<void> };
+export type RunningServer = { port: number; address: string; /** the admin portal's port, or null when it is off or could not start */ adminPort: number | null; admin: RunningAdmin | null; guard: AuthGuard; broadcastMachine(): Promise<void>; /** Sends a phone notification to every signed-in phone. */ notify(n: Notice): void; close(): Promise<void> };
 
 let rgCached: string | null | undefined;
 const rgPath = () => (rgCached === undefined ? (rgCached = whichBin('rg')) : rgCached);
 
 export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Promise<RunningServer> {
   const { config, sessions, awake, adapters } = deps;
-  const clients = new Set<WebSocket>();
+  const registry = new ClientRegistry();
+  const clients = registry.sockets;
+  const startedAt = Date.now();
+  const home = deps.home ?? rcHome();
+  const adminOn = deps.admin === true && config.adminPortal !== false;
+  const adminBus = new AdminBus();
+  const history = adminOn ? new ConnectionHistory(home) : null;
+  let admin: RunningAdmin | null = null;
+  let adminPortNow = 0;
+  let rotated = false;
+  let prevToken: { hash: string; until: number } | null = null;
+  const sha = (x: string) => createHash('sha256').update(x).digest('hex');
   let alarmLogged = false;
   let cliCache: { at: number; list: CliInfo[] } | null = null;
 
@@ -202,6 +230,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
       return t;
     },
     isListening: tcpListening,
+    denied: () => [httpPort, config.port, ...PREVIEW_DENIED_PORTS_EXTRA, ...(adminPortNow ? [adminPortNow] : []), ...(config.adminPort ? [config.adminPort] : [])].filter((p) => p > 0),
   });
   const onPreviewNet = (previewId: string, entry: object) => broadcast({ type: 'event', sessionId: null, seq: 0, event: { kind: 'preview_net', previewId, entry } });
   previews.on('net', onPreviewNet);
@@ -252,7 +281,8 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
   scheduler.on('run', onRun);
   scheduler.on('changed', onSchedulesChanged);
   if (!schedulerError) scheduler.start();
-  const broadcastMachine = async () => broadcast({ type: 'event', sessionId: null, seq: 0, event: { kind: 'machine', machine: await machine() } });
+  const broadcastMachine = async () => { history?.recordTunnel(deps.tunnel()); adminBus.changed(); await broadcastMachineNow(); };
+  const broadcastMachineNow = async () => broadcast({ type: 'event', sessionId: null, seq: 0, event: { kind: 'machine', machine: await machine() } });
   const onActivity = async (active: boolean) => {
     await awake.set(active).catch(() => {});
     await broadcastMachine();
@@ -568,11 +598,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     listProjects: async () => ({ projects: [...new Set([...config.recentProjects, ...sessions.list().map((x) => x.cwd)])].map((p) => ({ path: p, name: basename(p) })) }),
     listSessions: async () => ({ sessions: sessions.list() }),
     setLidProtection: async (m) => {
-      if (typeof m.on !== 'boolean') throw new BadRequest('on must be true or false');
-      config.lidProtection = m.on;
-      saveConfig(config);
-      await awake.setLid(m.on);
-      await broadcastMachine();
+      await applyLid(m.on);
     },
     setLidTimeout: async (m) => {
       const min = Number(m.minutes);
@@ -843,10 +869,30 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     },
   };
 
-  function onConnection(ws: WebSocket, ip: string) {
+  /** The lid switch: the phone's `setLidProtection` and the portal both come here, so they cannot disagree. */
+  async function applyLid(on: unknown): Promise<void> {
+    if (typeof on !== 'boolean') throw new BadRequest('on must be true or false');
+    config.lidProtection = on;
+    saveConfig(config);
+    await awake.setLid(on);
+    await broadcastMachine();
+  }
+
+  /** New token: saved first (a failed save changes nothing), then every phone link is closed. The old token's phone retries are not counted as guesses for a while. */
+  async function rotateToken(): Promise<number> {
+    const next = randomBytes(32).toString('hex');
+    const old = config.token;
+    saveConfig({ ...config, token: next });
+    config.token = next;
+    prevToken = { hash: sha(old), until: Date.now() + TOKEN_ROTATE_GRACE_MS };
+    rotated = true;
+    return registry.closeAll(CLOSE_UNAUTHORIZED, 'token rotated');
+  }
+
+  function onConnection(ws: WebSocket, ip: string, req: import('node:http').IncomingMessage) {
     let authed = false;
     let alive = true;
-    ws.on('pong', () => { alive = true; });
+    ws.on('pong', () => { alive = true; registry.touch(ws); });
     const pinger = setInterval(() => {
       if (!alive) return ws.terminate();
       alive = false;
@@ -856,6 +902,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     const helloTimer = setTimeout(() => { if (!authed) ws.close(CLOSE_UNAUTHORIZED, 'hello timeout'); }, HELLO_TIMEOUT_MS);
     helloTimer.unref();
     ws.on('message', async (data) => {
+      registry.touch(ws);
       let msg: any;
       try {
         msg = JSON.parse(String(data));
@@ -870,7 +917,8 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
           return ws.close(CLOSE_BAD_JSON, 'protocol');
         }
         if (!tokenOk(msg.token, config.token)) {
-          guard.fail(ip);
+          const oldPhone = prevToken && Date.now() < prevToken.until && typeof msg.token === 'string' && sha(msg.token) === prevToken.hash;
+          if (!oldPhone) guard.fail(ip);
           if (guard.alarm() && !alarmLogged) {
             alarmLogged = true;
             console.error('[rc] ALARM: many wrong pairing tokens in the last hour — someone may be guessing. Re-pair to rotate the token if this continues.');
@@ -890,7 +938,9 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
           }
         }
         if (ws.readyState !== WebSocket.OPEN) return; // dropped while we were answering hello: not connected
-        clients.add(ws); // live events only after replay, so nothing is duplicated or reordered
+        const viaTunnel = req.headers['cf-connecting-ip'] !== undefined;
+        registry.add(ws, { ip, host: String(req.headers.host ?? '') || null });
+        if (viaTunnel) history?.recordPhone(String(req.headers.host ?? ''), ip); // live events only after replay, so nothing is duplicated or reordered
         void awake.setClients(clients.size).catch(() => {});
         return;
       }
@@ -904,7 +954,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
       }
     });
     const gone = () => {
-      const was = clients.delete(ws);
+      const was = registry.remove(ws);
       clearInterval(pinger); clearTimeout(helloTimer);
       containers.stopOwner(ws); // its log streams have no one to go to
       if (was) void awake.setClients(clients.size).catch(() => {});
@@ -936,9 +986,11 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
 
   const http: Server = createServer((req, res) => {
     if (req.method === 'GET' && req.url === '/healthz') return void res.writeHead(200, { 'content-type': 'text/plain' }).end('ok');
-    const hm = req.method === 'POST' ? /^\/hook\/([0-9a-f-]{36})$/.exec(new URL(req.url ?? '/', 'http://x').pathname) : null;
+    const path = requestPath(req);
+    if (path === null) return void res.writeHead(400, { connection: 'close' }).end();
+    const hm = req.method === 'POST' ? /^\/hook\/([0-9a-f-]{36})$/.exec(path) : null;
     if (hm) return hook(req, res, hm[1]!);
-    if (new URL(req.url ?? '/', 'http://x').pathname === MCP_PATH) {
+    if (path === MCP_PATH) {
       // like /hook: the port can be reachable through the tunnel, so wrong secrets count towards the IP's lock-out
       const ip = clientIp(req);
       if (guard.blocked(ip)) return void res.writeHead(429).end();
@@ -952,9 +1004,13 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
   const wss = new WebSocketServer({ noServer: true, maxPayload: WS_MAX_PAYLOAD });
   http.on('upgrade', (req, socket, head) => {
     const ip = clientIp(req);
-    if (new URL(req.url ?? '/', 'http://x').pathname !== WS_PATH) return void socket.end('HTTP/1.1 404 Not Found\r\n\r\n');
+    const path = requestPath(req);
+    if (path === null) return void socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+    if (path !== WS_PATH) return void socket.end('HTTP/1.1 404 Not Found\r\n\r\n');
+    // The phone app is not a web page. A browser page (which always sends Origin) must not be able to talk to /v1 and get this address blocked.
+    if (/^https?:/i.test(String(req.headers.origin ?? ''))) return void socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
     if (guard.blocked(ip)) return void socket.end('HTTP/1.1 429 Too Many Requests\r\n\r\n');
-    wss.handleUpgrade(req, socket, head, (ws) => onConnection(ws, ip));
+    wss.handleUpgrade(req, socket, head, (ws) => onConnection(ws, ip, req));
   });
   await new Promise<void>((resolve, reject) => {
     http.once('error', reject);
@@ -963,9 +1019,40 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
   const port = (http.address() as any).port;
   httpPort = port;
 
+  // The admin portal is optional: if it cannot start (port busy), rc keeps running and the phone works as before.
+  const timeline = adminOn ? new Timeline(home) : null;
+  if (adminOn) {
+    const timelineStats = new StatsSampler(deps.os);
+    const portalStats = new StatsSampler(deps.os);
+    const log = deps.adminOverrides?.log ?? ((l: string) => console.log(l));
+    history!.recordTunnel(deps.tunnel());
+    registry.on('change', () => adminBus.changed());
+    guard.onChange = () => adminBus.changed();
+    timeline!.start(() => {
+      const st = timelineStats.sample(), tun = deps.tunnel();
+      return { cpu: st.cpu, mem: st.mem, ...(st.battery !== undefined ? { batt: st.battery, chg: !!st.charging } : {}), up: tun.healthy ? 1 : 0, ph: registry.size };
+    });
+    try {
+      admin = await createAdmin({
+        config, home, os: deps.os, startedAt, version: { package: version.package, ...(version.commit ? { commit: version.commit } : {}) },
+        awake, tunnel: deps.tunnel, stats: portalStats, registry, history: history!, timeline: timeline!, guard,
+        sessionList: () => sessions.list(), usage: () => usageDays(sessions.dir, USAGE_DEFAULT_DAYS),
+        powerLog: deps.adminOverrides?.powerLog ?? new PowerLog(deps.os),
+        dns: deps.adminOverrides?.dns ?? (async (h) => Boolean(await waitForDns(h, publicResolve(), 5000))),
+        applyLid, rotateToken, rotatedSinceStart: () => rotated, bus: adminBus, log, fetchFn: deps.adminOverrides?.fetchFn,
+        port: config.adminPort, logFile: join(home, LOG_FILE), update: () => updater.check(), batteryPolicy: new CriticalBattery(deps.os),
+      });
+      adminPortNow = admin.port;
+    } catch (e: any) {
+      console.error(`[rc] admin portal could not start: ${e?.code ?? e?.message ?? e}`);
+    }
+  }
+
   return {
     port,
     address: LOCALHOST,
+    adminPort: adminPortNow || null,
+    admin,
     guard,
     broadcastMachine,
     notify,
@@ -999,6 +1086,10 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
       sessions.off('activity', onActivity);
       wss.clients.forEach((ws) => ws.terminate());
       clients.clear();
+      guard.onChange = undefined;
+      timeline?.stop();
+      history?.flush();
+      await admin?.close();
       await new Promise((r) => { http.close(() => r(null)); http.closeAllConnections(); });
     },
   };
