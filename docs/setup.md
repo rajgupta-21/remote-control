@@ -99,10 +99,22 @@ Open the app and scan the QR from `rc install` (or run `rc pair` any time). Keep
 |---|---|
 | `rc install` | Set up cloudflared and the start-at-login services, then show the QR |
 | `rc pair` | Show the pairing QR for the current tunnel address |
+| `rc admin` | Open the admin portal in your browser on this computer (see below) |
 | `rc status` | Tunnel address and health, services, keep-awake method, CLI logins, warnings |
 | `rc uninstall` | Remove the services and restore any lid setting we changed |
 | `rc update` | Update rc from git with a check and automatic rollback (`--check` only reports, `--force` updates even while an agent works, `-y` skips the question) |
 | `rc start` / `rc tunnel` / `rc supervise` | What the services run; you rarely need these by hand |
+
+## Admin portal (on the computer)
+
+`rc admin` opens a web page for checking rc from the computer itself: health at a glance, a pairing QR, connected phones, keep-awake and battery, sleep history, and a "Why can't my phone connect?" checker.
+
+1. Run `rc admin` in a terminal on the computer where rc runs. It prints a link and tries to open your browser.
+2. The link works once and only for 60 seconds. If it expired, run `rc admin` again.
+3. Use `localhost` or `127.0.0.1`. The portal listens on port 7422 of this computer only; it is not reachable through the tunnel or from the phone.
+4. The session ends after 30 minutes without use, after 8 hours, or when rc restarts.
+
+Turn it off with `"adminPortal": false` in `~/.remote-control/config.json`. Change the port with `"adminPort"`. The portal is read-only except for three actions that ask you to confirm: rotate the token, turn close-lid protection off, and sign out. Sleep history and the critical battery level are read on Windows (including WSL) only. It also has Activity (sessions and usage), Logs (a text filter over `daemon.log`), a downloadable diagnostics file with secrets removed, an update banner, and optional browser alerts while the tab is open.
 
 ## Troubleshooting
 
@@ -115,6 +127,7 @@ Open the app and scan the QR from `rc install` (or run `rc pair` any time). Keep
 | Settings: "On, but not protected: …" | The text says why. macOS: run `rc install` and allow the lid rule (admin). Linux: polkit refused — see the logind note above. Windows: power settings locked by your company — keep the lid open. |
 | Lid closed, app says "Computer asleep" though protection was on | Check Settings shows "stays reachable". Wi-Fi must stay on with the lid closed: on battery some laptops still drop Wi-Fi; plug in to be sure. |
 | `rc status` warns about many wrong codes | Someone is guessing. Delete `~/.remote-control/config.json`, run `rc install`, and pair again (new token). |
+| `rc admin` says the portal is not answering | rc started before the portal existed, or `adminPortal` is false. Restart rc (`rc install` again, or restart `rc supervise`), then run `rc admin`. |
 | Remove everything | `rc uninstall`; on macOS also `sudo rm /etc/sudoers.d/remote-control` if you added the lid rule. |
 
 ## Check it works (developer)
