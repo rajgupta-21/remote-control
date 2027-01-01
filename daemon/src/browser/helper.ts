@@ -46,13 +46,16 @@ const ready: Record<string, (a: any) => unknown> = {
     return r;
   },
   /** A small picture of the page for the step history. */
-  async thumb() {
-    const c = await ctx!.newCDPSession(tools.page);
-    try {
-      const m: any = await c.send('Page.getLayoutMetrics'), v = m.cssVisualViewport;
-      const r = await c.send('Page.captureScreenshot', { format: 'webp', quality: 40, clip: { x: v.pageX, y: v.pageY, width: v.clientWidth, height: v.clientHeight, scale: Math.min(1, 200 / v.clientWidth) } });
-      return { data: r.data };
-    } finally { await c.detach().catch(() => {}); }
+  /** Taken through the live view, which then doesn't send the shot's own drawing to the phone as a change. */
+  thumb() {
+    return live.shot(async () => {
+      const c = await ctx!.newCDPSession(tools.page);
+      try {
+        const m: any = await c.send('Page.getLayoutMetrics'), v = m.cssVisualViewport;
+        const r = await c.send('Page.captureScreenshot', { format: 'webp', quality: 40, clip: { x: v.pageX, y: v.pageY, width: v.clientWidth, height: v.clientHeight, scale: Math.min(1, 200 / v.clientWidth) } });
+        return { data: r.data };
+      } finally { await c.detach().catch(() => {}); }
+    });
   },
   async watch(m: { on: boolean; opts: LiveOpts; ratio?: number }) { if (m.ratio) await tools.fit({ ratio: m.ratio }); await (m.on ? live.start(tools.page, m.opts) : live.stop()); },
   async fit(m: { ratio: number }) { await tools.fit(m); await live.resized(); },

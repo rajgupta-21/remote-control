@@ -5,6 +5,7 @@ import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { BrowserManager, HANDED_BACK, type BrowserView, type Viewer } from '../src/browser/manager.ts';
+import { PICTURE_MAX, SHARP_MAX } from '../src/browser/live.ts';
 import { startShop } from './fixtures/shop.ts';
 import { tempDir, until } from './helpers.ts';
 
@@ -33,6 +34,18 @@ function setup(home = tempDir('rc-browser-')) {
   return { m, home, events, prompts, notices, asked, o, run, ref };
 }
 type Pic = { jpeg: Buffer; facts: any };
+/** A JPEG's size in pixels, from its frame header. */
+function pixels(jpeg: Buffer): { w: number; h: number } {
+  for (let i = 2; i < jpeg.length - 8;) {
+    const marker = jpeg[i + 1]!, len = jpeg.readUInt16BE(i + 2);
+    if (marker >= 0xc0 && marker <= 0xc3) return { h: jpeg.readUInt16BE(i + 5), w: jpeg.readUInt16BE(i + 7) };
+    i += 2 + len;
+  }
+  throw new Error('not a JPEG');
+}
+/** A sharp picture is drawn bigger than the page's CSS size; a soft one never is. */
+const sharp = (p: Pic) => pixels(p.jpeg).w > p.facts.w;
+const fitsItsLimit = (p: Pic) => p.jpeg.length <= (sharp(p) ? SHARP_MAX : PICTURE_MAX);
 const watcher = (m: BrowserManager, pics: Pic[], auto = true) => { const v: Viewer = { send: (facts, jpeg) => { pics.push({ jpeg: Buffer.from(jpeg), facts }); if (auto) setTimeout(() => m.got(v), 5); } }; return v; };
 
 test('the agent works: open, fill in, follow a new tab; the phone hears every step', { skip }, async () => {
@@ -122,7 +135,7 @@ test('live pictures: none until asked, one at a time, the last state always arri
   assert.equal(pics.length, 1, 'the next one waits for the phone');
   m.got(slow);
   await until(() => pics.length === 2);
-  assert.ok(pics.every((p) => p.jpeg.length <= 64 * 1024 && p.jpeg[0] === 0xff && p.facts.w === 412));
+  assert.ok(pics.every((p) => p.jpeg.length <= PICTURE_MAX && p.jpeg[0] === 0xff && p.facts.w === 412 && !sharp(p)), 'a page that keeps moving gets no sharp picture');
   await m.unwatch(slow);
   const n = pics.length;
   await new Promise((r) => setTimeout(r, 400));
@@ -136,6 +149,34 @@ test('live pictures: none until asked, one at a time, the last state always arri
   await until(() => pics.some((x) => x.facts.mark?.n === 1));
   const { mark } = pics.find((x) => x.facts.mark)!.facts;
   assert.ok(mark.x > 0 && mark.x < 0.5 && mark.y > 0 && mark.y < 0.1, JSON.stringify(mark));
+});
+
+test('a still page: one sharp picture after the soft one, the same shape, and no more until the page changes', { skip }, async () => {
+  const { m, run } = setup();
+  await run('browser_open', { url: `${shop.url}/book` });
+  const pics: Pic[] = [], v = watcher(m, pics);
+  await m.watch('s1', v);
+  await until(() => pics.some(sharp));
+  const [soft, sharp1] = [pics[0]!, pics.find(sharp)!];
+  assert.equal(sharp(soft), false, 'the soft picture comes first');
+  assert.deepEqual(pixels(soft.jpeg), { w: 412, h: 800 });
+  assert.deepEqual(pixels(sharp1.jpeg), { w: 824, h: 1600 }, 'twice the size');
+  assert.deepEqual([sharp1.facts.w, sharp1.facts.h], [soft.facts.w, soft.facts.h], 'taps land the same');
+  assert.ok(pics.every(fitsItsLimit));
+  // Taking the sharp picture (and the step history's small one) makes Chrome draw the page again: that must not loop.
+  const n = pics.length;
+  await run('browser_snapshot');
+  await new Promise((r) => setTimeout(r, 1_500));
+  assert.equal(pics.length, n, 'nothing changed, so nothing was sent: ' + JSON.stringify(pics.map((x, i) => ({ i, ...pixels(x.jpeg), kb: Math.round(x.jpeg.length / 1024), same: i > 0 && x.jpeg.equals(pics[i - 1]!.jpeg) }))));
+  // A click: the marker comes at once (soft), then sharp with the same marker, so its ring keeps going.
+  const p = await run('browser_snapshot');
+  await run('browser_click', { ref: /"Confirm booking" \[ref=(\w+)\]/.exec(p)![1] });
+  await until(() => pics.slice(n).some((x) => sharp(x) && x.facts.mark?.n === 1));
+  assert.equal(sharp(pics.slice(n).find((x) => x.facts.mark)!), false, 'the marker is not held back for the sharp picture');
+  await m.unwatch(v);
+  const k = pics.length;
+  await new Promise((r) => setTimeout(r, 700));
+  assert.equal(pics.length, k, 'none after the phone stops watching');
 });
 
 test('taking over stops an approval that waits, and the agent is called back afterwards', { skip }, async () => {
@@ -209,7 +250,7 @@ test('the page takes the shape of the phone, upright and turned, and a tap still
   await until(() => pics.some((p) => p.facts.w === 865 && p.facts.h === 412));
   await run('browser_size', { wide: true });
   await until(() => pics.some((p) => p.facts.w === 1280));
-  assert.ok(pics.every((p) => p.jpeg.length <= 64 * 1024));
+  assert.ok(pics.every(fitsItsLimit));
   await m.fit(v, 'x'); // nonsense is ignored
   await run('browser_open', { url: `${shop.url}/book` });
   await run('browser_size', { wide: false });
