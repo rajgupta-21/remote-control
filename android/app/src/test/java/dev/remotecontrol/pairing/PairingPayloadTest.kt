@@ -59,4 +59,14 @@ class PairingPayloadTest {
         assertEquals(true, parsePairing(code.format(""","sealed":true""")).getOrThrow().sealed)
         assertEquals("a code from an older rc", false, parsePairing(code.format("")).getOrThrow().sealed)
     }
+
+    @Test fun theCodeCarriesTheComputersKeyAndAOneTimeCode() {
+        val key = "AAAAAAAAAAAAAAAAAAAA_-"
+        val p = parsePairing(payload().dropLast(1) + ""","sealed":true,"key":"$key","code":"abc123"}""").getOrThrow()
+        assertEquals(key, p.key)
+        assertEquals("abc123", p.code)
+        // not a fingerprint: treated like a computer without a key, as older ones are
+        assertEquals(null, parsePairing(payload().dropLast(1) + ""","key":"no"}""").getOrThrow().key)
+        assertEquals(null, parsePairing(payload()).getOrThrow().code)
+    }
 }

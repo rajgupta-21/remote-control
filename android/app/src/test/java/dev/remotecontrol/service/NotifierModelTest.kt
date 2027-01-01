@@ -79,4 +79,9 @@ class NotifierReplayTest {
     @Test fun unknownNoticeTopicFromANewerDaemonIsIgnored() {
         assertEquals(null, noticeText(dev.remotecontrol.model.Event.Notice("something_new", "t", "x")))
     }
+
+    @Test fun aBrowserThatNeedsThePersonSaysSo() {
+        assertEquals(NoticeText("Book tickets", "Log in, please"), noticeText(dev.remotecontrol.model.Event.Notice("browser", "Book tickets", "Log in, please", "s1")))
+        assertEquals("The browser needs you", noticeText(dev.remotecontrol.model.Event.Notice("browser"))!!.title)
+    }
 }

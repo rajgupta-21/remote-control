@@ -95,10 +95,12 @@ class Notifier(private val ctx: Context) {
     /** A daemon notice (schedules, boards, updates). One notification per topic and [ref], replaced on repeat. */
     fun notice(topic: String, ref: String?, t: NoticeText) {
         if (!allowed()) return
-        val b = NotificationCompat.Builder(ctx, Constants.CHANNEL_EVENTS)
+        val waits = topic == dev.remotecontrol.model.NoticeTopic.BROWSER // the agent stands still until the person comes
+        val b = NotificationCompat.Builder(ctx, if (waits) Constants.CHANNEL_APPROVAL else Constants.CHANNEL_EVENTS)
             .setSmallIcon(R.drawable.ic_stat_rc).setColor(0xFF5B8CFF.toInt())
             .setContentTitle(t.title).setContentText(t.text).setStyle(NotificationCompat.BigTextStyle().bigText(t.text))
-            .setAutoCancel(true).setContentIntent(openIntent(null))
+            .setPriority(if (waits) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
+            .setAutoCancel(true).setContentIntent(openIntent(ref.takeIf { waits }))
         @Suppress("MissingPermission") nm.notify(("notice:$topic:${ref.orEmpty()}").hashCode(), b.build())
     }
 

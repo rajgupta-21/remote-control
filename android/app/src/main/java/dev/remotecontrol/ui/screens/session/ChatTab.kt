@@ -60,6 +60,8 @@ fun ChatTab(s: SessionUi, modifier: Modifier = Modifier, sendNow: ((queueId: Str
     listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
     /** Tapping "…continued with Kiro" opens the session that took the task over. */
     onOpenSession: (sessionId: String) -> Unit = {},
+    /** The browser card's buttons: open the live view, and take over there at once. */
+    onBrowser: (takeOver: Boolean) -> Unit = {},
 ) {
     var memoryOpen by remember { mutableStateOf<List<dev.remotecontrol.model.MemoryEntry>?>(null) }
     memoryOpen?.let { MemorySheet(it) { memoryOpen = null } }
@@ -128,6 +130,7 @@ fun ChatTab(s: SessionUi, modifier: Modifier = Modifier, sendNow: ((queueId: Str
                 is Item.Tool ->
                     if (item.subAgent != null) AgentCard(s.agents.firstOrNull { it.id == item.id }, item, onOpen = { onOpenAgent(item.id) })
                     else ToolLine(item, active = item.id == s.activeToolId)
+                is Item.Browser -> dev.remotecontrol.ui.screens.session.browser.BrowserCard(item.view, agentName(s.summary.cli), onWatch = { onBrowser(false) }, onTakeOver = { onBrowser(true) })
                 is Item.PlanItem -> PlanBlock(item.entries)
                 is Item.Notice -> SelectionContainer { Text(item.text, style = RcType.small11_5.copy(color = if (item.error) Rc.coral else Rc.soft)) }
                 is Item.TurnSummary -> TurnSummaryCard(item, onReviewChanges)

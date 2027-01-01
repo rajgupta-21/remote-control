@@ -3,6 +3,8 @@ package dev.remotecontrol.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import dev.remotecontrol.ui.theme.TextSize
 import dev.remotecontrol.ui.theme.ThemePref
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -43,14 +45,18 @@ open class ScreenPicturesTest {
     private val dir = System.getenv("RC_SHOTS")?.let(::File)
     @Before fun onlyOnRequest() = assumeTrue("RC_SHOTS is not set", dir != null)
 
-    private fun shot(name: String, wait: String? = null, content: @Composable () -> Unit) {
+    private fun shot(name: String, wait: String? = null, waitTag: String? = null, before: () -> Unit = {}, content: @Composable () -> Unit) {
         rule.setContent { RcTheme(theme, textSize) { content() } }
         wait?.let { t -> rule.waitUntil(5_000) { rule.onAllNodesWithText(t, substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() } }
+        waitTag?.let { t -> rule.waitUntil(5_000) { rule.onAllNodes(androidx.compose.ui.test.hasTestTag(t), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() } }
+        before()
         rule.waitForIdle()
         // captureToImage() waits for a screen refresh that never comes here, so the window draws itself into the picture.
         val view = rule.activity.window.decorView
         val bmp = android.graphics.Bitmap.createBitmap(view.width, view.height, android.graphics.Bitmap.Config.ARGB_8888)
         rule.runOnUiThread { view.draw(android.graphics.Canvas(bmp)) }
+        // a sheet has a window of its own, over the screen
+        org.robolectric.shadows.ShadowDialog.getLatestDialog()?.takeIf { it.isShowing }?.window?.decorView?.let { d -> rule.runOnUiThread { d.draw(android.graphics.Canvas(bmp)) } }
         val to = File(dir!!, folder).apply { mkdirs() }
         File(to, "$name.png").outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
     }
@@ -84,7 +90,7 @@ open class ScreenPicturesTest {
         tunnel = TunnelStatus("https://calm-river-1832.trycloudflare.com", true),
         devServers = listOf(DevServer(port = 5173, framework = "Vite", project = "/home/me/projects/storefront")),
         stats = MachineStats(23, 61, 84, true, 190_000), nextRun = java.time.Instant.now().plusSeconds(36_000).toString(),
-        features = listOf(Feature.SCHEDULES, Feature.CONTAINERS, Feature.KNOWLEDGE, Feature.LID_TIMEOUT, Feature.UPDATE, Feature.CONTEXT_METER, Feature.BOARDS, Feature.RULES, Feature.SEND_NOW),
+        features = listOf(Feature.SCHEDULES, Feature.CONTAINERS, Feature.KNOWLEDGE, Feature.LID_TIMEOUT, Feature.UPDATE, Feature.CONTEXT_METER, Feature.BOARDS, Feature.RULES, Feature.SEND_NOW, Feature.PHONES, Feature.BROWSER),
         version = DaemonVersion("0.4.0", "a1b2c3d"))
     private val usage = (6 downTo 0).map { UsageDay(java.time.LocalDate.now().minusDays(it.toLong()).toString(), costUsd = listOf(3.1, 5.4, 0.0, 7.8, 2.2, 6.3, 4.1)[6 - it], tokens = 1_200_000L, prompts = 20) }
     private val state = AppState(Conn.Online(48), machine, sessions, usage)
@@ -105,6 +111,41 @@ open class ScreenPicturesTest {
     @Test fun chatDone() { dev.remotecontrol.state.Store.lastTab.clear(); shot("10-chat-done") { SessionScreen(state, "c", {}) } }
     @Test fun chatEmpty() = shot("11-chat-empty") { SessionScreen(state, "d", {}) }
     @Test fun changes() { dev.remotecontrol.state.Store.lastTab["c"] = "changes"; shot("12-changes") { SessionScreen(state, "c", {}) } }
+
+    private val shop = Event.Browser(open = true, site = "bookings.example", title = "Choose your seats", step = BrowserStep(7, "Tapped “Continue”"))
+    @Composable private fun live(v: Event.Browser, w: Int = 390, h: Int = 700, field: BrowserField = BrowserField()) {
+        val b = androidx.compose.runtime.remember { dev.remotecontrol.ui.screens.session.browser.FakeBrowser(dev.remotecontrol.ui.screens.session.browser.pageFrame(w, h), field,
+            list = listOf(BrowserStep(1, "Opened bookings.example", 1_798_000_000_000), BrowserStep(2, "Typed in “City”", 1_798_000_009_000), BrowserStep(3, "Tapped “Continue”", 1_798_000_015_000))) }
+        dev.remotecontrol.ui.screens.session.browser.BrowserScreen("a", v, null, "Claude", true, {}, source = b)
+    }
+    @Test fun browserWatch() = shot("30-browser-watch", waitTag = "live-picture") { live(shop) }
+    @Test fun browserAsks() = shot("31-browser-asks", waitTag = "live-picture") { live(shop.copy(ask = "Log in to your account, then hand back.")) }
+    @Test fun browserControl() = shot("32-browser-control", waitTag = "live-picture") { live(shop.copy(control = "you")) }
+    @Test fun browserPassword() = shot("33-browser-password", waitTag = "live-picture", before = {
+        rule.onNode(androidx.compose.ui.test.hasTestTag("live-picture")).performTouchInput { down(center); up() }
+        rule.waitUntil(5_000) { rule.onAllNodes(androidx.compose.ui.test.hasTestTag("type-here")).fetchSemanticsNodes().isNotEmpty() }
+    }) { live(shop.copy(control = "you"), field = BrowserField("secret", "Password")) }
+    @Test @Config(qualifiers = "w891dp-h411dp-land-xhdpi") fun browserLandscape() = shot("34-browser-landscape", waitTag = "live-picture") { live(shop.copy(control = "you"), 1280, 620) }
+    @Test @Config(qualifiers = "w891dp-h411dp-land-xhdpi") fun browserLandscapeAsks() = shot("41-browser-landscape-asks", waitTag = "live-picture") { live(shop.copy(ask = "Log in to your account, then hand back."), 1280, 620) }
+    @Test fun browserWidePage() = shot("35-browser-wide-page", waitTag = "live-picture") { live(shop, 1280, 720) }
+    @Test fun browserSteps() = shot("36-browser-steps", waitTag = "live-picture", before = { rule.onAllNodesWithText("Steps")[0].performClick(); rule.waitUntil(5_000) { rule.onAllNodesWithText("Opened bookings.example").fetchSemanticsNodes().isNotEmpty() } }) { live(shop) }
+    @Test fun browserInChat() { dev.remotecontrol.state.Store.lastTab.clear(); shot("37-browser-chat") {
+        SessionScreen(state.copy(sessions = mapOf("c" to sessions.getValue("c").copy(browser = shop, timeline = chat.take(2) + Item.Browser("b0", shop.copy(open = false, site = "old.example", why = "Nobody used it for a while.")) + Item.Browser("b1", shop) +
+            Item.Browser("b2", shop.copy(site = "a-very-long-site-name.bookings.example", ask = "Log in to your account, then hand back."))))), "c", {})
+    } }
+    @Test fun phones() = shot("38-phones", before = { rule.waitUntil(5_000) { rule.onAllNodesWithText("Old phone").fetchSemanticsNodes().isNotEmpty() } }) {
+        dev.remotecontrol.ui.screens.PhonesSheet({}, load = { listOf(PairedPhone("a", "Google Pixel 8", 1, 1, you = true, online = true), PairedPhone("b", "Old phone", 1, System.currentTimeMillis() - 200_000_000)) }, remove = {})
+    }
+    @Composable private fun page(wide: Boolean) = dev.remotecontrol.ui.screens.session.preview.PreviewTab("pic$wide", "Claude", machine.devServers, {}, { _, _ -> }, source = object : dev.remotecontrol.ui.screens.session.preview.PreviewSource {
+        override val state = dev.remotecontrol.preview.PreviewState()
+        override suspend fun open(port: Int) = PreviewInfo("p", port, "https://x.trycloudflare.com", "c")
+        override suspend fun detail(previewId: String, requestId: String) = NetRecord(requestId, "GET", "/", 200)
+        override suspend fun replay(previewId: String, requestId: String) = detail(previewId, requestId)
+        override fun terminalLines(termId: String) = emptyList<String>()
+    }, webContent = { _, _ -> androidx.compose.material3.Text("The page") }, boardCwd = "/p", wide = wide, turned = wide)
+    private fun openPage() { rule.onAllNodesWithText(":5173", substring = true)[0].performClick(); rule.waitUntil(5_000) { rule.onAllNodesWithText("The page").fetchSemanticsNodes().isNotEmpty() } }
+    @Test fun preview() = shot("39-preview", before = ::openPage) { dev.remotecontrol.ui.components.RcScreen(header = { dev.remotecontrol.ui.components.TopBar("Preview", onBack = {}) }) { page(false) } }
+    @Test @Config(qualifiers = "w891dp-h411dp-land-xhdpi") fun previewLandscape() = shot("40-preview-landscape", before = ::openPage) { dev.remotecontrol.ui.components.RcScreen { page(true) } }
 
     private fun box(name: String, port: Int?, st: String = "running", project: String? = null, kind: String? = null) =
         Container(id = name, name = name, image = "$name:latest", state = st, project = project, kind = kind, createdAt = ago(3_000), ports = port?.let { listOf(ContainerPort("127.0.0.1", it, it)) }.orEmpty())

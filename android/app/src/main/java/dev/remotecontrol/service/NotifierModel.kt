@@ -73,6 +73,7 @@ fun noticeText(e: dev.remotecontrol.model.Event.Notice): NoticeText? {
         dev.remotecontrol.model.NoticeTopic.SCHEDULE_RUN -> "Scheduled task"
         dev.remotecontrol.model.NoticeTopic.BOARD_COMMENT -> "New comment"
         dev.remotecontrol.model.NoticeTopic.UPDATE_AVAILABLE -> "Update available"
+        dev.remotecontrol.model.NoticeTopic.BROWSER -> "The browser needs you"
         else -> return null
     }
     return NoticeText(e.title.ifBlank { fallback }, e.text)

@@ -62,6 +62,15 @@ private fun applyEvent(u: SessionUi, ev: Event, seq: Long, now: Long): SessionUi
     is Event.Changes -> u.copy(changes = ev.files)
     is Event.Error -> plainText(ev.message).let { why -> u.copy(timeline = u.timeline + Item.Notice("e$seq", why, error = true), lastError = why, activeToolId = null) }
     is Event.Memory -> if (ev.items.isEmpty() || u.timeline.any { it is Item.Memory }) u else u.copy(timeline = u.timeline + Item.Memory("m$seq", ev.items))
+    is Event.Browser -> {
+        val at = u.timeline.indexOfLast { it is Item.Browser }
+        val old = (u.timeline.getOrNull(at) as? Item.Browser)?.takeIf { it.view.open }
+        u.copy(browser = ev.takeIf { it.open }, timeline = when {
+            old != null -> u.timeline.toMutableList().also { it[at] = old.copy(view = ev) }
+            ev.open -> u.timeline + Item.Browser("b$seq", ev)
+            else -> u.timeline
+        })
+    }
     is Event.ContextTidied -> u.copy(timeline = u.timeline + Item.Notice("ct$seq", TIDIED_LINE, error = false))
     is Event.Limit -> u.copy(timeline = u.timeline + Item.Limit("l$seq", ev.cli, ev.resetsAt), activeToolId = null)
     is Event.Failover -> u.copy(timeline = u.timeline + Item.Failover("f$seq", ev.from, ev.to, ev.sessionId), activeToolId = null)

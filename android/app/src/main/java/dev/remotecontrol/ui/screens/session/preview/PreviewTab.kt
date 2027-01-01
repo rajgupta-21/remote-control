@@ -11,7 +11,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -97,6 +102,11 @@ fun PreviewTab(
     /** The session's project when the computer has boards ([dev.remotecontrol.model.Feature.BOARDS]); null hides "Add to board". */
     boardCwd: String? = null,
     boards: dev.remotecontrol.ui.screens.board.BoardsSource? = null,
+    /** The screen is wide right now: the page gets all of it, with the buttons beside it. */
+    wide: Boolean = false,
+    /** The landscape button is on. */
+    turned: Boolean = false,
+    onTurn: (Boolean) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val preview = sessionPort[sessionId]?.let { byPort[it] }
@@ -128,6 +138,7 @@ fun PreviewTab(
     }
 
     if (p == null) {
+        androidx.compose.runtime.LaunchedEffect(Unit) { onTurn(false) }
         failed?.let { (port, msg) ->
             val noTunnel = "cloudflared" in msg
             ErrorState(
@@ -176,18 +187,33 @@ fun PreviewTab(
     val consoles = source.state.console(p.previewId)
     val nets = source.state.net(p.previewId)
 
-    Column(Modifier.fillMaxSize()) {
+    // Moved, not built again, when the phone is turned: the page keeps its login, scroll position and open forms.
+    // A new cookie (another session reopened this port) does need a fresh WebView with that cookie set.
+    val web = remember(p.cookie) { androidx.compose.runtime.movableContentOf { webContent(p, hooks) } }
+    val turn: @Composable () -> Unit = { IconBtn(R.drawable.ic_rotate, if (turned) "Turn back" else "Landscape", { onTurn(!turned) }, Modifier.testTag("landscape"), tint = if (turned) Rc.accentHi else Rc.soft) }
+    val shoot = {
+        hooks.capture()?.let { bmp ->
+            val bytes = java.io.ByteArrayOutputStream().also { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+            dev.remotecontrol.ui.screens.session.encodeImageForPrompt(bytes, "preview.jpg")?.let { onScreenshot(AttachmentPreview("preview :${p.port}", true), it) }
+        }
+        Unit
+    }
+    if (wide) Row(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout)) {
+        Column(Modifier.fillMaxHeight().width(48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            turn()
+            IconBtn(R.drawable.ic_refresh, "Reload", { hooks.reload() })
+            IconBtn(R.drawable.ic_camera, "Screenshot to chat", shoot)
+        }
+        Box(Modifier.weight(1f).fillMaxHeight()) { web() }
+    } else Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             IconBtn(R.drawable.ic_back, "Close preview", { setPreview(null); inspecting = false })
             Text(":${p.port}", style = RcType.mono11.copy(color = Rc.text))
             IconBtn(R.drawable.ic_refresh, "Reload", { hooks.reload() })
+            turn()
             Chip(WIDTHS[widthIdx].first, dropdown = true) { widthIdx = (widthIdx + 1) % WIDTHS.size; hooks.width(WIDTHS[widthIdx].second) }
             Chip("Inspect", icon = R.drawable.ic_cursor, selected = inspecting) { inspecting = !inspecting; hooks.inspect(inspecting) }
-            IconBtn(R.drawable.ic_camera, "Screenshot to chat", {
-                val bmp = hooks.capture() ?: return@IconBtn
-                val bytes = java.io.ByteArrayOutputStream().also { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
-                dev.remotecontrol.ui.screens.session.encodeImageForPrompt(bytes, "preview.jpg")?.let { onScreenshot(AttachmentPreview("preview :${p.port}", true), it) }
-            })
+            IconBtn(R.drawable.ic_camera, "Screenshot to chat", shoot)
             if (boardCwd != null) IconBtn(R.drawable.ic_image, "Add to board", {
                 val bmp = hooks.capture()
                 scope.launch {
@@ -197,8 +223,7 @@ fun PreviewTab(
             }, Modifier.testTag("add-to-board"))
             IconBtn(R.drawable.ic_expand, if (full) "Exit full screen" else "Full screen", { full = !full })
         }
-        // a new cookie (another session reopened this port) needs a fresh WebView with that cookie set
-        Box(Modifier.weight(1f).fillMaxWidth()) { androidx.compose.runtime.key(p.cookie) { webContent(p, hooks) } }
+        Box(Modifier.weight(1f).fillMaxWidth()) { web() }
         if (!full) Column(Modifier.fillMaxWidth().background(Rc.raised)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Segmented(listOf("Console ${consoles.size}", "Network ${nets.size}", "Server"), drawer, Modifier.weight(1f)) { drawer = it; drawerOpen = true }

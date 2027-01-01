@@ -160,7 +160,7 @@ function browserCmd(what: string | undefined): number {
   if (what !== 'setup') { console.log('Usage: rc browser setup'); return 1; }
   const cli = join(dirname(fileURLToPath(import.meta.url)), '..', 'node_modules', 'playwright-core', 'cli.js');
   const r = spawnSync(process.execPath, [cli, 'install', 'chromium', '--no-shell'], { stdio: 'inherit' });
-  console.log(r.status === 0 ? 'The browser is ready. Ask an agent to open a website, then tap Watch Live in its chat.' : 'The browser could not be downloaded. Check the internet connection and run this again.');
+  console.log(r.status === 0 ? 'The browser is ready. Ask an agent to open a website, then tap Watch live in its chat.' : 'The browser could not be downloaded. Check the internet connection and run this again.');
   return r.status ?? 1;
 }
 

@@ -53,7 +53,10 @@ fun toolIcon(t: Item.Tool): Int = when {
 }
 
 /** The text a tool line shows: "Started agent X" for a sub-agent, the command for a generically named shell step, else its title. */
-fun toolTitle(t: Item.Tool): String = t.subAgent?.let { "Started agent $it" } ?: commandSummary(t) ?: t.title
+private val BROWSER_TOOL = Regex("^mcp__rc-notes__browser_(\\w+)$")
+private val BROWSER_WORDS = mapOf("open" to "Opened a page", "snapshot" to "Read the page", "click" to "Tapped on the page", "type" to "Filled in a field", "select" to "Chose an option", "press" to "Pressed a key",
+    "scroll" to "Scrolled the page", "back" to "Went back a page", "wait" to "Waited for the page", "tabs" to "Looked at the tabs", "size" to "Changed the page size", "screenshot" to "Took a picture of the page", "ask_person" to "Asked you to help in the browser")
+fun toolTitle(t: Item.Tool): String = BROWSER_TOOL.find(t.title)?.let { BROWSER_WORDS[it.groupValues[1]] ?: "Used the browser" } ?: t.subAgent?.let { "Started agent $it" } ?: commandSummary(t) ?: t.title
 
 /** Titles some CLIs give every shell step (kiro-cli: "Run Command"), which say nothing on their own. */
 private val GENERIC_SHELL = setOf("run command", "shell", "bash", "execute", "terminal")

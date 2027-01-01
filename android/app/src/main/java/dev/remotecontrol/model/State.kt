@@ -42,6 +42,8 @@ data class SessionUi(
     val commands: List<SlashCommand> = emptyList(),
     val activeToolId: String? = null,
     val lastError: String? = null,
+    /** The agent's browser while it is open. */
+    val browser: Event.Browser? = null,
     /** Daemon's lastSeq when we (re)connected; until [lastSeq] reaches it we are replaying history. */
     val syncedSeq: Long = 0,
 ) {
@@ -76,6 +78,9 @@ sealed interface Item {
             fun of(id: String, text: String, thought: Boolean = false) = StringBuilder(text).let { AgentText(id, it, it.length, thought) }
         }
     }
+
+    /** The browser in the chat; updated in place while it is open. */
+    data class Browser(override val id: String, val view: Event.Browser) : Item
 
     data class Tool(
         override val id: String,

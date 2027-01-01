@@ -70,4 +70,12 @@ class ComputersTest {
         assertEquals(true, seals.sealed)
         assertEquals("an answer without the feature changes nothing", true, Computers.withRoutes(seals, "https://b.trycloudflare.com", null, seals = false).sealed)
     }
+
+    @Test fun theOneTimeCodeIsForgottenOnceWeAreConnectedButTheKeyStays() {
+        val p = p("work").copy(key = "k", code = "c")
+        assertEquals("c", Computers.withRoutes(p, null, null).code)
+        val after = Computers.withRoutes(p, null, null, known = true)
+        assertEquals(null, after.code)
+        assertEquals("k", after.key)
+    }
 }

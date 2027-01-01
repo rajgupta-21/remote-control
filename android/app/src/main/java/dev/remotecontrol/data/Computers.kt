@@ -21,10 +21,10 @@ object Computers {
         sorted(list.map { if (it.pairing.id == id) it.copy(lastUsedAt = now, os = os ?: it.os) else it })
 
     /** The same pairing with the addresses the computer just reported; anything unusable or missing keeps the old one. */
-    fun withRoutes(p: Pairing, tunnelUrl: String?, relay: dev.remotecontrol.model.RelayRoute?, seals: Boolean = false): Pairing {
+    fun withRoutes(p: Pairing, tunnelUrl: String?, relay: dev.remotecontrol.model.RelayRoute?, seals: Boolean = false, /** we are connected: the one-time code has done its work */ known: Boolean = false): Pairing {
         val url = tunnelUrl?.takeIf { it.startsWith("https://") }?.let { "wss://" + it.removePrefix("https://").trimEnd('/') + dev.remotecontrol.constants.Constants.WS_PATH }
             ?.takeIf { dev.remotecontrol.pairing.tunnelOk(it) }
-        return p.copy(url = url ?: p.url, relay = relay?.takeIf { dev.remotecontrol.pairing.relayOk(it) } ?: p.relay, sealed = p.sealed || seals)
+        return p.copy(url = url ?: p.url, relay = relay?.takeIf { dev.remotecontrol.pairing.relayOk(it) } ?: p.relay, sealed = p.sealed || seals, code = if (known) null else p.code)
     }
 
     fun forget(list: List<SavedComputer>, id: String): List<SavedComputer> = list.filter { it.pairing.id != id }

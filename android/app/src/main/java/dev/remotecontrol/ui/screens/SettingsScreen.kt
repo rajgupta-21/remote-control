@@ -88,6 +88,7 @@ fun SettingsScreen(
     val ctx = LocalContext.current
     var forgetting by remember { mutableStateOf<dev.remotecontrol.data.SavedComputer?>(null) }
     var picker by remember { mutableStateOf<String?>(null) }
+    var phones by remember { mutableStateOf(false) }
     val m = state.machine
     val pm = ctx.getSystemService(PowerManager::class.java)
     val exempt = pm?.isIgnoringBatteryOptimizations(ctx.packageName) == true
@@ -155,6 +156,13 @@ fun SettingsScreen(
                 }
                 GroupItem("Scan a new pairing code", divider = activeId != null || computers.isNotEmpty(), titleColor = Rc.accentHi, leading = { RcIcon(R.drawable.ic_qr, tint = Rc.accentHi) }, onClick = onPair)
             }
+            if (m?.has(dev.remotecontrol.model.Feature.PHONES) == true && state.conn is Conn.Online) {
+                Spacer(Modifier.height(Rc.space.s))
+                Group {
+                    GroupItem("Phones of ${computers.firstOrNull { it.pairing.id == activeId }?.label ?: m.name}", subtitle = "Who can use this computer", leading = { RcIcon(R.drawable.ic_phone) },
+                        trailing = { RcIcon(R.drawable.ic_right, tint = Rc.faint) }, modifier = Modifier.testTag("phones"), onClick = { phones = true })
+                }
+            }
             Caption(if (computers.size > 1) "Long-press a computer to forget it. If one can't connect, run rc pair on it and scan again." else "The address changes when the computer restarts. If the app can't connect, run rc pair and scan again.")
             SectionTitle("About")
             Group {
@@ -178,6 +186,7 @@ fun SettingsScreen(
         "code" -> Choices("Code font size", listOf("Small", "Default", "Large"), appearance.codeSp - 10, { picker = null }) { onAppearance(appearance.copy(codeSp = 10 + it)) }
         "ask" -> Choices("Ask before", ASK_LABELS.map { it.second }, ASK_LABELS.indexOfFirst { it.first == askDefault }, { picker = null }) { onAskDefault(ASK_LABELS[it].first) }
     }
+    if (phones) PhonesSheet({ phones = false })
     forgetting?.let { c ->
         AlertDialog(
             onDismissRequest = { forgetting = null }, containerColor = Rc.raised,

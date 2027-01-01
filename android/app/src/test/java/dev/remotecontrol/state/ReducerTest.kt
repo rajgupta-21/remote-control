@@ -191,4 +191,23 @@ class ReducerTest {
         st = reduce(st, f(acp("""{"sessionUpdate":"tool_call","toolCallId":"c1","title":"Run Command","kind":"execute","status":"in_progress","rawInput":{"command":"ls android/app"}}""")))
         assertEquals("ls android/app", (st.s1().timeline.single() as Item.Tool).command)
     }
+
+    private fun browser(json: String) = dev.remotecontrol.model.RcJson.decodeFromString(dev.remotecontrol.model.EventSerializer, "{\"kind\":\"browser\",${json.replace('\'', '"')}}")
+    @Test fun theBrowserIsOneCardThatChangesInPlace() {
+        var st = reduce(start(), f(browser("'open':true,'control':'agent','site':'','title':''")))
+        st = reduce(st, f(Event.User("go on")))
+        st = reduce(st, f(browser("'open':true,'control':'agent','site':'shop.test','title':'Shop','step':{'n':2,'text':'Tapped “Buy”','at':5}")))
+        assertEquals(2, st.s1().timeline.size)
+        assertEquals("shop.test", (st.s1().timeline[0] as Item.Browser).view.site)
+        assertEquals(2, st.s1().browser!!.step!!.n)
+        st = reduce(st, f(browser("'open':false,'control':'agent','site':'shop.test','title':'Shop','why':'Nobody used it'")))
+        assertNull(st.s1().browser)
+        assertEquals("Nobody used it", (st.s1().timeline[0] as Item.Browser).view.why)
+        st = reduce(st, f(browser("'open':true,'control':'agent','site':'b.test','title':''")))
+        assertEquals("a browser opened later is a new card", 3, st.s1().timeline.size)
+    }
+
+    @Test fun closingABrowserThatWasNeverShownAddsNothing() {
+        assertEquals(0, reduce(start(), f(browser("'open':false,'control':'agent','site':'','title':''"))).s1().timeline.size)
+    }
 }

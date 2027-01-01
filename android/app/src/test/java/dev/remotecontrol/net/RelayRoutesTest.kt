@@ -7,6 +7,7 @@ import dev.remotecontrol.model.Route
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -186,5 +187,74 @@ class RelayRoutesTest {
         c.connect(tunnelOnly(sealed = true)) { emptyMap() }
         withTimeout(8_000) { c.status.first { it is Conn.Rejected } }
         Unit
+    }
+
+    /** A computer with its own key, like today's daemon. */
+    private inner class KeyedComputer(val who: FakeComputer = FakeComputer(token), private val after: (RelaySeal, WebSocket) -> Unit = { _, _ -> }) : WebSocketListener() {
+        private var seal: RelaySeal? = null
+        var transcript = ByteArray(0)
+        var hello: kotlinx.serialization.json.JsonObject? = null
+        override fun onOpen(webSocket: WebSocket, response: Response) { sockets += webSocket }
+        override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+            val s = seal ?: return run {
+                val (answer, made) = who.answer(bytes.toByteArray())
+                transcript = "rc phone v2".toByteArray() + bytes.toByteArray() + answer; seal = made
+                webSocket.send(answer.toByteString())
+            }
+            val m = s.open(bytes.toByteArray()) as? RelaySeal.Opened.Text ?: return
+            hello = Json.parseToJsonElement(m.text).jsonObject
+            s.text(helloReply(m.text)).forEach { webSocket.send(it.toByteString()) }
+            after(s, webSocket)
+        }
+    }
+    private val device = MemoryDevice("Pixel 8")
+    private fun keyed(goneAfterMs: Long = 0) = RcClient(scope, testHttp(), Backoff(base = 50, max = 200, jitter = 0.0), goneAfterMs, device) { true }
+
+    @Test fun thePhoneProvesItsKeyAndUsesItsOneTimeCode() {
+        val computer = KeyedComputer()
+        tunnel = { MockResponse().withWebSocketUpgrade(computer) }
+        keyed().run { connect(tunnelOnly(sealed = true).copy(key = computer.who.fingerprint, code = "one-time")) { emptyMap() }; online() }
+        val phone = computer.hello!!["phone"]!!.jsonObject
+        assertEquals("Pixel 8", phone["name"]!!.jsonPrimitive.content)
+        assertEquals("one-time", phone["code"]!!.jsonPrimitive.content)
+        assertEquals(device.publicKey(), phone["key"]!!.jsonPrimitive.content)
+        assertTrue(java.security.Signature.getInstance("SHA256withECDSA").run {
+            initVerify(device.pair.public); update(computer.transcript); verify(java.util.Base64.getDecoder().decode(phone["sig"]!!.jsonPrimitive.content))
+        })
+    }
+
+    @Test fun anotherComputerWithTheRightTokenGetsNothingAndThePersonIsTold() = runBlocking {
+        val computer = KeyedComputer()
+        tunnel = { MockResponse().withWebSocketUpgrade(computer) }
+        val c = keyed()
+        c.connect(tunnelOnly(sealed = true).copy(key = FakeComputer(token).fingerprint)) { emptyMap() }
+        val st = withTimeout(8_000) { c.status.first { it is Conn.Rejected } } as Conn.Rejected
+        assertTrue(st.message, st.message.startsWith("The computer that answered is not the one you paired."))
+        assertEquals(null, computer.hello)
+    }
+
+    @Test fun aKeyStoreThatFailsDoesNotStopTheApp() {
+        val computer = KeyedComputer()
+        tunnel = { MockResponse().withWebSocketUpgrade(computer) }
+        val broken = object : DeviceKey { override val name = "x"; override fun publicKey() = throw IllegalStateException("keystore"); override fun sign(data: ByteArray) = "" }
+        RcClient(scope, testHttp(), Backoff(base = 50, max = 200, jitter = 0.0), 0, broken) { true }.run { connect(tunnelOnly(sealed = true).copy(key = computer.who.fingerprint)) { emptyMap() }; online() }
+        assertEquals(null, computer.hello!!["phone"])
+    }
+
+    @Test fun livePicturesArriveNextToTheMessages() = runBlocking {
+        val jpeg = ByteArray(50_000) { it.toByte() }
+        lateinit var send: () -> Unit
+        val computer = KeyedComputer(after = { s, w -> send = { val meta = """{"kind":"browser","sessionId":"s1"}""".toByteArray()
+            val body = byteArrayOf(0, meta.size.toByte()) + meta + jpeg
+            w.send(s.record(4, body, 0, body.size).toByteString()) } })
+        tunnel = { MockResponse().withWebSocketUpgrade(computer) }
+        val c = keyed()
+        c.connect(tunnelOnly(sealed = true).copy(key = computer.who.fingerprint)) { emptyMap() }
+        c.online()
+        val got = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { c.pictures.first() }
+        send()
+        val blob = withTimeout(5_000) { got.await() }.value
+        assertEquals("s1", blob.meta["sessionId"]!!.jsonPrimitive.content)
+        assertTrue(jpeg.contentEquals(blob.data))
     }
 }

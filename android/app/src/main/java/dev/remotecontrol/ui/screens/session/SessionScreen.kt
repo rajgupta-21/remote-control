@@ -68,7 +68,7 @@ fun sessionTabs(u: SessionUi): List<TabSpec> = listOf(
 )
 
 /** Tools that open full-screen on top of a tab and close back to it. */
-enum class SessionTool(val title: String) { Preview("Preview"), Terminal("Terminal"), Repository("Repository") }
+enum class SessionTool(val title: String) { Preview("Preview"), Terminal("Terminal"), Repository("Repository"), Browser("Browser") }
 
 /**
  * Where an older tab key lands now (saved `lastTab`, palette "Open …", Home's preview row): the tab to show and the
@@ -78,6 +78,7 @@ fun routeTab(key: String): Pair<String, SessionTool?> = when (key) {
     "chat", "changes", "files" -> key to null
     "preview" -> "chat" to SessionTool.Preview
     "terminal" -> "chat" to SessionTool.Terminal
+    "browser" -> "chat" to SessionTool.Browser
     "git" -> "changes" to SessionTool.Repository
     else -> "chat" to null
 }
@@ -114,6 +115,10 @@ fun SessionScreen(
     val opening = remember(id) { routeTab(Store.lastTab[id] ?: "chat") }
     var tab by rememberSaveable(id) { mutableStateOf(opening.first) }
     var tool by rememberSaveable(id) { mutableStateOf(opening.second) }
+    /** Preview is turned on its side. */
+    var turned by rememberSaveable(id) { mutableStateOf(false) }
+    /** The browser's card asked to take over at once. */
+    var takeOver by remember { mutableStateOf(false) }
     androidx.compose.runtime.SideEffect { Store.lastTab[id] = tab }
     var switching by remember { mutableStateOf(false) }
     if (switching) dev.remotecontrol.ui.screens.SessionSwitcherSheet(id, onPick = { switching = false; onSwitch(it) }, onDismiss = { switching = false })
@@ -221,15 +226,23 @@ fun SessionScreen(
         FileViewScreen(id, path, fileLine, onClose = { fileAt = null }, onAsk = toChat, onAttach = mention, dock = dock)
         return
     }
+    if (tool == SessionTool.Browser) {
+        dev.remotecontrol.ui.screens.session.browser.BrowserScreen(id, s.browser, (s.timeline.lastOrNull { it is Item.Browser } as? Item.Browser)?.view, agentName(sum.cli),
+            online = state.conn is dev.remotecontrol.model.Conn.Online, onBack = { tool = null }, takeOver = takeOver, dock = dock)
+        return
+    }
     // Preview, Terminal and the full repository: full screen over the tab they were opened from; Back returns to it.
     tool?.let { t ->
-        androidx.activity.compose.BackHandler { tool = null }
-        RcScreen(header = { TopBar(t.title, subtitle = sum.title, onBack = { tool = null }) }, bottom = { dock?.invoke() }) {
+        androidx.activity.compose.BackHandler { if (turned) turned = false else tool = null }
+        val wide = dev.remotecontrol.ui.components.landscapeMode(turned && t == SessionTool.Preview) && t == SessionTool.Preview
+        RcScreen(header = { if (!wide) TopBar(t.title, subtitle = sum.title, onBack = { tool = null }) }, bottom = { dock?.invoke() }) {
             Box(Modifier.fillMaxSize().testTag("tool-${t.name.lowercase()}")) {
                 when (t) {
+                    SessionTool.Browser -> Unit // its own page, above
                     SessionTool.Preview -> dev.remotecontrol.ui.screens.session.preview.PreviewTab(id, agentName(sum.cli), state.machine?.devServers.orEmpty(), onAsk = toChat,
                         onScreenshot = { pv, att -> outgoing += pv to att; tool = null; tab = "chat" },
-                        boardCwd = sum.cwd.takeIf { state.machine?.has(dev.remotecontrol.model.Feature.BOARDS) == true })
+                        boardCwd = sum.cwd.takeIf { state.machine?.has(dev.remotecontrol.model.Feature.BOARDS) == true },
+                        wide = wide, turned = turned, onTurn = { turned = it })
                     SessionTool.Terminal -> dev.remotecontrol.ui.screens.session.term.TerminalTab(id, onAsk = toChat, onOpenFile = { p, n -> fileAt = p; fileLine = n })
                     SessionTool.Repository -> {
                         val uri = androidx.compose.ui.platform.LocalUriHandler.current
@@ -261,6 +274,7 @@ fun SessionScreen(
                 }
                 // Beside the tabs there is room for these two; next to the title they cut it down to a few letters.
                 ScrollTabs(sessionTabs(s), tab, trailing = {
+                    if (s.browser != null) IconBtn(R.drawable.ic_eye, "Watch the browser live", { takeOver = false; tool = SessionTool.Browser }, Modifier.testTag("open-browser"), tint = if (s.browser.ask != null && s.browser.control != "you") Rc.amber else Rc.accentHi)
                     IconBtn(R.drawable.ic_globe, "Preview", { tool = SessionTool.Preview }, Modifier.testTag("open-preview"))
                     IconBtn(R.drawable.ic_term, "Terminal", { tool = SessionTool.Terminal }, Modifier.testTag("open-terminal"))
                 }, onSelect = { tab = it })
@@ -296,7 +310,7 @@ fun SessionScreen(
         Box(Modifier.fillMaxSize()) {
             when (tab) {
                 "chat" -> ChatTab(s, sendNow = if (state.machine?.has(dev.remotecontrol.model.Feature.SEND_NOW) == true) { q -> Store.launch("Couldn't send your message") { Store.sendNow(id, q) } } else null, onOpenAgent = { agentAt = it }, listState = chatList,
-                    onOpenPath = openPath, onReviewChanges = { tab = "changes" }, onOpenSession = onSwitch)
+                    onOpenPath = openPath, onReviewChanges = { tab = "changes" }, onOpenSession = onSwitch, onBrowser = { now -> takeOver = now; tool = SessionTool.Browser })
                 "changes" -> ChangesTab(
                     s, onAsk = { text -> draft = text; tab = "chat" }, onOpen = { diffAt = it },
                     onSendReview = { text -> tab = "chat"; Store.launch("Couldn't send the review") { Store.prompt(id, text); Store.clearComments(id) } },

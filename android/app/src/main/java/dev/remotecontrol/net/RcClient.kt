@@ -47,6 +47,8 @@ class RcClient(
     http: OkHttpClient,
     private val backoff: Backoff = Backoff(),
     private val addressGoneAfterMs: Long = Constants.ADDRESS_GONE_AFTER_MS,
+    /** This phone's own key, for computers that ask for it. */
+    private val device: DeviceKey? = null,
     /** False when the phone itself has no working internet — then a DNS failure says nothing about the tunnel. */
     private val networkUp: () -> Boolean = { true },
 ) {
@@ -57,6 +59,9 @@ class RcClient(
     val inbound: SharedFlow<Tagged<Inbound>> = _inbound
     private val _hellos = MutableSharedFlow<Tagged<HelloOk>>(extraBufferCapacity = 8)
     val hellos: SharedFlow<Tagged<HelloOk>> = _hellos
+    private val _pictures = MutableSharedFlow<Tagged<LinkEv.Blob>>(extraBufferCapacity = 2, onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
+    /** Live pictures. Only the newest counts, so old ones are dropped. */
+    val pictures: SharedFlow<Tagged<LinkEv.Blob>> = _pictures
     /** Bumped by every connect: identifies the current connection. */
     @Volatile var generation = 0L
         private set
@@ -160,8 +165,10 @@ class RcClient(
             l = withTimeoutOrNull(Constants.HELLO_TIMEOUT_MS) { links.open(route, p) } ?: return Dial.No(route, NoWay.Unreachable)
             val id = ids.incrementAndGet()
             val at = System.nanoTime()
+            val phone = l.transcript?.let { t -> device?.let { d -> proof(d, t, p.code) } }
             l.send(buildJsonObject {
                 put("id", id); put("type", "hello"); put("token", p.token); put("protocol", Constants.PROTOCOL_VERSION)
+                phone?.let { put("phone", it) }
                 putJsonObject("lastSeq") { lastSeq().forEach { (k, v) -> put(k, v) } }
             }.toString())
             return withTimeoutOrNull(Constants.HELLO_TIMEOUT_MS) {
@@ -174,13 +181,14 @@ class RcClient(
                             no = Dial.No(route, if (f.error?.code == "unauthorized") NoWay.Rejected else NoWay.Unreachable, f.error?.message)
                         }
                     }
+                    is LinkEv.Blob -> Unit // nobody watches yet
                     is LinkEv.Closed -> no = Dial.No(route, if (ev.code == Constants.CLOSE_UNAUTHORIZED) NoWay.Rejected else NoWay.Unreachable)
                     null -> no = Dial.No(route, NoWay.Unreachable)
                 }
                 no
             } ?: Dial.No(route, NoWay.Unreachable)
         } catch (e: LinkFailed) {
-            return Dial.No(route, e.why)
+            return Dial.No(route, e.why, if (e.why == NoWay.OtherComputer) OTHER_COMPUTER else null)
         } finally { if (!won) l?.close() }
     }
 
@@ -203,7 +211,7 @@ class RcClient(
                 when (val d = if (left.isEmpty()) results.receive() else withTimeoutOrNull(Constants.NEXT_ROUTE_AFTER_MS) { results.receive() }) {
                     null -> next()
                     is Dial.Ok -> { won(d); winner = true }
-                    is Dial.No -> { running--; failed += d; if (d.why == NoWay.Rejected) break }
+                    is Dial.No -> { running--; failed += d; if (d.why == NoWay.Rejected || d.why == NoWay.OtherComputer) break }
                 }
             }
         } finally {
@@ -227,7 +235,7 @@ class RcClient(
             val failed: List<Dial.No>
             try {
                 failed = dial(p, lastSeq) { ok = it }
-                rejected = failed.firstOrNull { it.why == NoWay.Rejected }?.let { it.message ?: NOT_PAIRED }
+                rejected = failed.firstOrNull { it.why == NoWay.Rejected || it.why == NoWay.OtherComputer }?.let { it.message ?: NOT_PAIRED }
                 ok?.let { o ->
                     // A superseded loop must not take the place of the new one.
                     if (!synchronized(this) { (gen == generation).also { if (it) link = o.link } }) return
@@ -271,6 +279,7 @@ class RcClient(
     private suspend fun pump(l: Link<String>, gen: Long): Int {
         for (ev in l.events) when (ev) {
             is LinkEv.Closed -> return ev.code
+            is LinkEv.Blob -> _pictures.emit(Tagged(gen, ev))
             is LinkEv.Data -> {
                 val f = runCatching { parseFrame(ev.value) }.getOrNull() ?: continue
                 if (f is Inbound.Reply) waiting.remove(f.replyTo)?.complete(f) else _inbound.emit(Tagged(gen, f))
@@ -279,7 +288,15 @@ class RcClient(
         return 0
     }
 
-    private companion object { const val NOT_PAIRED = "This phone is not paired with this computer." }
+    /** Null when the phone's key store doesn't work: the computer then refuses this phone, and the person is told to pair again. */
+    private fun proof(d: DeviceKey, transcript: ByteArray, code: String?) = try {
+        buildJsonObject { put("key", d.publicKey()); put("name", d.name); put("sig", d.sign(transcript)); code?.let { put("code", it) } }
+    } catch (e: Exception) { runCatching { android.util.Log.w("rc", "this phone's key can't be used", e) }; null }
+
+    private companion object {
+        const val NOT_PAIRED = "This phone is not paired with this computer."
+        const val OTHER_COMPUTER = "The computer that answered is not the one you paired. If you set rc up again, run rc pair and scan the new code."
+    }
 
     @Suppress("unused") private val json = RcJson
 }

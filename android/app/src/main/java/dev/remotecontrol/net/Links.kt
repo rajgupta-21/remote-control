@@ -42,16 +42,22 @@ enum class NoWay {
     ComputerOffline,
     /** This phone isn't paired (any more). */
     Rejected,
+    /** Something answered in the computer's place, or the computer was set up again. */
+    OtherComputer,
 }
 class LinkFailed(val why: NoWay, cause: Throwable? = null) : Exception(why.name, cause)
 
 sealed interface LinkEv<out T> {
     data class Data<T>(val value: T) : LinkEv<T>
+    /** A picture, next to the normal messages. */
+    class Blob(val meta: kotlinx.serialization.json.JsonObject, val data: ByteArray) : LinkEv<Nothing>
     data class Closed(val code: Int) : LinkEv<Nothing>
 }
 /** One open connection. What arrives, and its end, come through [events]. */
 interface Link<T> {
     val events: ReceiveChannel<LinkEv<T>>
+    /** What this phone signs to prove its key; null when the computer doesn't ask for it. */
+    val transcript: ByteArray? get() = null
     /** False when the link is already closed. */
     fun send(data: T): Boolean
     fun close()
@@ -65,12 +71,12 @@ class Links(http: OkHttpClient, private val scope: CoroutineScope) {
     private val polls = http.newBuilder().callTimeout(Constants.RELAY_POLL_TIMEOUT_MS, TimeUnit.MILLISECONDS).readTimeout(Constants.RELAY_POLL_TIMEOUT_MS, TimeUnit.MILLISECONDS).build()
 
     suspend fun open(route: Route, p: Pairing): Link<String> = when (route) {
-        Route.Tunnel -> if (p.sealed) sealed(socket(p.url, null, { on -> BytesListener(on) }, { s, b -> s.send(b.toByteString()) }), p.token)
+        Route.Tunnel -> if (p.sealed || p.key != null) sealed(socket(p.url, null, { on -> BytesListener(on) }, { s, b -> s.send(b.toByteString()) }), p)
             else socket(p.url, null, { onText -> TextListener(onText) }, { s, t -> s.send(t) }) // an older rc
         Route.Relay, Route.RelayHttps -> {
             val relay = p.relay ?: throw LinkFailed(NoWay.Unreachable)
             val base = "${relay.url}/r/${RelaySeal.room(p.token)}/phone"
-            sealed(if (route == Route.Relay) socket("$base/ws", relay, { on -> BytesListener(on) }, { s, b -> s.send(b.toByteString()) }) else poll(base, relay), p.token)
+            sealed(if (route == Route.Relay) socket("$base/ws", relay, { on -> BytesListener(on) }, { s, b -> s.send(b.toByteString()) }) else poll(base, relay), p)
         }
     }
 
@@ -183,20 +189,27 @@ class Links(http: OkHttpClient, private val scope: CoroutineScope) {
     }
 
     // ---- the seal: the relay and the tunnel pass these bytes on and can't read them ----
-    private suspend fun sealed(raw: Link<ByteArray>, token: String): Link<String> {
+    private suspend fun sealed(raw: Link<ByteArray>, p: Pairing): Link<String> {
         var kept = false
         try {
-            val hi = RelaySeal.greeting()
+            val shake = p.key?.let { Handshake(p.token, it) }
+            val hi = shake?.greeting ?: RelaySeal.greeting()
             raw.send(hi)
             val first = withTimeoutOrNull(Constants.HELLO_TIMEOUT_MS) { raw.events.receiveCatching().getOrNull() }
             if (first is LinkEv.Closed && first.code == Constants.CLOSE_UNAUTHORIZED) throw LinkFailed(NoWay.Rejected)
-            val seal = (first as? LinkEv.Data)?.let { RelaySeal.make(RelaySeal.Role.phone, token, hi, it.value) } ?: throw LinkFailed(NoWay.Unreachable)
+            val answer = (first as? LinkEv.Data)?.value ?: throw LinkFailed(NoWay.Unreachable)
+            val made = when (val r = shake?.finish(answer)) {
+                null -> SealedLink(raw, RelaySeal.make(RelaySeal.Role.phone, p.token, hi, answer) ?: throw LinkFailed(NoWay.Unreachable), scope, null)
+                is Handshake.Result.Ok -> SealedLink(raw, r.seal, scope, r.transcript)
+                Handshake.Result.Unusable -> throw LinkFailed(NoWay.Unreachable)
+                Handshake.Result.OtherComputer -> throw LinkFailed(NoWay.OtherComputer)
+            }
             kept = true
-            return SealedLink(raw, seal, scope)
+            return made
         } finally { if (!kept) raw.close() }
     }
 
-    private class SealedLink(private val raw: Link<ByteArray>, private val seal: RelaySeal, scope: CoroutineScope) : Link<String> {
+    private class SealedLink(private val raw: Link<ByteArray>, private val seal: RelaySeal, scope: CoroutineScope, override val transcript: ByteArray?) : Link<String> {
         override val events = Channel<LinkEv<String>>(Channel.UNLIMITED)
         private val job = Job(scope.coroutineContext[Job])
         @Volatile private var heard = System.nanoTime()
@@ -205,12 +218,14 @@ class Links(http: OkHttpClient, private val scope: CoroutineScope) {
             val s = CoroutineScope(scope.coroutineContext + job)
             s.launch {
                 for (ev in raw.events) when (ev) {
+                    is LinkEv.Blob -> Unit // only made here, below
                     is LinkEv.Closed -> end(ev.code)
                     is LinkEv.Data -> {
                         heard = System.nanoTime()
                         // A record that doesn't open: something on the way changed it. Start over with new keys.
                         when (val m = runCatching { seal.open(ev.value) }.getOrElse { return@launch end(CLOSE_LOST) }) {
                             is RelaySeal.Opened.Text -> events.trySend(LinkEv.Data(m.text))
+                            is RelaySeal.Opened.Blob -> events.trySend(LinkEv.Blob(m.meta, m.data))
                             RelaySeal.Opened.Ping -> sealAndSend { listOf(seal.pong()) }
                             else -> Unit
                         }

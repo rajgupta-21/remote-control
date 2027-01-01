@@ -105,6 +105,10 @@ object Feature {
     const val CONTAINERS = "containers"
     /** Rules both CLIs follow (CLAUDE.md, mirrored to kiro's steering) and Claude's memories: Library → Rules (`rules*`, `memory*` requests). */
     const val RULES = "rules"
+    /** Every phone has its own key: the computer's list of phones (`phoneList`, `phoneRemove`). */
+    const val PHONES = "phones"
+    /** `browser` events: an agent's browser that this phone can watch live and take over (`browser*` requests). */
+    const val BROWSER = "browser"
     /** The tunnel can carry sealed messages, like the relay: its provider can't read them and never sees the token. */
     const val SEALED_TUNNEL = "sealedTunnel"
 }
@@ -114,6 +118,8 @@ object NoticeTopic {
     const val SCHEDULE_RUN = "schedule_run"
     const val BOARD_COMMENT = "board_comment"
     const val UPDATE_AVAILABLE = "update_available"
+    /** The agent asks for the person in its browser; `ref` is the session. */
+    const val BROWSER = "browser"
 }
 
 /** Computer health for the dashboard: CPU % and memory % (0–100), battery % if it has one, uptime in seconds. */
@@ -321,6 +327,9 @@ sealed interface Event {
     @Serializable data class ContainerLogs(val streamId: String, val lines: List<LogLine> = emptyList()) : Event
     /** A log stream is over. [reason]: stopped · exited · idle · error. */
     @Serializable data class ContainerLogsEnd(val streamId: String, val reason: String = "stopped", val message: String? = null) : Event
+    /** The agent's browser, whole with every change ([Feature.BROWSER]). [control]: agent or you. [ask]: why the agent wants the person. [why]: why it closed unplanned. */
+    @Serializable data class Browser(val open: Boolean = false, val control: String = "agent", val site: String = "", val title: String = "", val step: BrowserStep? = null,
+        val ask: String? = null, val dialog: BrowserDialog? = null, val why: String? = null) : Event
     @Serializable data class Unknown(val kind: String = "") : Event
 }
 
@@ -336,6 +345,19 @@ object BoardEventSerializer : KSerializer<Event.BoardEv> {
     override fun serialize(encoder: kotlinx.serialization.encoding.Encoder, value: Event.BoardEv) =
         encoder.encodeSerializableValue(JsonObject.serializer(), value.raw)
 }
+
+/** One thing the browser did. [pic]: there is a small picture of it. */
+@Serializable data class BrowserStep(val n: Int = 0, val text: String = "", val at: Long = 0, val pic: Boolean = false)
+@Serializable data class BrowserStepsReply(val steps: List<BrowserStep> = emptyList())
+@Serializable data class BrowserPicReply(val pic: String? = null)
+/** A question of the page itself. [choice]: it can also be refused. */
+@Serializable data class BrowserDialog(val text: String = "", val choice: Boolean = false)
+/** The field a tap landed in. [kind]: none, text or secret. */
+@Serializable data class BrowserField(val kind: String = "none", val label: String = "")
+@Serializable data class BrowserFieldReply(val field: BrowserField = BrowserField())
+/** A phone that may use the computer. */
+@Serializable data class PairedPhone(val phoneId: String, val name: String = "Phone", val addedAt: Long = 0, val lastSeenAt: Long = 0, val you: Boolean = false, val online: Boolean = false)
+@Serializable data class PhonesReply(val phones: List<PairedPhone> = emptyList())
 
 /** One choice. [value] is what goes back to the agent. */
 @Serializable data class QOption(val value: String, val label: String, val description: String? = null)
@@ -368,6 +390,7 @@ object EventSerializer : JsonContentPolymorphicSerializer<Event>(Event::class) {
             "notice" -> Event.Notice.serializer()
             "update_progress" -> Event.UpdateProgress.serializer()
             "schedule_run" -> Event.ScheduleRunEv.serializer()
+            "browser" -> Event.Browser.serializer()
             "memory" -> Event.Memory.serializer()
             "context_tidied" -> Event.ContextTidied.serializer()
             "limit" -> Event.Limit.serializer()

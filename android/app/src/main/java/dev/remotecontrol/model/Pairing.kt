@@ -13,4 +13,8 @@ data class RelayRoute(val url: String, val key: String)
 @Serializable
 data class Pairing(val url: String, val token: String, val name: String, val id: String, val relay: RelayRoute? = null,
     /** The computer understands sealed messages on the tunnel. Once true it stays true: going back would send [token] in readable form. */
-    val sealed: Boolean = false)
+    val sealed: Boolean = false,
+    /** Fingerprint of the computer's own key. With it, each side proves who it is on every connection. */
+    val key: String? = null,
+    /** Adds this phone to the computer's list, once. Forgotten after the first connection. */
+    val code: String? = null)

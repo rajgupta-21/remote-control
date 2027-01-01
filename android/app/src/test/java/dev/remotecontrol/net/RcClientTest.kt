@@ -62,7 +62,7 @@ class RcClientTest {
 
     private fun pairing() = Pairing("ws://${server.hostName}:${server.port}/v1", token, "Mac", "m")
     private fun client(addressGoneAfterMs: Long = 30_000, backoffMs: Long = 50, networkUp: () -> Boolean = { true }) =
-        RcClient(scope, testHttp(), Backoff(base = backoffMs, max = maxOf(200, backoffMs), jitter = 0.0), addressGoneAfterMs, networkUp)
+        RcClient(scope, testHttp(), Backoff(base = backoffMs, max = maxOf(200, backoffMs), jitter = 0.0), addressGoneAfterMs, networkUp = networkUp)
 
     @Test fun anAddressOkHttpRejectsCountsAsAFailedAttemptNotADeadLoop() = runBlocking {
         val c = client()

@@ -174,4 +174,20 @@ class PreviewTabTest {
         val url = captureDataUrl(android.graphics.Bitmap.createBitmap(20, 20, android.graphics.Bitmap.Config.ARGB_8888))
         assertEquals(true, url?.startsWith("data:image/png;base64,"))
     }
+
+    @Test fun turningThePhoneGivesThePageTheScreenAndKeepsIt() {
+        val f = FakePreview()
+        var made = 0
+        var turned by androidx.compose.runtime.mutableStateOf(false)
+        val counted: @androidx.compose.runtime.Composable (PreviewInfo, WebHooks) -> Unit = { _, _ -> androidx.compose.runtime.remember { ++made }; Text("WEB page") }
+        rule.smallPhone { PreviewTab("turn-me", "Claude", listOf(next), onAsk = {}, onScreenshot = { _, _ -> }, source = f, webContent = counted, wide = turned, turned = turned, onTurn = { turned = it }) }
+        rule.onNodeWithText(":3000 · next").performClick()
+        waitFor("WEB page")
+        rule.onNodeWithContentDescription("Landscape").assertIsDisplayed().performClick()
+        rule.onNodeWithText("WEB page").assertIsDisplayed()
+        rule.onAllNodesWithText("Console", substring = true).assertCountEquals(0)
+        rule.onNodeWithContentDescription("Turn back").assertIsDisplayed().performClick()
+        waitFor("Console")
+        assertEquals("the page is not loaded again", 1, made)
+    }
 }

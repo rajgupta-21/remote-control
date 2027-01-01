@@ -63,7 +63,7 @@ object Store {
         started = true
         prefs = Prefs(ctx.applicationContext)
         val cm = ctx.applicationContext.getSystemService(android.net.ConnectivityManager::class.java)
-        client = RcClient(scope, OkHttpClient(), networkUp = {
+        client = RcClient(scope, OkHttpClient(), device = dev.remotecontrol.data.KeystoreDevice, networkUp = {
             cm?.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
         })
         dev.remotecontrol.data.CrashLog.onCaught = { t -> fail("Something in the app stopped working", t) }
@@ -84,7 +84,8 @@ object Store {
                         if (p == null) { client.disconnect(); _state.update { AppState(conn = Conn.Unpaired) }; lastId = null; update.value = null }
                         else {
                             // The computer told us a new address for itself: keep the open connection, use it next time.
-                            if (p.id == lastId && p.token == lastToken && client.status.value is Conn.Online) { client.setRoutes(p); return@withLock }
+                            // A new one-time code has to be used, so then we do connect again.
+                            if (p.id == lastId && p.token == lastToken && p.code == null && client.status.value is Conn.Online) { client.setRoutes(p); return@withLock }
                             if (p.id != lastId) { _state.update { AppState(conn = Conn.Connecting) }; update.value = null } // another computer: drop the old one's sessions
                             lastId = p.id; lastToken = p.token
                             client.connect(p) { _state.value.sessions.mapValues { it.value.lastSeq } }
@@ -163,7 +164,7 @@ object Store {
         update.update { it?.onHello(h.machine.version?.commit) }
         scope.launch {
             saveComputers(dev.remotecontrol.data.Computers.touch(_computers.value, h.machine.id, System.currentTimeMillis(), h.machine.os))
-            learnRoutes(h.machine.id, null, h.relay, h.machine.has(dev.remotecontrol.model.Feature.SEALED_TUNNEL))
+            learnRoutes(h.machine.id, null, h.relay, h.machine.has(dev.remotecontrol.model.Feature.SEALED_TUNNEL), known = true)
         }
         scope.launch(Dispatchers.Main) { terminals.onHello(h.terminals); h.terminals.forEach { t -> terminals.requestReplay(t.termId) } }
     }
@@ -222,6 +223,25 @@ object Store {
         dev.remotecontrol.model.RcJson.decodeFromJsonElement(dev.remotecontrol.model.RecapReply.serializer(), request("recap", recapBody(since))).items
     }
 
+    // ---- phones with a key (Feature.PHONES) ----
+    suspend fun phoneList() = call("phoneList", dev.remotecontrol.model.PhonesReply.serializer()).phones
+    suspend fun phoneRemove(phoneId: String) = fire("phoneRemove", obj("phoneId" to phoneId))
+
+    // ---- the agent's browser (Feature.BROWSER) ----
+    /** Live pictures of the connection in use. */
+    val pictures: kotlinx.coroutines.flow.Flow<dev.remotecontrol.net.LinkEv.Blob> get() = kotlinx.coroutines.flow.flow { client.pictures.collect { if (it.gen == client.generation) emit(it.value) } }
+    suspend fun browserWatch(id: String, on: Boolean, ratio: Float?) = fire("browserWatch", obj("sessionId" to id, "on" to on, "ratio" to ratio))
+    suspend fun browserFit(ratio: Float) = fire("browserFit", obj("ratio" to ratio))
+    suspend fun browserGot() = fire("browserGot", obj())
+    suspend fun browserControl(id: String, take: Boolean) = fire("browserControl", obj("sessionId" to id, "take" to take))
+    suspend fun browserInput(id: String, vararg what: Pair<String, Any?>) = call("browserInput", dev.remotecontrol.model.BrowserFieldReply.serializer(), obj("sessionId" to id, *what)).field
+    suspend fun browserSteps(id: String) = call("browserSteps", dev.remotecontrol.model.BrowserStepsReply.serializer(), obj("sessionId" to id)).steps
+    suspend fun browserStepPic(id: String, n: Int) = call("browserStepPic", dev.remotecontrol.model.BrowserPicReply.serializer(), obj("sessionId" to id, "n" to n)).pic
+    suspend fun browserClose(id: String) = fire("browserClose", obj("sessionId" to id))
+    suspend fun browserClear() = fire("browserClear", obj())
+    /** For clean-up after a page was left: nobody is there to read an error. */
+    fun quietly(block: suspend () -> Unit) { scope.launch { runCatching { block() } } }
+
     // ---- boards (Feature.BOARDS) ----
     /** Board events (`board_*` kinds and `schedule_run`) as the daemon sent them, for the open board page and the Boards list. */
     val boardEvents = kotlinx.coroutines.flow.MutableSharedFlow<JsonObject>(extraBufferCapacity = 64)
@@ -269,9 +289,9 @@ object Store {
 
     private val routesLock = kotlinx.coroutines.sync.Mutex()
     /** Keep the addresses the computer reports, so no new code has to be scanned when they change. */
-    private suspend fun learnRoutes(id: String, tunnelUrl: String?, relay: dev.remotecontrol.model.RelayRoute?, seals: Boolean = false) = routesLock.withLock {
+    private suspend fun learnRoutes(id: String, tunnelUrl: String?, relay: dev.remotecontrol.model.RelayRoute?, seals: Boolean = false, known: Boolean = false) = routesLock.withLock {
         val old = _computers.value.firstOrNull { it.pairing.id == id }?.pairing ?: return@withLock
-        val new = dev.remotecontrol.data.Computers.withRoutes(old, tunnelUrl, relay, seals)
+        val new = dev.remotecontrol.data.Computers.withRoutes(old, tunnelUrl, relay, seals, known)
         if (new == old) return@withLock
         saveComputers(_computers.value.map { if (it.pairing.id == id) it.copy(pairing = new) else it })
         if (_active.value?.id == id && _active.value?.token == new.token) _active.value = new

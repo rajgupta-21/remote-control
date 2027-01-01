@@ -57,6 +57,7 @@ fun approvalTitle(kind: String) = when (kind) {
     "delete" -> "Delete this file?"
     "move" -> "Move this file?"
     "fetch" -> "Fetch this page?"
+    "browser" -> "Press this button?"
     else -> "Allow this?"
 }
 

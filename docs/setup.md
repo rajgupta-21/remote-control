@@ -76,7 +76,9 @@ Updating: build again and install over the top — your pairing is kept.
 
 ## 3. Pair
 
-Open the app and scan the QR from `rc install` (or run `rc pair` any time). Keep the code private: it lets a phone control the computer.
+Open the app and scan the QR from `rc install` (or run `rc pair` any time). Keep the code private: it lets a phone control the computer. A code adds **one** phone and works for 10 minutes; run `rc pair` again for the next phone.
+
+Each phone gets a key of its own that can't be copied out of it. From then on only the phones on the list can connect, so an older version of the app has to be updated and paired again. See and remove phones in the app (Settings → Phones of this computer) or with `rc phones`. A removed phone is cut off at once.
 
 **The tunnel address changes when the computer restarts** (and if the tunnel ever crashes). Daemon restarts and updates keep it. When it changes, the app shows "Its address changed" — run `rc pair` on the computer and scan again.
 
@@ -103,6 +105,8 @@ What it can't do: reach a computer that is asleep, switched off or without inter
 - **Webhooks**: a schedule with the "Webhook" rule shows a secret. Send `POST <your tunnel address>/hook/<schedule id>` with header `X-RC-Signature: sha256=<HMAC-SHA256 of the body with the secret>`, for example `curl -X POST -H "X-RC-Signature: sha256=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$SECRET" | cut -d' ' -f2)" -d "$BODY" "$URL"`. The body reaches the agent as data, never as instructions. The tunnel address changes when the computer restarts.
 - **Boards** (Design → Boards) put designs, wireframes and images on one canvas with arrows, comments and approvals. They are saved in the project under `.rc/boards/`, which rc adds to `.git/info/exclude` so client names and comments are not committed by accident (remove that line if you want boards in git). Owners can send open comments to the agent for a new design version, turn a comment into a GitHub issue (needs `gh`) or a session, edit wireframes, use the AI helpers (fill a frame, hi-fi, loading/empty/error states, review, sitemap from code, sketch to wireframe, components from code, task plan), build every approved screen (one worktree and pull request per screen, 2 at a time), apply design tokens to the code, and export a sign-off sheet or the whole board as one HTML file.
 - **Board links** (inside a board → Share) let a client open the board in any browser with no app or account: view only, comment and approve, or edit (each edit waits for your OK). Each link has its own server and its own Cloudflare tunnel, separate from the one your phone uses, so a leaked link cannot reach sessions, files, terminals or git. Links expire (default 7 days, max 30), can have a passcode, can be revoked at any time, and stop when rc restarts. The board is reachable only while this computer is on and awake.
+- **Watch the agent's browser**: ask an agent to do something on a website. A card with the site and the current step appears in the chat; nothing is streamed until you tap **Watch live**, and it stops when you leave that page. **Take over** lets you tap, scroll and type yourself, for example to log in or to pay; **Hand back** lets the agent go on. The button with the phone on its side turns the view to landscape, the lock keeps a finger from touching the page while you zoom. It needs Chromium once: `rc browser setup` (about 180 MB). The browser is hidden, and some sites (many ticket and bank sites) refuse such browsers.
+- **Landscape and lock**: the preview has the same landscape button. On a board, the lock above the zoom buttons keeps screens in place, so you can zoom and move around freely.
 - **Recap**: when you come back to the app, it shows what each session did while you were away.
 
 ## Commands
@@ -111,6 +115,8 @@ What it can't do: reach a computer that is asleep, switched off or without inter
 |---|---|
 | `rc install` | Set up cloudflared and the start-at-login services, then show the QR |
 | `rc pair` | Show the pairing QR for the current tunnel address |
+| `rc phones` / `rc phones remove <number>` | The phones that may use this computer; remove one |
+| `rc browser setup` | Download the browser for agents (once, about 180 MB) |
 | `rc admin` | Open the admin portal in your browser on this computer (see below) |
 | `rc relay setup` / `status` / `off` | Set up, check or remove the relay (restart rc after setup or off) |
 | `rc status` | Tunnel address and health, services, keep-awake method, CLI logins, warnings |

@@ -18,6 +18,8 @@ class RelaySeal private constructor(private val sendKey: SecretKeySpec, private 
         data class Text(val text: String) : Opened
         data object Ping : Opened
         data object Pong : Opened
+        /** Bytes (a picture) with a few facts about them. */
+        class Blob(val meta: kotlinx.serialization.json.JsonObject, val data: ByteArray) : Opened
         /** One piece of a longer message. */
         data object Part : Opened
         /** A kind from a newer version: genuine, but it means nothing to us. */
@@ -39,7 +41,7 @@ class RelaySeal private constructor(private val sendKey: SecretKeySpec, private 
     fun ping(): ByteArray = record(PING, ByteArray(0), 0, 0)
     fun pong(): ByteArray = record(PONG, ByteArray(0), 0, 0)
 
-    private fun record(kind: Byte, b: ByteArray, at: Int, len: Int): ByteArray {
+    internal fun record(kind: Byte, b: ByteArray, at: Int, len: Int): ByteArray {
         val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, sendKey, nonce(sent++)) }
         val out = ByteArray(c.getOutputSize(1 + len))
         val n = c.update(byteArrayOf(kind), 0, 1, out, 0)
@@ -56,6 +58,10 @@ class RelaySeal private constructor(private val sendKey: SecretKeySpec, private 
         return when (plain[0]) {
             PING -> Opened.Ping
             PONG -> Opened.Pong
+            BLOB -> {
+                val n = ByteBuffer.wrap(plain, 1, 2).short.toInt() and 0xffff
+                Opened.Blob(dev.remotecontrol.model.RcJson.parseToJsonElement(String(plain, 3, n)) as kotlinx.serialization.json.JsonObject, plain.copyOfRange(3 + n, plain.size))
+            }
             LAST, MORE -> {
                 require(parts.size() + plain.size <= maxMessage) { "message too big" }
                 parts.write(plain, 1, plain.size - 1)
@@ -75,6 +81,7 @@ class RelaySeal private constructor(private val sendKey: SecretKeySpec, private 
         private const val MORE: Byte = 1
         private const val PING: Byte = 2
         private const val PONG: Byte = 3
+        private const val BLOB: Byte = 4
         private val rng = SecureRandom()
 
         fun greeting(random: ByteArray = ByteArray(RANDOM_LEN).also { rng.nextBytes(it) }): ByteArray = byteArrayOf(VERSION) + random
@@ -89,6 +96,13 @@ class RelaySeal private constructor(private val sendKey: SecretKeySpec, private 
             val fromPhone = SecretKeySpec(derive(token, salt, "from phone", 32), "AES")
             val fromComputer = SecretKeySpec(derive(token, salt, "from computer", 32), "AES")
             return if (role == Role.phone) RelaySeal(fromPhone, fromComputer, maxMessage) else RelaySeal(fromComputer, fromPhone, maxMessage)
+        }
+
+        /** Keys made by [Handshake]: the phone's side. */
+        fun withSecret(secret: ByteArray, salt: ByteArray, role: Role = Role.phone): RelaySeal {
+            val prk = hmac(salt, secret)
+            fun key(from: String) = SecretKeySpec(hmac(prk, "rc relay v2 from $from".toByteArray() + 1.toByte()), "AES")
+            return if (role == Role.phone) RelaySeal(key("phone"), key("computer"), 64 * 1024 * 1024) else RelaySeal(key("computer"), key("phone"), 64 * 1024 * 1024)
         }
 
         private fun nonce(n: Long) = GCMParameterSpec(128, ByteBuffer.allocate(12).putInt(0).putLong(n).array())

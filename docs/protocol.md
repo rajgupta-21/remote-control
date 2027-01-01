@@ -28,7 +28,7 @@ Wrong token → reply `unauthorized` then close with code 4401. Reply `ok` carri
 
 ## Pairing payload (QR)
 
-`{"v":2,"url":"wss://<host>.trycloudflare.com/v1","token":"<64 hex>","name":"<computer>","id":"<machine id>"}`. v1 payloads (`host`/`port`) are not accepted; re-pair. With a relay it also has `"relay":{"url":"https://<host>","key":"<64 hex>"}`; `url` may then be `""` when the tunnel is not up. The phone replaces the saved tunnel address with `machine.tunnel.url` whenever the daemon reports a new one.
+`{"v":2,"url":"wss://<host>.trycloudflare.com/v1","token":"<64 hex>","name":"<computer>","id":"<machine id>"}`. v1 payloads (`host`/`port`) are not accepted; re-pair. With a relay it also has `"relay":{"url":"https://<host>","key":"<64 hex>"}`; `url` may then be `""` when the tunnel is not up. The phone replaces the saved tunnel address with `machine.tunnel.url` whenever the daemon reports a new one. `sealed`, `key` and `code` are described under "Keys of each device".
 
 ## Relay (optional second way)
 
@@ -52,13 +52,13 @@ A phone's link carries bare payloads. The computer's link carries `[type u8][pho
 3. Two keys = HKDF(salt = phone random ‖ computer random, info `rc relay v1 from phone` / `rc relay v1 from computer`, 32 bytes).
 4. Each record is AES-256-GCM of `[kind u8][body]` with the 16-byte tag at the end. The nonce is 4 zero bytes and a u64 counter per direction, so a changed, repeated, lost or reordered record does not open and the link is dropped.
 
-Kinds: 0 last (or only) piece of a JSON frame, 1 piece with more to follow (pieces are at most 256 KB), 2 ping, 3 pong. An unknown kind is ignored. The phone pings every 20 s or so; each side drops a link that was silent too long (phone 45 s, computer 75 s). A first record that does not open counts as a wrong token and closes with 4401.
+Kinds: 0 last (or only) piece of a JSON frame, 1 piece with more to follow (pieces are at most 256 KB), 2 ping, 3 pong, 4 bytes next to the messages (a live picture): `[meta length u16][meta JSON][bytes]`, at most 256 KB in one record. An unknown kind is ignored. The phone pings every 20 s or so; each side drops a link that was silent too long (phone 45 s, computer 75 s). A first record that does not open counts as a wrong token and closes with 4401.
 
 Both implementations check the same fixed values: `daemon/test/relaycrypto.test.ts` and `RelaySealTest.kt`.
 
 **On the tunnel too** (feature `sealedTunnel`, and `sealed: true` in the pairing code). The phone may open `/v1` with the same greeting as a binary frame; the computer answers with its own, and from then on every frame is a sealed record. Text frames are then refused (4400). A record that does not open closes with 4401 before `hello` (counted as a wrong token) and with 4400 after it. Once the phone knows that a computer seals, it never again sends a readable `hello` to it, not even when the sealed attempt fails: falling back would let anyone on the way get the token by breaking that attempt. After going back to an older rc, scan the code again.
 
-**What is protected.** Neither the relay nor the tunnel's provider receives the token or can read what passes. Exceptions: an older app or an older rc on the tunnel (readable `hello`), and the first connection after an update, when the phone doesn't know yet that the computer seals. A token that was once sent readable should be replaced after both sides are updated. There is no forward secrecy: someone who recorded the traffic and later gets the token can read it.
+**What is protected.** Neither the relay nor the tunnel's provider receives the token or can read what passes. Exceptions: an older app or an older rc on the tunnel (readable `hello`), and the first connection after an update, when the phone doesn't know yet that the computer seals. A token that was once sent readable should be replaced after both sides are updated. With seal v1, someone who recorded the traffic and later gets the token can read it; v2, below, prevents that.
 
 ## Types
 
@@ -180,6 +180,21 @@ All `path` fields in file/diff requests are relative to the session cwd; anythin
 | `machine` (sessionId null) | `machine: Machine` |
 | `notice` (sessionId null) | `topic: "schedule_run"\|"board_comment"\|"update_available", title, text, ref?: string` — show as a phone notification; `title` ≤ 100, `text` ≤ 500, `ref` ≤ 128 characters, single line, control and bidi-override characters removed; not replayed on reconnect. Clients ignore topics they do not know. |
 
+## Keys of each device
+
+The token alone says "someone who scanned the code". With keys, each side also proves which device it is (feature `phones`; `"key"` in the pairing code). Everything in "Seal" stays the same except the greeting and how the record keys are made.
+
+- The computer has a P-256 key of its own (`~/.remote-control/computer-key.pem`). Its fingerprint, base64url of the first 16 bytes of SHA-256 over the 65-byte public point, is `"key"` in the pairing code.
+- Each phone has a P-256 key inside the Android Keystore. It can sign, but can't be copied out of the phone.
+- `"code"` in the pairing code adds **one** phone, once, within 10 minutes.
+
+1. Phone → `[2][16 random][65-byte temporary public key]`.
+2. Computer → `[2][16 random][65-byte temporary key][65-byte own key][signature]`. The signature (ECDSA, SHA-256, DER) covers `rc computer v2` ‖ the phone's greeting ‖ the answer up to the signature. The phone checks the signature and the fingerprint, and sends nothing when either is wrong.
+3. Record keys = HKDF-SHA256(key material = 32 token bytes ‖ ECDH secret of the temporary keys, salt = SHA-256(both greetings), info `rc relay v2 from phone` / `rc relay v2 from computer`, 32 bytes). The temporary keys are thrown away, so a recording can't be opened later, also not with the token.
+4. `hello` has `"phone":{"key":"<SPKI, base64>","name":"…","sig":"<base64>","code":"<only the first time>"}`. `sig` covers `rc phone v2` ‖ both greetings, so it is worth nothing on another connection.
+
+Once one phone has a key, a `hello` without a known key is refused with `unauthorized`, also with the right token, also from older apps, and also after the last phone was removed. A new token clears the list. Requests: `phoneList` → `{phones:[{phoneId,name,addedAt,lastSeenAt,you,online}]}`, `phoneRemove {phoneId}` (its connection is closed at once). On the computer: `rc phones`, `rc phones remove <number>`.
+
 ## Optional features
 
 `Machine.features` lists what this daemon offers beyond the base protocol. The phone shows the UI for a feature only when it is listed, so a new app works with an old daemon. Additive requests get a feature name instead of a `PROTOCOL_VERSION` bump.
@@ -200,6 +215,8 @@ All `path` fields in file/diff requests are relative to the session cwd; anythin
 | `knowledge` | the knowledge graph and memory for new sessions (below) |
 | `notes` | written notes in the vault: the `notes*` / `note*` requests and `notes` in `knowledgeGraph` (below) |
 | `containers` | Docker containers and compose projects (below); always listed — `containerList` says whether Docker is installed and running |
+| `phones` | every phone has its own key ("Keys of each device"); `phoneList`, `phoneRemove` |
+| `browser` | an agent's browser that the phone can watch and take over (below) |
 | `memoryLine` | `memory` events: every new session gets project memory (below) |
 | `contextMeter` | `SessionSummary.context` and `context_tidied` events: rc compacts Claude's context by itself (below) |
 | `failover` | `failover` and `limit` events, `SessionSummary.limit`: a usage limit switches CLI or waits for the reset (below) |
@@ -212,6 +229,28 @@ Automatic, no requests and no settings.
 - **Project memory.** Every new session (and a resumed Claude session) is told, without a model call, what rc knows about the project: the project's written notes and decisions (while the knowledge graph is on; with its `memory` setting, also matching notes from other projects) and what the *other* CLI remembers about the project (for Kiro: `<project>/CLAUDE.md`, `<project>/.claude/CLAUDE.md`, `~/.claude/projects/<slug>/memory/*.md` except `MEMORY.md`; for Claude: `<project>/.kiro/steering/*.md` except `inclusion: manual|fileMatch`). Read-only, ≤ 4,000 characters, worktrees use their main repo. Claude receives it as `systemPrompt: {mode: "append"}` on `session/new` (`session/load` when resumed); other CLIs before the first prompt (not shown in the chat). One `memory` event lists the items.
 - **Context.** `SessionSummary.context` follows the CLI's reports (Claude `usage_update` `used/size`; Kiro `session_info_update._meta.kiro.contextUsage.usagePercentage`); it is not broadcast on every change (the phone reads the same `acp` events). When a turn ends with a Claude session ≥ 80% full and the agent offers `/compact`, rc sends `/compact <keep/drop hint>` as a hidden turn (state `working`, no `user` event, its output not logged), then `context_tidied {by: "rc"}`; prompts sent meanwhile queue. Once per crossing: armed again below 60%. A fall of ≥ 20 points from ≥ 30% (Kiro summarises itself at 80%; Claude compacts when idle) gives `context_tidied` without `by`.
 - **Usage limits.** A turn the CLI rejects for a usage limit (Claude: error data `errorKind: "rate_limit"` with `rateLimit.status: "rejected"`, or a known limit text; Kiro: *unverified* "monthly usage limit" texts) is not an `error`. Throttling, login errors and crashes stay errors. If another CLI is installed, logged in and not out of usage itself, rc starts a session there in the same folder (same worktree, `askBefore`, schedule tag; title + ` · Kiro`) whose first message is the failed prompt, with a carry-over brief built from the log (goal, recent prompts, files changed, last reply) and project memory hidden before it; queued prompts move over (`queue_cleared` here); then `failover` and this session ends. Otherwise the `limit` event, `needs_you`, and the prompt is sent again after the reset; any new prompt from the user cancels that. Scheduled runs follow the task into the new session.
+
+## The agent's browser (feature `browser`)
+
+Agents get `browser_*` tools that drive a hidden Chromium in a process of its own. One browser is open at a time, for one session. Logins are kept in `~/.remote-control/browser/profile`, apart from the person's own browsers.
+
+**State** is the session event `browser`, whole with every change: `{kind:"browser", open, control:"agent"|"you", site, title, step?:{n,text,at}, ask?, dialog?:{text,choice}, why?}`. `ask` is why the agent wants the person; `why` is why it closed unplanned. The notice topic `browser` (`ref`: the session) is sent when the agent asks for the person.
+
+**Pictures** are made only while a phone watches, and only over a sealed connection (otherwise `unsupported`). Each is a record of kind 4 with meta `{kind:"browser",sessionId,n,w,h,mark?:{x,y,n}}` and a JPEG of at most 64 KB. `mark` is where the agent clicked, 0 to 1. The next picture is sent only after `browserGot`, so a slow line gets fewer pictures and never a queue of old ones.
+
+| request | body | reply |
+|---|---|---|
+| `browserWatch` | `sessionId`, `on`, `ratio` (width / height of the view) | `conflict` when no browser is open |
+| `browserFit` | `ratio` | |
+| `browserGot` | | |
+| `browserControl` | `sessionId`, `take` | |
+| `browserInput` | `sessionId`, `kind`: `tap{x,y}`, `scroll{x,y,pages}`, `text{text}`, `clear`, `key{key}`, `back`, `reload`, `dialog{ok}` | `{field:{kind:"none"|"text"|"secret",label}}`. `conflict` unless the person has control |
+| `browserSteps` | `sessionId` | `{steps:[{n,text,at,pic}]}`, the last 40 |
+| `browserStepPic` | `sessionId`, `n` | `{pic}`: base64 WebP or null |
+| `browserClose` | `sessionId` | |
+| `browserClear` | | closes the browser and removes its logins and cookies |
+
+**What needs the person.** A button that is hard to undo asks for approval first (`permission` of kind `browser`). Paying is always left to the person, and so are passwords and codes. While the person has control the agent's tools wait, and what the person types is neither logged nor given to the agent.
 
 ## Terminals
 
