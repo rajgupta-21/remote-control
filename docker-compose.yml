@@ -1,0 +1,32 @@
+# Remote Control: daemon + admin portal + tunnel in one container.
+#
+#   docker compose up -d --build
+#   docker compose exec rc node /app/bin/rc.ts pair     # QR code for the phone
+#   docker compose exec rc node /app/bin/rc.ts admin    # one-time link for the admin portal (open it in a browser on this computer)
+#   docker compose logs -f rc
+#
+# network_mode: host (Linux Docker Engine): the daemon and the admin portal listen on 127.0.0.1 only, and the portal
+# refuses any request that does not come from loopback. With a normal bridge network a published port would arrive
+# from the bridge address and the portal would reject it, so the container shares the host's network instead.
+services:
+  rc:
+    build:
+      context: ./daemon
+    image: rc-daemon:local
+    container_name: rc
+    network_mode: host
+    init: true
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-UTC}
+    volumes:
+      # config.json (holds the pairing token), logs, sessions, boards: keep this volume or phones must pair again.
+      - rc-home:/home/node/.remote-control
+      # Projects the phone works in. Mounted at the same path so a session's folder means the same inside and outside.
+      - ${RC_PROJECTS:-${HOME}/projects}:${RC_PROJECTS:-${HOME}/projects}
+      # Claude Code login and kiro-cli data (read-write: they refresh tokens and store sessions).
+      - ${HOME}/.claude:/home/node/.claude
+      - ${HOME}/.kiro:/home/node/.kiro
+
+volumes:
+  rc-home:
