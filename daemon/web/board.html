@@ -100,7 +100,7 @@ button.icon svg,#dock button svg{pointer-events:none}
 #dock button,#zoom button{border:0;background:transparent;min-width:40px;min-height:40px;padding:0 6px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center}
 #zoom #zPct{min-width:52px;font-size:12px;font-variant-numeric:tabular-nums}
 #dock button:hover,#zoom button:hover{background:var(--panel2)}
-#dock button.on{background:var(--accent);color:#fff}
+#dock button.on,#zoom button.on{background:var(--accent);color:#fff}
 #dock .sep{width:1px;align-self:stretch;background:var(--line);margin:6px 4px}
 /* Phone: zoom buttons stand on the right above the dock (no percentage), and step aside while the sheet is open. */
 @media (max-width:720px){#zoom{right:8px;bottom:76px;flex-direction:column}#zoom #zPct{display:none}body.sheet #zoom{display:none}body.sheet #dock{bottom:calc(var(--bh) + 12px)}}
@@ -153,7 +153,7 @@ kbd{font:11px ui-monospace,Menlo,monospace;background:var(--panel2);border:1px s
   <button class="icon" id="tFit" data-ic="fit" title="Fit the board on screen (F)" aria-label="Fit"></button>
   <button class="icon" id="tPresent" data-ic="play" title="Present (P)" aria-label="Present"></button>
 </div>
-<div id="zoom"><button class="icon" id="zOut" data-ic="minus" title="Zoom out (-)" aria-label="Zoom out"></button><button id="zPct" title="Zoom options" aria-label="Zoom level">50%</button><button class="icon" id="zIn" data-ic="plus" title="Zoom in (+)" aria-label="Zoom in"></button></div>
+<div id="zoom"><button class="icon" id="zLock" data-ic="unlock" title="Lock the screens, so only the view moves (K)" aria-label="Lock the screens" aria-pressed="false"></button><button class="icon" id="zOut" data-ic="minus" title="Zoom out (-)" aria-label="Zoom out"></button><button id="zPct" title="Zoom options" aria-label="Zoom level">50%</button><button class="icon" id="zIn" data-ic="plus" title="Zoom in (+)" aria-label="Zoom in"></button></div>
 <div id="emptyb"></div>
 <div id="pop" role="menu"></div>
 <input type="file" id="imgIn" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
@@ -401,6 +401,7 @@ const uid = () => Math.random().toString(16).slice(2, 10);
 /** Line icons, 24 x 24. Each entry is a list of SVG path strings. */
 const ICONS = {
   select: ['M5 3l14 7-6 2-2 6z'], comment: ['M4 5h16v11H9l-5 4z'], arrow: ['M5 12h14', 'M13 6l6 6-6 6'],
+  lock: ['M5 11h14v10H5z', 'M8 11V7a4 4 0 0 1 8 0v4'], unlock: ['M5 11h14v10H5z', 'M8 11V7a4 4 0 0 1 7.8-1.3'],
   plus: ['M12 5v14', 'M5 12h14'], minus: ['M5 12h14'], play: ['M7 5l12 7-12 7z'],
   fit: ['M4 9V4h5', 'M20 9V4h-5', 'M4 15v5h5', 'M20 15v5h-5'], layers: ['M12 3l9 5-9 5-9-5z', 'M3 13l9 5 9-5'],
   panel: ['M4 5h16v14H4z', 'M15 5v14'], help: ['M9.5 9a2.5 2.5 0 115 0c0 1.5-2.5 2-2.5 4', 'M12 17v.5'],
@@ -646,7 +647,7 @@ function render() {
     Object.assign(root.style, { left: `${f.x}px`, top: `${f.y}px`, width: `${f.w}px`, height: `${f.h}px` });
     root.classList.toggle('sel', S.sel === f.id);
     rec.dim.firstChild.textContent = `${f.w} × ${f.h}`;
-    head.replaceChildren(el('span', { class: 't', text: f.title }), el('span', { class: `chip ${f.status}`, text: STATUS[f.status] || f.status }), f.task?.pr ? el('span', { class: 'chip', text: 'PR' }) : null);
+    head.replaceChildren(el('span', { class: 't', text: f.title }), el('span', { class: `chip ${f.status}`, text: STATUS[f.status] || f.status }), ...(f.task?.pr ? [el('span', { class: 'chip', text: 'PR' })] : []));
     const key = sourceKey(f);
     if (key !== rec.key) { root.children[1].replaceWith(frameBody(f)); rec.key = key; }
     else if (S.edit?.frameId === f.id) root.children[1].replaceWith(frameBody(f));
@@ -742,9 +743,29 @@ function renderCursors() {
 // ----- pointer handling: pan, pinch, frame move/resize, comment, link -----
 const pointers = new Map();
 let gesture = null;
+/**
+ * Locked: fingers and mouse only move the view, wherever they start. These listeners run before the frames' own ones
+ * (capture) and keep the event from them, so no frame is moved, resized or selected. A plain tap still reaches the
+ * comment and arrow tools. The editor inside a frame is left alone.
+ */
+function setLock(on) {
+  S.lock = on;
+  const b = $('zLock');
+  b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); b.replaceChildren(icon(on ? 'lock' : 'unlock'));
+  try { localStorage.setItem('rc-board-lock', on ? '1' : ''); } catch { /* only forgotten next time */ }
+  if (on && S.sel && !S.edit) { S.sel = null; render(); }
+}
+const PAN_AFTER = 4;
+stage.addEventListener('pointerdown', (e) => {
+  if (!S.lock || S.edit || e.button > 0) return;
+  e.stopPropagation();
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pointers.size === 2) startPinch();
+  else if (pointers.size === 1) gesture = { kind: 'pan', sx: e.clientX, sy: e.clientY, view: { ...S.view }, held: false };
+}, true);
 stage.addEventListener('pointerdown', (e) => {
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  if (pointers.size === 2) { const [p, q] = [...pointers.values()]; gesture = { kind: 'pinch', d: Math.hypot(p.x - q.x, p.y - q.y), view: { ...S.view }, mid: { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 } }; return; }
+  if (pointers.size === 2) return startPinch();
   if (e.target === stage || e.target === world || e.target.id === 'links') {
     gesture = { kind: 'pan', sx: e.clientX, sy: e.clientY, view: { ...S.view } };
     stage.classList.add('panning'); stage.setPointerCapture(e.pointerId);
@@ -753,6 +774,10 @@ stage.addEventListener('pointerdown', (e) => {
 });
 stage.addEventListener('pointermove', (e) => {
   if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (gesture?.held === false) { // locked: a tap stays a tap until the finger really moves
+    if (Math.hypot(e.clientX - gesture.sx, e.clientY - gesture.sy) < PAN_AFTER) return;
+    gesture.held = true; stage.classList.add('panning'); stage.setPointerCapture(e.pointerId);
+  }
   if (gesture?.kind === 'pan') { S.view.x = gesture.view.x + e.clientX - gesture.sx; S.view.y = gesture.view.y + e.clientY - gesture.sy; applyView(); }
   else if (gesture?.kind === 'pinch' && pointers.size === 2) {
     const [p, q] = [...pointers.values()];
@@ -763,6 +788,10 @@ stage.addEventListener('pointermove', (e) => {
   }
   sendCursor(e);
 });
+function startPinch() {
+  const [p, q] = [...pointers.values()];
+  gesture = { kind: 'pinch', d: Math.hypot(p.x - q.x, p.y - q.y), view: { ...S.view }, mid: { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 } };
+}
 const endPointer = (e) => { pointers.delete(e.pointerId); if (pointers.size === 0) { gesture = null; stage.classList.remove('panning'); renderLinks(); } };
 stage.addEventListener('pointerup', endPointer); stage.addEventListener('pointercancel', endPointer);
 stage.addEventListener('wheel', (e) => {
@@ -1030,6 +1059,7 @@ $('bShare').onclick = () => { S.tab = 'share'; openPanel(); renderPanel(); };
 $('bHelp').onclick = () => shortcuts();
 $('title').onclick = () => { if (S.owner && S.board) renameBoard(); };
 $('zIn').onclick = () => zoomBy(1.25);
+$('zLock').onclick = () => { setLock(!S.lock); toast(S.lock ? 'Screens locked. Drag anywhere to move around.' : 'Screens unlocked. You can move them again.'); };
 $('zOut').onclick = () => zoomBy(0.8);
 $('zPct').onclick = () => popMenu($('zPct'), [
   { label: 'Zoom to fit', hint: 'F', run: fit },
@@ -1048,7 +1078,7 @@ function renameBoard() {
 function shortcuts() {
   const rows = [['Select and move', 'V'], ['Comment', 'C'], ['Arrow between two frames', 'L'], ['Present', 'P'], ['Fit the board', 'F'], ['Zoom in or out', '+  /  -'], ['Zoom to 100%', 'Shift 0'],
     ['Zoom to the selected frame', 'Shift 2'], ['Duplicate the selected frame', 'Ctrl D'], ['Remove the selected frame', 'Delete'], ['Nudge the selected frame', 'Arrow keys (Shift = 10)'],
-    ['Move a frame without snapping', 'Hold Alt while dragging'], ['Deselect or close', 'Esc']];
+    ['Move a frame without snapping', 'Hold Alt while dragging'], ['Lock or unlock the frames', 'K'], ['Deselect or close', 'Esc']];
   modal((box, close) => box.append(el('h3', { text: 'Keyboard shortcuts', style: { marginTop: 0 } }), ...rows.map(([a, k]) => el('div', { class: 'srow' }, el('span', { text: a }), el('kbd', { text: k }))),
     el('div', { class: 'row end', style: { marginTop: '12px' } }, el('button', { text: 'Close', onclick: close }))));
 }
@@ -1455,7 +1485,7 @@ addEventListener('keydown', (e) => {
   if ((e.key === 'Delete' || e.key === 'Backspace') && sel && canEdit()) { e.preventDefault(); confirmName(`Remove the frame "${sel.title}"?`, 'Remove frame', () => applyOps([{ op: 'removeFrame', frameId: sel.id }], 'Frame removed')); return; }
   const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
   if (arrows[e.key] && sel && canEdit()) { e.preventDefault(); const [dx, dy] = arrows[e.key].map((v) => v * (e.shiftKey ? 10 : 1)); nudge(sel, dx, dy); return; }
-  if (k === 'v') setTool('select'); else if (k === 'c' && canComment()) setTool('comment'); else if (k === 'l' && canEdit()) setTool('link'); else if (k === 'p') $('tPresent').click(); else if (k === 'f') fit();
+  if (k === 'v') setTool('select'); else if (k === 'k') $('zLock').click(); else if (k === 'c' && canComment()) setTool('comment'); else if (k === 'l' && canEdit()) setTool('link'); else if (k === 'p') $('tPresent').click(); else if (k === 'f') fit();
 });
 
 // ===================== Start =====================
@@ -1505,6 +1535,7 @@ function startStatic() {
   load().then(() => { fit(); present(Pure.startFrame(S.board)); });
 }
 mountIcons(); syncViewport(); syncChrome(); applyView();
+try { if (localStorage.getItem('rc-board-lock')) setLock(true); } catch { /* starts unlocked */ }
 if (window.RC_STATIC) startStatic();
 else if (window.RcBridge) startOwner(); else if (/\/b\/[0-9a-f]{64}\//.test(location.pathname)) startClient(); else $('loading').textContent = 'Open this board from the Remote Control app or a board link.';
 </script>
