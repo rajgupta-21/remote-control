@@ -1,5 +1,7 @@
 package dev.remotecontrol.state
 
+import dev.remotecontrol.net.isCancelled
+import dev.remotecontrol.net.errorText
 import android.content.Context
 import dev.remotecontrol.data.Prefs
 import dev.remotecontrol.model.AgentInfoReply
@@ -34,6 +36,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
@@ -63,20 +66,27 @@ object Store {
         client = RcClient(scope, OkHttpClient(), networkUp = {
             cm?.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
         })
-        dev.remotecontrol.data.CrashLog.onCaught = { t -> errors.value = t.message ?: "Something went wrong — see Settings → Last crash" }
+        dev.remotecontrol.data.CrashLog.onCaught = { t -> fail("Something in the app stopped working", t) }
         watchNetwork(cm)
         scope.launch { prefs.computers.collect { _computers.value = it } }
+        // The tunnel's address changes; whichever way we are connected, the computer says its current one. Next time it is right.
+        scope.launch {
+            _state.map { it.machine?.let { m -> m.id to m.tunnel } }.distinctUntilChanged().collect { t -> t?.let { (id, tunnel) -> learnRoutes(id, tunnel.url, null) } }
+        }
         // Connect only to the computer the user chose this launch (never automatically to the last one).
         scope.launch {
             var lastId: String? = null
+            var lastToken: String? = null
             _active.collect { p ->
                 // Under the frame lock, so no frame from the old connection lands between the reset and the new connection.
                 frameLock.withLock {
                     dev.remotecontrol.data.CrashLog.guard("switch computer") {
                         if (p == null) { client.disconnect(); _state.update { AppState(conn = Conn.Unpaired) }; lastId = null; update.value = null }
                         else {
+                            // The computer told us a new address for itself: keep the open connection, use it next time.
+                            if (p.id == lastId && p.token == lastToken && client.status.value is Conn.Online) { client.setRoutes(p); return@withLock }
                             if (p.id != lastId) { _state.update { AppState(conn = Conn.Connecting) }; update.value = null } // another computer: drop the old one's sessions
-                            lastId = p.id
+                            lastId = p.id; lastToken = p.token
                             client.connect(p) { _state.value.sessions.mapValues { it.value.lastSeq } }
                         }
                     }
@@ -151,7 +161,10 @@ object Store {
         if (h.machine.id != chosen.id) return // a reply from a computer we already switched away from
         _state.update { mergeHello(it, h) }
         update.update { it?.onHello(h.machine.version?.commit) }
-        scope.launch { saveComputers(dev.remotecontrol.data.Computers.touch(_computers.value, h.machine.id, System.currentTimeMillis(), h.machine.os)) }
+        scope.launch {
+            saveComputers(dev.remotecontrol.data.Computers.touch(_computers.value, h.machine.id, System.currentTimeMillis(), h.machine.os))
+            learnRoutes(h.machine.id, null, h.relay, h.machine.has(dev.remotecontrol.model.Feature.SEALED_TUNNEL))
+        }
         scope.launch(Dispatchers.Main) { terminals.onHello(h.terminals); h.terminals.forEach { t -> terminals.requestReplay(t.termId) } }
     }
 
@@ -254,6 +267,16 @@ object Store {
 
     private suspend fun saveComputers(list: List<dev.remotecontrol.data.SavedComputer>) { _computers.value = list; prefs.saveComputers(list) }
 
+    private val routesLock = kotlinx.coroutines.sync.Mutex()
+    /** Keep the addresses the computer reports, so no new code has to be scanned when they change. */
+    private suspend fun learnRoutes(id: String, tunnelUrl: String?, relay: dev.remotecontrol.model.RelayRoute?, seals: Boolean = false) = routesLock.withLock {
+        val old = _computers.value.firstOrNull { it.pairing.id == id }?.pairing ?: return@withLock
+        val new = dev.remotecontrol.data.Computers.withRoutes(old, tunnelUrl, relay, seals)
+        if (new == old) return@withLock
+        saveComputers(_computers.value.map { if (it.pairing.id == id) it.copy(pairing = new) else it })
+        if (_active.value?.id == id && _active.value?.token == new.token) _active.value = new
+    }
+
     /** Connect to a saved computer. */
     suspend fun choose(id: String) {
         if (_computers.value.isEmpty()) _computers.value = prefs.computers.first() // startup: the collector may not have run yet
@@ -299,20 +322,25 @@ object Store {
         val plan = titlePlan(title, _state.value.machine?.has(dev.remotecontrol.model.Feature.NEW_SESSION_TITLE) == true)
         val body = obj("cwd" to cwd, "cli" to cli, "askBefore" to askBefore.name, "prompt" to prompt?.takeIf { it.isNotBlank() }, "model" to model, "agent" to agent, "worktree" to (if (worktree) true else null),
             "title" to (plan as? TitlePlan.InRequest)?.title)
-        val r = call("newSession", SessionReply.serializer(), if (attachments.isEmpty()) body else JsonObject(body + ("attachments" to attachmentsJson(attachments))))
+        val full = if (attachments.isEmpty()) body else JsonObject(body + ("attachments" to attachmentsJson(attachments)))
+        val r = retryIds.run("new session", full) { reqId -> call("newSession", SessionReply.serializer(), JsonObject(full + ("reqId" to JsonPrimitive(reqId)))) }
         prefs.setLastProject(cwd)
         prefs.setLastTool(cli)
         _state.update { s -> if (r.session.id in s.sessions) s else s.copy(sessions = s.sessions + (r.session.id to SessionUi(r.session))) }
         if (plan is TitlePlan.RenameAfter) {
             // The session exists either way; a failed rename only costs the name.
             return runCatching { renameSession(r.session.id, plan.title) }
-                .onFailure { errors.value = "Started, but couldn't set the name: ${it.message}" }
+                .onFailure { fail("The session started, but its name couldn't be set", it) }
                 .getOrDefault(r.session)
         }
         return r.session
     }
     suspend fun prompt(id: String, text: String, attachments: List<OutAttachment> = emptyList()) {
-        val body = obj("sessionId" to id, "text" to text)
+        retryIds.run("prompt $id", text to attachments) { reqId -> sendPrompt(id, text, attachments, reqId) }
+    }
+    private val retryIds = dev.remotecontrol.net.RetryIds()
+    private suspend fun sendPrompt(id: String, text: String, attachments: List<OutAttachment>, reqId: String) {
+        val body = obj("sessionId" to id, "text" to text, "reqId" to reqId)
         fire("prompt", if (attachments.isEmpty()) body else JsonObject(body + ("attachments" to attachmentsJson(attachments))))
     }
     suspend fun cancel(id: String) = fire("cancel", obj("sessionId" to id))
@@ -420,7 +448,10 @@ object Store {
 
     /** Fire-and-forget helper for UI callbacks; errors go to [errors]. */
     val errors = MutableStateFlow<String?>(null)
-    fun launch(block: suspend () -> Unit) = scope.launch {
-        try { block() } catch (e: RcException) { errors.value = e.message } catch (e: Exception) { errors.value = e.message ?: "Something went wrong" }
+    /** [failed] names the action for the person: "Couldn't send your message". */
+    fun launch(failed: String = "Couldn't do that", block: suspend () -> Unit) = scope.launch {
+        try { block() } catch (e: Exception) { fail(failed, e) }
     }
+    /** Say what failed and why, in plain words (see `errorText`). Leaving a page while it loads is not a failure. */
+    fun fail(failed: String, e: Throwable) { if (!isCancelled(e)) errors.value = errorText(failed, e) }
 }

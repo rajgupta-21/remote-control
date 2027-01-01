@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -53,7 +54,7 @@ fun ReconnectScreen(name: String, lastSeenMs: Long?, reason: ReconnectReason, on
             Column(Modifier.padding(top = 6.dp).fillMaxWidth().clip(RoundedCornerShape(Rc.groupRadius)).background(Rc.raised).padding(horizontal = 14.dp, vertical = 10.dp)) {
                 listOf("On the computer, run rc pair", "Scan the code it shows").forEachIndexed { i, t ->
                     Row(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("${i + 1}", style = RcType.label13)
+                        Text("${i + 1}", style = RcType.label13, modifier = Modifier.widthIn(min = 10.dp)) // a 1 is narrower than a 2
                         Text(t, style = RcType.body12_5.copy(color = Rc.soft))
                     }
                 }

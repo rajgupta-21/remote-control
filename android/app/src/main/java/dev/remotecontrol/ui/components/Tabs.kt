@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -29,12 +30,18 @@ data class TabSpec(val id: String, val label: String, val count: Int? = null, va
 
 /** Horizontally scrolling tab strip with an accent underline — the session's Chat · Changes · Git · Preview … row. */
 @Composable
-fun ScrollTabs(tabs: List<TabSpec>, selected: String, modifier: Modifier = Modifier, onSelect: (String) -> Unit) {
+fun ScrollTabs(tabs: List<TabSpec>, selected: String, modifier: Modifier = Modifier,
+    /** Buttons at the right end of the strip, where there is room, instead of in the title's row. */
+    trailing: (@Composable androidx.compose.foundation.layout.RowScope.() -> Unit)? = null,
+    onSelect: (String) -> Unit,
+) {
+  Row(
+    modifier.fillMaxWidth()
+        .drawBehind { drawLine(Rc.hair, Offset(0f, size.height - 0.5f), Offset(size.width, size.height - 0.5f), 1.dp.toPx()) },
+    verticalAlignment = Alignment.Bottom,
+  ) {
     Row(
-        modifier.fillMaxWidth()
-            .drawBehind { drawLine(Rc.hair, Offset(0f, size.height - 0.5f), Offset(size.width, size.height - 0.5f), 1.dp.toPx()) }
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = Rc.gutter),
+        Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = Rc.gutter),
         horizontalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         tabs.forEach { t ->
@@ -42,7 +49,7 @@ fun ScrollTabs(tabs: List<TabSpec>, selected: String, modifier: Modifier = Modif
             Row(
                 Modifier.clickable { onSelect(t.id) }
                     .drawBehind { if (on) drawLine(Rc.accent, Offset(0f, size.height - 1.dp.toPx()), Offset(size.width, size.height - 1.dp.toPx()), 2.dp.toPx()) }
-                    .padding(top = 9.dp, bottom = 9.dp),
+                    .heightIn(min = 48.dp), // as high as the buttons beside it, so names and icons stand on one line
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
@@ -52,4 +59,6 @@ fun ScrollTabs(tabs: List<TabSpec>, selected: String, modifier: Modifier = Modif
             }
         }
     }
+    trailing?.invoke(this)
+  }
 }

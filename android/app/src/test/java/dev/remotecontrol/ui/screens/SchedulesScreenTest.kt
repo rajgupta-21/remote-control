@@ -52,7 +52,7 @@ import org.robolectric.annotation.Config
 import java.time.ZoneId
 
 /** A computer that answers from memory and records what it was asked. */
-private open class FakeSchedules(
+internal open class FakeSchedules(
     var reply: SchedulesReply = SchedulesReply(),
     var runList: List<ScheduleRun> = emptyList(),
 ) : SchedulesSource {
@@ -149,7 +149,7 @@ class SchedulesScreenTest {
         pane(FakeSchedules(SchedulesReply()))
         waitFor("schedules-empty")
         rule.onNodeWithText("No schedules yet").assertIsDisplayed()
-        rule.onNodeWithTag("create-first").performClick()
+        rule.onNodeWithText("New schedule").performClick()
         rule.onNodeWithTag("schedule-name").assertExists()
         rule.onNodeWithTag("save-schedule").assertExists()
     }
@@ -287,7 +287,7 @@ class SchedulesScreenTest {
         val src = FakeSchedules().apply { saveError = RcException("bad_request", "branch name has characters git does not allow") }
         edit(nightly.copy(rule = ScheduleRule(RuleKind.COMMIT, branch = "main", remote = false)), src)
         rule.onNodeWithTag("save-schedule").performClick()
-        waitForText("branch name has characters git does not allow")
+        waitForText("Couldn't save the schedule. Branch name has characters git does not allow.")
     }
 
     @Test fun eventRuleSavesCommitBranchAndRemote() {

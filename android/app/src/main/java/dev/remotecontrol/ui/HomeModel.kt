@@ -78,18 +78,25 @@ private val TOOL_NAMES = mapOf("claude" to "Claude Code", "kiro" to "kiro-cli")
 /** The line under the computer's name on Home: how it's connected and whether it survives the lid closing. */
 fun homeSubline(m: Machine?, c: Conn): String = when (c) {
     is Conn.Online -> listOfNotNull(
-        if (m?.tunnel?.url != null) "Cloudflare tunnel" else "Connected",
+        when { c.via != dev.remotecontrol.model.Route.Tunnel -> "Relay"; m?.tunnel?.url != null -> "Cloudflare tunnel"; else -> "Connected" },
         c.latencyMs?.let { "$it ms" },
         m?.let { when { !it.awake.lidWanted -> "open-lid only"; it.awake.lidProtected -> "lid-close protected"; else -> "keep the lid open" } },
     ).joinToString(" · ")
     Conn.Connecting -> "Connecting…"
     is Conn.Unreachable -> when {
         c.addressGone -> "Can't reach it — if the computer restarted, run rc pair and scan again"
+        c.offline -> "Computer offline"
         c.asleepLikely -> "Computer asleep"
         else -> "Can't reach it"
     }
     is Conn.Rejected -> "Not paired — pair again in Settings"
     Conn.Unpaired -> "No computer paired"
+}
+
+/** What a session row says under its title; the state only when the row doesn't already show it on the right (see statusWord). */
+fun sessionFacts(s: SessionSummary, now: Long = System.currentTimeMillis()): String {
+    val state = if (s.state == SessionState.needs_you || s.state == SessionState.error) null else s.state.name
+    return listOfNotNull(TOOL_NAMES[s.cli] ?: s.cli, s.branch, state, age(now - epoch(s.updatedAt))).joinToString(" · ")
 }
 
 /** "Claude Code · needs approval · 6m" */
@@ -105,6 +112,9 @@ fun sessionMeta(s: SessionSummary, now: Long = System.currentTimeMillis()): Stri
     }
     return listOf(TOOL_NAMES[s.cli] ?: s.cli, state, age(now - epoch(s.updatedAt))).joinToString(" · ")
 }
+
+/** "3h ago", "just now"; null when the time can't be read. */
+fun agoText(iso: String, now: Long = System.currentTimeMillis()): String? = epoch(iso).takeIf { it > 0 }?.let { age(now - it) }?.let { if (it == "now") "just now" else "$it ago" }
 
 fun age(ms: Long): String {
     val m = ms / 60_000

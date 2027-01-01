@@ -14,9 +14,11 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -134,7 +136,8 @@ fun GroupItem(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Rc.space.m),
     ) {
-        leading?.invoke()
+        // A dot is narrower than an icon: both stand in the middle of one column, so titles start on one line.
+        leading?.let { Box(Modifier.widthIn(min = Rc.icon), contentAlignment = Alignment.Center) { it() } }
         Column(Modifier.weight(1f)) {
             Text(title, style = (if (mono) RcType.mono11 else RcType.label13).copy(color = titleColor), maxLines = 1, overflow = TextOverflow.Ellipsis)
             subtitle?.let { Text(it, style = if (subtitleMono) RcType.mono10.copy(color = Rc.soft) else RcType.small11_5, maxLines = subtitleLines, overflow = TextOverflow.Ellipsis) }
@@ -143,8 +146,32 @@ fun GroupItem(
     }
 }
 
+/** The shape of a list that is still loading. It stands still and says nothing, so it can't be taken for data. */
+@Composable
+fun SkeletonRows(modifier: Modifier = Modifier, rows: Int = 4) {
+    Group(modifier.semantics { contentDescription = "Loading" }) {
+        repeat(rows) { i ->
+            Row(
+                Modifier.fillMaxWidth().drawBehind { if (i > 0) drawLine(Rc.hair, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) }.padding(horizontal = Rc.itemPadH, vertical = Rc.itemPadV),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Rc.space.m),
+            ) {
+                Box(Modifier.size(Rc.icon).clip(CircleShape).background(Rc.raised2))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.fillMaxWidth(if (i % 2 == 0) 0.6f else 0.45f).height(10.dp).clip(CircleShape).background(Rc.raised2))
+                    Box(Modifier.fillMaxWidth(0.35f).height(8.dp).clip(CircleShape).background(Rc.raised2))
+                }
+            }
+        }
+    }
+}
+
+/** The one look for a row's action on the right ("Review", "Resume", "Switch"). */
+@Composable
+fun RowAction(text: String) = Text(text, style = RcType.label13.copy(color = Rc.accentHi), maxLines = 1)
+
 @Composable
 fun DeltaText(added: Int?, removed: Int?, modifier: Modifier = Modifier) {
+    if ((added ?: 0) <= 0 && (removed ?: 0) <= 0) return // an empty row would still push its neighbour off the edge
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         if (added != null && added > 0) Text("+$added", style = RcType.small11_5.copy(color = Rc.mint))
         if (removed != null && removed > 0) Text("−$removed", style = RcType.small11_5.copy(color = Rc.coral))
@@ -161,20 +188,41 @@ fun RatioBar(added: Int, removed: Int, modifier: Modifier = Modifier) {
     }
 }
 
-/** An empty view that says what's missing and, when there is one, offers the next step as a button. */
+/** An empty view that says what's missing and, when there is one, offers the next step as a button. A whole page also gets a picture ([icon]). */
 @Composable
-fun EmptyState(text: String, modifier: Modifier = Modifier, action: String? = null, onAction: (() -> Unit)? = null) {
+fun EmptyState(text: String, modifier: Modifier = Modifier, action: String? = null, onAction: (() -> Unit)? = null, @DrawableRes icon: Int? = null) {
+    if (icon != null) return Column(
+        modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 36.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Rc.space.m),
+    ) {
+        IconCircle(icon)
+        Text(text, style = RcType.body13.copy(color = Rc.soft, textAlign = androidx.compose.ui.text.style.TextAlign.Center))
+        if (action != null && onAction != null) RcButton(action, ButtonKind.Primary, onClick = onAction)
+    }
     Column(modifier.padding(Rc.gutter), verticalArrangement = Arrangement.spacedBy(Rc.space.m)) {
         Text(text, style = RcType.body13.copy(color = Rc.soft))
         if (action != null && onAction != null) RcButton(action, ButtonKind.Primary, onClick = onAction)
     }
 }
 
+/** The picture of an empty or failed page. */
+@Composable
+fun IconCircle(@DrawableRes icon: Int) =
+    Box(Modifier.size(52.dp).clip(CircleShape).background(Rc.raised), contentAlignment = Alignment.Center) { RcIcon(icon, tint = Rc.soft, size = 22.dp) }
+
+/** The first line of a tab screen: the title on the gutter, buttons whose icons end on the other gutter. */
+@Composable
+fun TabHeader(title: String, actions: @Composable RowScope.() -> Unit = {}) {
+    Row(Modifier.fillMaxWidth().padding(start = Rc.gutter, top = Rc.space.s).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, style = RcType.title22, modifier = Modifier.weight(1f))
+        actions()
+    }
+}
+
 @Composable
 fun TopBar(title: String, subtitle: String? = null, onBack: (() -> Unit)? = null, onTitleClick: (() -> Unit)? = null, actions: @Composable RowScope.() -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().padding(start = Rc.space.xs, end = Rc.space.xs, top = Rc.space.xs), verticalAlignment = Alignment.CenterVertically) {
-        if (onBack != null) IconBox(R.drawable.ic_back, onBack) else Spacer(Modifier.width(Rc.space.m))
-        Column(Modifier.weight(1f).then(if (onTitleClick != null) Modifier.clickable(onClick = onTitleClick) else Modifier).padding(horizontal = 4.dp)) {
+    Row(Modifier.fillMaxWidth().padding(top = Rc.space.xs), verticalAlignment = Alignment.CenterVertically) {
+        if (onBack != null) IconBox(R.drawable.ic_back, onBack) else Spacer(Modifier.width(Rc.gutter))
+        Column(Modifier.weight(1f).then(if (onTitleClick != null) Modifier.clickable(onClick = onTitleClick) else Modifier).padding(end = 4.dp)) {
             Text(title, style = RcType.head14, maxLines = 1, overflow = TextOverflow.Ellipsis)
             subtitle?.let { Text(it, style = RcType.small11_5, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }

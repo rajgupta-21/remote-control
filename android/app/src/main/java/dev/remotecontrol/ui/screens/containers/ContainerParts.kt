@@ -1,5 +1,7 @@
 package dev.remotecontrol.ui.screens.containers
 
+import dev.remotecontrol.net.plainText
+import dev.remotecontrol.net.errorText
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -180,7 +182,7 @@ fun JobCard(job: ContainerJob, onDismiss: (() -> Unit)? = null) {
         if (job.running) androidx.compose.material3.CircularProgressIndicator(Modifier.size(14.dp), color = fg, strokeWidth = 2.dp)
         Column(Modifier.weight(1f)) {
             Text(job.title.ifBlank { "Working…" }, style = RcType.label13.copy(color = fg), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            (if (job.running) job.line else job.message ?: job.line)?.takeIf { it.isNotBlank() }?.let {
+            (if (job.running) job.line else if (job.state == "failed") plainText(job.message ?: job.line) else job.message ?: job.line)?.takeIf { it.isNotBlank() }?.let {
                 Text(it, style = RcType.mono10.copy(color = Rc.soft), maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
@@ -252,7 +254,7 @@ fun rememberLogStream(source: ContainersSource, containerId: String? = null, pro
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            s.ended = "Couldn't read logs: ${e.message ?: "error"} · Retry"
+            s.ended = "${errorText("Couldn't read the logs", e)} · Retry"
         } finally {
             val id = sid
             if (id != null && s.ended == null) Store.launch { runCatching { source.stopLogs(id) } }
@@ -264,6 +266,6 @@ fun rememberLogStream(source: ContainersSource, containerId: String? = null, pro
 private fun endWords(reason: String, message: String?): String = when (reason) {
     "idle" -> "Paused after 10 quiet minutes · Resume"
     "exited" -> "The container stopped · Resume"
-    "error" -> "Stopped: ${message ?: "error"} · Retry"
+    "error" -> "The logs stopped. ${plainText(message)} · Retry"
     else -> "Stopped · Resume"
 }

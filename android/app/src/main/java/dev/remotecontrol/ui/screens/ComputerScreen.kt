@@ -38,7 +38,8 @@ import dev.remotecontrol.ui.components.Group
 import dev.remotecontrol.ui.components.GroupItem
 import dev.remotecontrol.ui.components.RcIcon
 import dev.remotecontrol.ui.components.RcSwitch
-import dev.remotecontrol.ui.components.ScreenTitle
+import dev.remotecontrol.ui.components.RowAction
+import dev.remotecontrol.ui.components.TabHeader
 import dev.remotecontrol.ui.components.SectionTitle
 import dev.remotecontrol.ui.components.StatusDot
 import dev.remotecontrol.ui.theme.Rc
@@ -101,8 +102,8 @@ fun ComputerScreen(
     onSwitchComputer: () -> Unit = {},
     /** Your name for this computer (kept on the phone); null = its own name. */
     nickname: String? = null,
-    onLid: (Boolean) -> Unit = { on -> Store.launch { Store.setLidProtection(on) } },
-    onLidTimeout: (Int) -> Unit = { m -> Store.launch { Store.setLidTimeout(m) } },
+    onLid: (Boolean) -> Unit = { on -> Store.launch("Couldn't change close-lid protection") { Store.setLidProtection(on) } },
+    onLidTimeout: (Int) -> Unit = { m -> Store.launch("Couldn't change the lid time") { Store.setLidTimeout(m) } },
     /** The update sheet (tests swap it); [onUpdateClosed] runs after it closes. */
     updateSheet: @Composable (onDismiss: () -> Unit) -> Unit = { UpdateSheet(it) },
     onUpdateClosed: () -> Unit = { Store.clearFinishedUpdate() },
@@ -113,10 +114,8 @@ fun ComputerScreen(
     val m = state.machine
     RcScreen(bottom = { BottomNav(Tab.Computer, onNavigate) }) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            Row(Modifier.fillMaxWidth().padding(end = Rc.space.s), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { ScreenTitle("Computer") }
-                IconBtn(R.drawable.ic_gear, "Settings", onSettings, Modifier.testTag("open-settings"))
-            }
+            TabHeader("Computer") { IconBtn(R.drawable.ic_gear, "Settings", onSettings, Modifier.testTag("open-settings")) }
+            Spacer(Modifier.height(Rc.space.s))
             if (m == null) {
                 Group {
                     GroupItem("Not connected", subtitle = homeSubline(null, state.conn), leading = { RcIcon(R.drawable.ic_laptop) }, trailing = { StatusDot(connDot(state.conn)) })
@@ -126,44 +125,26 @@ fun ComputerScreen(
             }
             Group {
                 GroupItem(
-                    nickname ?: m.name, subtitle = listOfNotNull(m.os.let { OS_NAMES[it] ?: it }, homeSubline(m, state.conn)).joinToString(" · "),
+                    nickname ?: m.name, // Connected: facts this page doesn't show below. Otherwise: why not.
+                    subtitle = listOfNotNull(OS_NAMES[m.os] ?: m.os, if (state.conn is Conn.Online) m.stats?.let { "on for ${uptime(it.uptimeS)}" } else homeSubline(m, state.conn)).joinToString(" · "),
+                    subtitleLines = 2,
+                    onClick = onSwitchComputer,
                     leading = { RcIcon(R.drawable.ic_laptop) },
-                    trailing = { StatusDot(connDot(state.conn)); TextButton(onSwitchComputer) { Text("Switch", style = RcType.label13.copy(color = Rc.accentHi)) } },
+                    trailing = { StatusDot(connDot(state.conn)); RowAction("Switch") },
                 )
+                val online = state.conn as? Conn.Online
+                val overRelay = online != null && online.via != dev.remotecontrol.model.Route.Tunnel
+                if (overRelay) GroupItem("Relay", subtitle = listOfNotNull("In use now", online?.latencyMs?.let { "$it ms" }).joinToString(" · "), divider = true, leading = { RcIcon(R.drawable.ic_signal) })
                 m?.tunnel?.url?.let { url ->
                     val host = url.removePrefix("https://")
-                    val lat = (state.conn as? Conn.Online)?.latencyMs
+                    val lat = online?.latencyMs?.takeIf { !overRelay }
                     GroupItem("Cloudflare tunnel", subtitle = listOfNotNull(host, lat?.let { "$it ms" }, if (!m.tunnel.healthy) "not reachable" else null).joinToString(" · "),
-                        subtitleMono = true, divider = true, leading = { RcIcon(R.drawable.ic_cloud) })
+                        subtitleMono = true, subtitleLines = 2, divider = true, leading = { RcIcon(R.drawable.ic_cloud) })
                 }
             }
-            m.stats?.let { st -> Spacer(Modifier.height(Rc.space.s)); ComputerHealth(st, (state.conn as? Conn.Online)?.latencyMs) }
+            m.stats?.let { st -> Spacer(Modifier.height(Rc.space.s)); ComputerHealth(st) }
             SectionTitle("Today")
-            Box(Modifier.testTag("computer-usage")) {
-                val m = homeModel(state)
-                Group {
-                    Column(Modifier.padding(horizontal = Rc.itemPadH, vertical = 12.dp)) {
-                        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            val big = when {
-                                m.costToday != null -> "$" + "%.2f".format(m.costToday)
-                                m.creditsToday != null -> "%.1f".format(m.creditsToday)
-                                else -> "${m.promptsToday}"
-                            }
-                            Text(big, style = RcType.title22)
-                            Text(
-                                listOfNotNull(
-                                    if (m.costToday == null && m.creditsToday != null) "credits" else if (m.costToday == null) "prompts" else null,
-                                    m.tokensToday?.let { tokens(it) },
-                                    "${m.sessionCount} sessions",
-                                ).joinToString(" · "),
-                                style = RcType.small11_5, modifier = Modifier.padding(bottom = 4.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        UsageChart(m.bars, m.dayLabels, Modifier.fillMaxWidth())
-                    }
-                }
-            }
+            TodayUsage(state)
             val hasContainers = m.has(dev.remotecontrol.model.Feature.CONTAINERS)
             val hasSchedules = m.has(dev.remotecontrol.model.Feature.SCHEDULES)
             if (hasContainers || hasSchedules) {
@@ -239,4 +220,41 @@ fun ComputerScreen(
         }
     }
     if (updateOpen) updateSheet { updateOpen = false; onUpdateClosed() }
+}
+
+/** What the seven days in the chart add up to: "$28.90 in 7 days"; null without costs. */
+internal fun weekText(usage: List<dev.remotecontrol.model.UsageDay>): String? {
+    val days = usage.takeLast(dev.remotecontrol.constants.Constants.USAGE_DAYS)
+    val sum = days.mapNotNull { it.costUsd }.takeIf { it.isNotEmpty() }?.sum() ?: return null
+    return "$" + "%.2f".format(sum) + " in ${days.size} ${if (days.size == 1) "day" else "days"}"
+}
+
+/** Today's cost, tokens and sessions, over the last days as bars. On the Computer page, and on Home while there are no sessions to list. */
+@Composable
+internal fun TodayUsage(state: AppState) {
+    val m = homeModel(state)
+    Group(Modifier.testTag("computer-usage")) {
+        Column(Modifier.padding(horizontal = Rc.itemPadH, vertical = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                val big = when {
+                    m.costToday != null -> "$" + "%.2f".format(m.costToday)
+                    m.creditsToday != null -> "%.1f".format(m.creditsToday)
+                    else -> "${m.promptsToday}"
+                }
+                Text(big, style = RcType.title22, maxLines = 1)
+                // Two short lines instead of one long one, so nothing is cut off on a small phone.
+                Column(Modifier.weight(1f)) {
+                    val today = listOfNotNull(
+                        if (m.costToday == null && m.creditsToday != null) "credits" else if (m.costToday == null) "prompts" else null,
+                        m.tokensToday?.let { tokens(it) },
+                        if (m.sessionCount > 0) "${m.sessionCount} ${if (m.sessionCount == 1) "session" else "sessions"}" else null,
+                    ).joinToString(" · ")
+                    if (today.isNotEmpty()) Text(today, style = RcType.small11_5, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    weekText(state.usage)?.let { Text(it, style = RcType.small11_5, maxLines = 1) }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            UsageChart(m.bars, m.dayLabels, Modifier.fillMaxWidth())
+        }
+    }
 }

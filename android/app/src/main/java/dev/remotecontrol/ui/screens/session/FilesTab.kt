@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -82,7 +83,12 @@ fun FilesTab(
     var codeHits by remember { mutableStateOf<List<GrepMatch>?>(null) }
     val q = query.trim()
     val searching = q.length >= 2
-    LaunchedEffect(path) { entries = null; entries = runCatching { source.list(path) }.getOrDefault(emptyList()) }
+    var failed by remember { mutableStateOf<String?>(null) }
+    var attempt by remember { mutableIntStateOf(0) }
+    LaunchedEffect(path, attempt) {
+        entries = null; failed = null
+        try { entries = source.list(path) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { failed = dev.remotecontrol.net.reasonOf(e) }
+    }
     LaunchedEffect(q) { fileHits = null; if (q.length >= 2) { delay(250); fileHits = runCatching { source.files(q) }.getOrDefault(emptyList()) } }
     LaunchedEffect(q) { codeHits = null; if (q.length >= 2) { delay(400); codeHits = runCatching { source.code(q) }.getOrDefault(emptyList()) } }
     val status = remember(changes) { changes.associate { it.path to it.status } }
@@ -128,7 +134,7 @@ fun FilesTab(
         if (mode == 1) {
             LazyColumn(Modifier.weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 8.dp)) {
                 item {
-                    if (changes.isEmpty()) EmptyState("No changed files.")
+                    if (changes.isEmpty()) EmptyState("No changed files.", icon = R.drawable.ic_diff)
                     else Group {
                         changes.forEachIndexed { i, f ->
                             FileRow(f.path.substringAfterLast('/'), f.path.substringBeforeLast('/', "").ifEmpty { null }, marker(f.status), i > 0, { onOpenFile(f.path, null) }) { d -> fileMenu(f.path, d) }
@@ -143,8 +149,9 @@ fun FilesTab(
             item {
                 val list = entries
                 when {
-                    list == null -> EmptyState("Loading…")
-                    list.isEmpty() -> EmptyState("This folder is empty.")
+                    failed != null -> dev.remotecontrol.ui.components.ErrorState("Couldn't load this folder", failed!!, icon = R.drawable.ic_folder, primary = dev.remotecontrol.ui.components.ErrorAction("Try again") { attempt++ })
+                    list == null -> dev.remotecontrol.ui.components.SkeletonRows()
+                    list.isEmpty() -> EmptyState("This folder is empty.", icon = R.drawable.ic_folder)
                     else -> Group {
                         list.forEachIndexed { i, e ->
                             if (e.dir) {
@@ -153,7 +160,7 @@ fun FilesTab(
                                     e.name, divider = i > 0,
                                     leading = { RcIcon(R.drawable.ic_folder) },
                                     trailing = {
-                                        if (changedInside) Text("•", style = RcType.label13.copy(color = Rc.amber), modifier = Modifier.padding(end = 6.dp))
+                                        if (changedInside) Box(Modifier.size(6.dp).background(Rc.amber, androidx.compose.foundation.shape.CircleShape))
                                         RcIcon(R.drawable.ic_chev, tint = Rc.faint)
                                     },
                                     onClick = { path = e.path },
@@ -169,7 +176,7 @@ fun FilesTab(
 
 @Composable
 private fun Label(text: String) =
-    Text(text, style = RcType.small11_5.copy(color = Rc.faint), modifier = Modifier.padding(start = Rc.gutter + 4.dp, top = 12.dp, bottom = 6.dp))
+    Text(text, style = RcType.small11_5.copy(color = Rc.faint), modifier = Modifier.padding(start = Rc.gutter, top = 12.dp, bottom = 6.dp))
 
 @Composable
 private fun FileMenuItems(path: String, onAsk: (String) -> Unit, onAttach: (String) -> Unit, dismiss: () -> Unit) {
@@ -187,9 +194,9 @@ private fun FileRow(name: String, caption: String?, mark: Pair<String, Color>?, 
     Column {
         if (divider) Box(Modifier.fillMaxWidth().padding(start = 44.dp).height(1.dp).background(Rc.hair))
         Box {
-            Row(Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = { open = true }).padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = { open = true }).padding(horizontal = Rc.itemPadH, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 RcIcon(R.drawable.ic_file)
-                Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                Column(Modifier.weight(1f).padding(horizontal = Rc.space.m)) {
                     Text(name, style = RcType.mono11.copy(color = Rc.text), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     caption?.let { Text(it, style = RcType.small11_5, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }

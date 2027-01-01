@@ -1,5 +1,6 @@
 package dev.remotecontrol.ui.screens.containers
 
+import dev.remotecontrol.net.errorText
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -47,6 +48,8 @@ import dev.remotecontrol.state.problemPill
 import dev.remotecontrol.state.statePill
 import dev.remotecontrol.ui.components.Chip
 import dev.remotecontrol.ui.components.EmptyState
+import dev.remotecontrol.ui.components.ErrorAction
+import dev.remotecontrol.ui.components.ErrorState
 import dev.remotecontrol.ui.components.Group
 import dev.remotecontrol.ui.components.GroupItem
 import dev.remotecontrol.ui.components.IconBtn
@@ -86,11 +89,11 @@ fun ContainersScreen(
     val online = state.conn is dev.remotecontrol.model.Conn.Online
     suspend fun refresh() {
         try { source.list().also { list = it; error = null; ContainersCache.put(machineId, it) } }
-        catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { error = e.message ?: "Couldn't read the containers" }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { error = dev.remotecontrol.net.reasonOf(e) }
     }
-    fun act(key: String, block: suspend () -> Unit) = scope.launch {
+    fun act(key: String, failed: String, block: suspend () -> Unit) = scope.launch {
         busy = key
-        try { block() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { Store.errors.value = e.message ?: "Something went wrong" } finally { busy = null }
+        try { block() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { Store.fail(failed, e) } finally { busy = null }
     }
     if (has && online) PollWhileVisible(machineId, 5_000) { refresh() }
     val job = rememberJob(source, watched)
@@ -113,27 +116,27 @@ fun ContainersScreen(
         val l = list
         when {
             !has -> EmptyState("Update rc on this computer to manage Docker containers from here.")
-            l == null && error != null -> EmptyState(error!!)
-            l == null -> EmptyState("Loading containers…")
+            l == null && error != null -> ErrorState("Couldn't load the containers", error!!, icon = R.drawable.ic_box, primary = ErrorAction("Try again") { error = null; scope.launch { refresh() } })
+            l == null -> dev.remotecontrol.ui.components.SkeletonRows(Modifier.padding(top = Rc.space.s))
             !l.docker.ok -> DockerOff(l, source, onOpenTerminal, refresh = { refresh() })
             else -> {
                 val rows = listRows(l)
                 val counts = filterCounts(rows)
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Rc.gutter).padding(top = 4.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ContainerFilter.entries.forEach { f -> Chip("${f.label} ${counts[f] ?: 0}", Modifier.testTag("filter-${f.name}"), selected = f == filter) { filter = f } }
                 }
                 job?.let { JobCard(it, onDismiss = { watched = null }) }
                 val shown = rows.filterBy(filter)
                 LazyColumn(Modifier.fillMaxSize()) {
                     item {
-                        if (shown.isEmpty()) EmptyState(if (rows.isEmpty()) "No containers on this computer yet. Tap + to start one." else "Nothing ${filter.label.lowercase()}.")
+                        if (shown.isEmpty()) EmptyState(if (rows.isEmpty()) "No containers on this computer yet. Tap + to start one." else "Nothing ${filter.label.lowercase()}.", icon = R.drawable.ic_box)
                         else Group(Modifier.testTag("containers")) {
                             shown.forEachIndexed { i, r ->
                                 when (r) {
                                     is ListRow.Project -> ProjectRow(r, divider = i > 0, busy = busy == "up:${r.p.name}", onOpen = { onOpenProject(r.p.name) },
-                                        onUp = { act("up:${r.p.name}") { watched = source.composeAction(r.p.name, "up") } })
+                                        onUp = { act("up:${r.p.name}", "Couldn't start ${r.p.name}") { watched = source.composeAction(r.p.name, "up") } })
                                     is ListRow.Box -> ContainerRow(r.c, divider = i > 0, busy = busy == "start:${r.c.id}", onOpen = { onOpenContainer(r.c.id) },
-                                        onStart = { act("start:${r.c.id}") { list = source.action(r.c.id, "start").also { ContainersCache.put(machineId, it) } } })
+                                        onStart = { act("start:${r.c.id}", "Couldn't start the container") { list = source.action(r.c.id, "start").also { ContainersCache.put(machineId, it) } } })
                                 }
                             }
                         }
@@ -204,7 +207,7 @@ private fun DockerOff(l: ContainerListReply, source: ContainersSource, onOpenTer
                     source.dockerStart()?.let { onOpenTerminal(it.termId) }
                     // Docker takes a while to come up: ask again a few times so the list appears by itself.
                     repeat(12) { kotlinx.coroutines.delay(5_000); refresh() }
-                } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { Store.errors.value = e.message ?: "Couldn't start Docker" } finally { starting = false }
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { Store.fail("Couldn't start Docker", e) } finally { starting = false }
             }
         } else RcButton("How to install Docker", modifier = Modifier.fillMaxWidth()) { runCatching { uri.openUri(INSTALL_DOCKER_URL) } }
     }

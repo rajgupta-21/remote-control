@@ -22,7 +22,7 @@ class UpdateRunTest {
 
     @Test fun failureRollsBackAndKeepsTheReason() {
         val st = updateStage(run(p("fetch"), p("pull"), p("typecheck"), p("rollback"), p("rollback", ok = true), p("done", ok = false, message = "typecheck failed: bad.ts"))) as UpdateStage.Failed
-        assertEquals("typecheck failed: bad.ts", st.message)
+        assertEquals("Failed at: Checking the new code. Something went wrong. Try again in a moment.", st.message)
         assertEquals(true, st.rolledBack)
         assertEquals(StepStatus.Failed, st.rows.first { it.step == "typecheck" }.status)
         assertEquals(StepStatus.Done, st.rows.first { it.step == "rollback" }.status)
@@ -32,7 +32,7 @@ class UpdateRunTest {
     @Test fun failedRollbackIsReported() {
         val st = updateStage(run(p("fetch"), p("pull"), p("rollback"), p("rollback", ok = false, message = "index.lock exists"), p("done", ok = false, message = "pull failed"))) as UpdateStage.Failed
         assertEquals(false, st.rolledBack)
-        assertEquals("index.lock exists", st.rollbackError)
+        assertEquals("Another Git action is still running. Wait a moment, then try again.", st.rollbackError)
     }
 
     @Test fun restartThenReconnectOnTheNewCommitIsDone() {

@@ -37,7 +37,7 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 
 /** A computer that answers from memory and records what it was asked. */
-private class FakeBoards(var boards: List<BoardSummary> = emptyList()) : BoardsSource {
+internal class FakeBoards(var boards: List<BoardSummary> = emptyList()) : BoardsSource {
     override val events = MutableSharedFlow<JsonObject>(extraBufferCapacity = 16)
     val calls = mutableListOf<String>()
     var listGate: CompletableDeferred<Unit>? = null
@@ -115,7 +115,7 @@ class BoardsPaneTest {
         val f = FakeBoards(listOf(checkout)).apply { listError = RcException("internal", "Disk is full") }
         pane(f)
         waitFor("boards-error")
-        rule.onNodeWithText("Disk is full").assertIsDisplayed()
+        rule.onNodeWithText("Your computer's disk is full. Free some space, then try again.").assertIsDisplayed()
         f.listError = null
         rule.onNodeWithText("Try again").performClick()
         waitFor("board-b1")

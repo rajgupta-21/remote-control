@@ -1,5 +1,6 @@
 package dev.remotecontrol.ui.screens.rules
 
+import dev.remotecontrol.net.reasonOf
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -53,7 +54,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /** Plain words for a load or save that failed; never blames the user. */
-private fun problem(e: Exception) = (e as? RcException)?.message?.takeIf { it.isNotBlank() } ?: "Couldn't reach your computer. Check that it's online and try again."
+private fun problem(e: Exception) = reasonOf(e)
 
 /** The colour of a memory's type tag (feedback / project / reference / user). */
 @Composable
@@ -81,7 +82,7 @@ fun RulesPane(project: String, source: RulesSource, onOpenRules: (scope: String)
     }
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Row(
-            Modifier.padding(horizontal = Rc.gutter).padding(top = Rc.space.m).fillMaxWidth().clip(RoundedCornerShape(Rc.controlRadius)).background(Rc.raised)
+            Modifier.padding(horizontal = Rc.gutter).padding(top = Rc.space.xs).fillMaxWidth().clip(RoundedCornerShape(Rc.controlRadius)).background(Rc.raised)
                 .padding(start = Rc.space.m, end = Rc.space.xs, top = Rc.space.xs, bottom = Rc.space.xs),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Rc.space.s),
         ) {
@@ -100,8 +101,8 @@ fun RulesPane(project: String, source: RulesSource, onOpenRules: (scope: String)
             }
         }
         Text("rc puts it in this project's rules or everyone's, whichever fits.", style = RcType.small11_5,
-            modifier = Modifier.padding(horizontal = Rc.gutter + Rc.space.xs).padding(top = Rc.space.s))
-        error?.let { Text(it, style = RcType.small11_5.copy(color = Rc.coral), modifier = Modifier.padding(horizontal = Rc.gutter + Rc.space.xs).padding(top = Rc.space.s)) }
+            modifier = Modifier.padding(horizontal = Rc.gutter).padding(top = Rc.space.s))
+        error?.let { Text(it, style = RcType.small11_5.copy(color = Rc.coral), modifier = Modifier.padding(horizontal = Rc.gutter).padding(top = Rc.space.s)) }
         val l = list ?: return@Column
         SectionTitle("Rules the AI follows")
         Group {
@@ -121,7 +122,7 @@ fun RulesPane(project: String, source: RulesSource, onOpenRules: (scope: String)
         else Group {
             l.memories.forEachIndexed { i, mem ->
                 GroupItem(mem.name.ifBlank { mem.file.removeSuffix(".md") }, subtitle = mem.description.ifBlank { null }, divider = i > 0,
-                    leading = { TypeTag(mem.type) }, modifier = Modifier.testTag("memory-${mem.file}"), onClick = { onOpenMemory(mem.file) })
+                    trailing = { TypeTag(mem.type) }, modifier = Modifier.testTag("memory-${mem.file}"), onClick = { onOpenMemory(mem.file) })
             }
         }
         Spacer(Modifier.height(Rc.space.xl))

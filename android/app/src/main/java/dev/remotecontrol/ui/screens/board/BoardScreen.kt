@@ -1,5 +1,6 @@
 package dev.remotecontrol.ui.screens.board
 
+import dev.remotecontrol.net.reasonOf
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
@@ -79,7 +80,7 @@ fun BoardScreen(cwd: String, boardId: String, title: String, onBack: () -> Unit,
     BackHandler(onBack = onBack)
     LaunchedEffect(attempt) {
         if (!webMessagesSupported()) { error = "This board needs a newer Android System WebView. Update it from Google Play, then try again."; return@LaunchedEffect }
-        try { html = source.page(); error = null } catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.plain() }
+        try { html = source.page(); error = null } catch (e: CancellationException) { throw e } catch (e: Exception) { error = reasonOf(e) }
     }
 
     RcScreen(header = { TopBar(title.ifBlank { "Board" }, subtitle = java.io.File(cwd).name, onBack = onBack) }) {
@@ -134,8 +135,8 @@ private fun BoardWeb(html: String, cwd: String, boardId: String, source: BoardsS
             is BoardBridge.Parsed.Send -> scope.launch {
                 val r = try { BoardBridge.okReply(p.id, source.raw(p.type, p.body, p.timeoutMs)) }
                 catch (e: CancellationException) { throw e }
-                catch (e: RcException) { BoardBridge.errorReply(p.id, BoardBridge.errorCode(e.code), e.plain()) }
-                catch (e: Exception) { BoardBridge.errorReply(p.id, "internal", e.plain()) }
+                catch (e: RcException) { BoardBridge.errorReply(p.id, BoardBridge.errorCode(e.code), reasonOf(e)) }
+                catch (e: Exception) { BoardBridge.errorReply(p.id, "internal", reasonOf(e)) }
                 reply(r)
             }
         }
@@ -172,7 +173,7 @@ private fun BoardWeb(html: String, cwd: String, boardId: String, source: BoardsS
                     is BoardBridge.Msg.Copy -> clip.setText(AnnotatedString(m.text))
                     is BoardBridge.Msg.OpenHtml -> scope.launch {
                         runCatching { writeExport(ctx, BoardBridge.htmlFileName(m.name), m.html) }
-                            .onSuccess { onFileNow(it) }.onFailure { dev.remotecontrol.state.Store.errors.value = "Couldn't save the file: ${it.plain()}" }
+                            .onSuccess { onFileNow(it) }.onFailure { dev.remotecontrol.state.Store.fail("Couldn't save the file", it) }
                     }
                 }
             }
@@ -226,7 +227,7 @@ private fun printHtml(ctx: Context, f: File) {
         override fun onPageFinished(view: WebView, url: String?) {
             val name = f.name.removeSuffix(".html")
             runCatching { pm.print(name, view.createPrintDocumentAdapter(name), null) }
-                .onFailure { dev.remotecontrol.state.Store.errors.value = "Couldn't print: ${it.plain()}" }
+                .onFailure { dev.remotecontrol.state.Store.fail("Couldn't print the board", it) }
             printing = null
         }
     }

@@ -1,5 +1,6 @@
 package dev.remotecontrol.state
 
+import dev.remotecontrol.net.plainText
 import dev.remotecontrol.model.AgentNode
 import dev.remotecontrol.model.AppState
 import dev.remotecontrol.model.ContextUse
@@ -59,7 +60,7 @@ private fun applyEvent(u: SessionUi, ev: Event, seq: Long, now: Long): SessionUi
     is Event.QuestionResolved -> u.copy(questions = u.questions.filterNot { it.requestId == ev.requestId })
     is Event.TurnEnd -> u.copy(activeToolId = null, timeline = u.timeline + listOfNotNull(turnSummary(u, ev.stopReason, "ts$seq")))
     is Event.Changes -> u.copy(changes = ev.files)
-    is Event.Error -> u.copy(timeline = u.timeline + Item.Notice("e$seq", ev.message, error = true), lastError = ev.message, activeToolId = null)
+    is Event.Error -> plainText(ev.message).let { why -> u.copy(timeline = u.timeline + Item.Notice("e$seq", why, error = true), lastError = why, activeToolId = null) }
     is Event.Memory -> if (ev.items.isEmpty() || u.timeline.any { it is Item.Memory }) u else u.copy(timeline = u.timeline + Item.Memory("m$seq", ev.items))
     is Event.ContextTidied -> u.copy(timeline = u.timeline + Item.Notice("ct$seq", TIDIED_LINE, error = false))
     is Event.Limit -> u.copy(timeline = u.timeline + Item.Limit("l$seq", ev.cli, ev.resetsAt), activeToolId = null)

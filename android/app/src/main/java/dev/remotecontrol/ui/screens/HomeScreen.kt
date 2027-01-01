@@ -39,10 +39,12 @@ import dev.remotecontrol.ui.components.GroupItem
 import dev.remotecontrol.ui.components.RcIcon
 import dev.remotecontrol.ui.components.IconBtn
 import dev.remotecontrol.ui.components.RcScreen
+import dev.remotecontrol.ui.components.RowAction
 import dev.remotecontrol.ui.components.SectionTitle
 import dev.remotecontrol.ui.components.StatusDot
 import dev.remotecontrol.ui.components.StatusWord
 import dev.remotecontrol.ui.components.Tab
+import dev.remotecontrol.ui.agoText
 import dev.remotecontrol.ui.homeModel
 import dev.remotecontrol.ui.previewSessionFor
 import androidx.compose.runtime.LaunchedEffect
@@ -86,7 +88,7 @@ fun HomeScreen(
     onRename: ((String?) -> Unit)? = null,
     /** Sessions started on the computer outside rc (Claude Code / kiro-cli in a terminal), newest first; resumable here. */
     laptopSessions: suspend () -> List<dev.remotecontrol.model.SessionRow> = { Store.listAllSessions(state = "saved").sessions },
-    onResume: (savedId: String) -> Unit = { sid -> Store.launch { runCatching { onOpen(Store.resume(sid).id) }.onFailure { Store.errors.value = it.message } } },
+    onResume: (savedId: String) -> Unit = { sid -> Store.launch("Couldn't resume the session") { onOpen(Store.resume(sid).id) } },
     /** Open a dev server's preview in a session's Preview tab (see [previewSessionFor]). */
     onOpenPreview: (sessionId: String) -> Unit = { id ->
         Store.paletteRequest.value = dev.remotecontrol.ui.palette.PaletteAction.OpenTab(id, "preview"); onOpen(id)
@@ -103,16 +105,17 @@ fun HomeScreen(
     RcScreen(
         onRefresh = { if (state.conn is dev.remotecontrol.model.Conn.Online) runCatching { Store.refreshUsage() } else Store.reconnect() },
         header = {
-            Column(Modifier.padding(start = Rc.gutter, end = Rc.gutter, top = 8.dp, bottom = 4.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.padding(start = Rc.gutter, top = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                  Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(nickname ?: m.machineName ?: "Your computer", style = RcType.sheet16, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false).testTag("home-computer-name")
                             .then(if (onRename != null) Modifier.combinedClickable( onLongClickLabel = "Rename computer", onLongClick = { renaming = true }, onClick = {}) else Modifier))
                     StatusDot(connDot(m.conn))
-                    androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                  }
                     IconBtn(R.drawable.ic_search, "Search", onSearch)
                 }
-                Text(homeSubline(state.machine, m.conn), style = RcType.small11_5, maxLines = 2)
+                Text(homeSubline(state.machine, m.conn), style = RcType.small11_5, maxLines = 2, modifier = Modifier.padding(end = Rc.gutter))
             }
         },
         bottom = {
@@ -134,7 +137,11 @@ fun HomeScreen(
     ) {
         LazyColumn(Modifier.fillMaxSize()) {
             if (recap.isNotEmpty()) item { RecapCard(recap, onOpen, onDismissRecap) }
-            if (m.needsYou.isNotEmpty()) {
+            // A failed task isn't working any more: it waits for you, like an approval. What just finished is something to go on with.
+            val failed = m.running.filter { it.state == SessionState.error }
+            val working = m.running.filter { it.state == SessionState.working || it.state == SessionState.starting }
+            val goOn = m.running.filter { it.state == SessionState.done } + m.recent
+            if (m.needsYou.isNotEmpty() || failed.isNotEmpty()) {
                 item { SectionTitle("Needs you") }
                 item {
                     Group {
@@ -146,30 +153,39 @@ fun HomeScreen(
                                 subtitleMono = req != null,
                                 divider = i > 0,
                                 leading = { StatusDot(SessionState.needs_you) },
-                                trailing = { Text("Review", style = RcType.label13.copy(color = Rc.accentHi)) },
+                                trailing = { RowAction("Review") },
                                 onClick = { onOpen(s.id) },
                             )
+                        }
+                        failed.forEachIndexed { i, s ->
+                            GroupItem(s.title, subtitle = activity(s), divider = i > 0 || m.needsYou.isNotEmpty(), leading = { StatusDot(s.state) }, trailing = { RowAction("Review") }, onClick = { onOpen(s.id) })
                         }
                     }
                 }
             }
             item { SectionTitle("Working now") }
             item {
-                if (m.running.isEmpty()) EmptyState("Nothing running.", action = "Start a session", onAction = onNewSession)
-                else Group(Modifier.testTag("home-running")) {
-                    m.running.forEachIndexed { i, s ->
-                        GroupItem(s.title, subtitle = activity(s), divider = i > 0, leading = { StatusDot(s.state) },
-                            trailing = { StatusWord(s.state); DeltaText(s.added, s.removed) }, onClick = { onOpen(s.id) })
+                Group(Modifier.testTag("home-running")) {
+                    // The box for a new task is always below, so this row only says how things are.
+                    if (working.isEmpty()) GroupItem("Nothing is running", subtitle = "Type a task below to start one", leading = { RcIcon(R.drawable.ic_cup, tint = Rc.faint) }, onClick = onNewSession)
+                    working.forEachIndexed { i, s ->
+                        GroupItem(s.title, subtitle = listOfNotNull(s.project, s.branch).joinToString(" · "), divider = i > 0, leading = { StatusDot(s.state) },
+                            trailing = { DeltaText(s.added, s.removed) }, onClick = { onOpen(s.id) })
                     }
                 }
             }
-            if (m.recent.isNotEmpty()) {
+            // Nothing to list yet: the room shows how the computer is doing instead of staying empty.
+            if (state.sessions.isEmpty() && laptop.isEmpty()) {
+                state.machine?.stats?.let { st -> item { SectionTitle("Your computer") }; item { ComputerHealth(st) } }
+                if (state.usage.isNotEmpty()) { item { SectionTitle("Today") }; item { TodayUsage(state) } }
+            }
+            if (goOn.isNotEmpty()) {
                 item { SectionTitle("Continue") }
                 item {
                     Group(Modifier.testTag("home-continue")) {
-                        m.recent.forEachIndexed { i, s ->
-                            GroupItem(s.title, subtitle = listOfNotNull(s.project, s.branch).joinToString(" · "), divider = i > 0, leading = { StatusDot(s.state, pulse = false) },
-                                trailing = { RcIcon(R.drawable.ic_right, tint = Rc.faint, size = 14.dp) }, onClick = { onOpen(s.id) })
+                        goOn.forEachIndexed { i, s ->
+                            GroupItem(s.title, subtitle = listOfNotNull(s.project, s.branch, agoText(s.updatedAt)).joinToString(" · "), divider = i > 0, leading = { StatusDot(s.state, pulse = false) },
+                                trailing = { if (s.added + s.removed > 0) DeltaText(s.added, s.removed) else RcIcon(R.drawable.ic_right, tint = Rc.faint, size = 14.dp) }, onClick = { onOpen(s.id) })
                         }
                     }
                 }
@@ -179,9 +195,9 @@ fun HomeScreen(
                 item {
                     Group(Modifier.testTag("home-laptop")) {
                         laptop.forEachIndexed { i, r ->
-                            GroupItem(r.title, subtitle = listOfNotNull(r.project, if (r.cli == "claude") "Claude Code" else if (r.cli == "kiro") "kiro-cli" else null, r.updatedAt.take(10)).joinToString(" · "),
+                            GroupItem(r.title, subtitle = listOfNotNull(r.project, if (r.cli == "claude") "Claude Code" else if (r.cli == "kiro") "kiro-cli" else null, agoText(r.updatedAt)).joinToString(" · "),
                                 divider = i > 0, leading = { StatusDot(SessionState.idle, pulse = false) },
-                                trailing = { Text("Resume", style = RcType.tiny11.copy(color = Rc.accentHi)) }, onClick = { r.savedId?.let(onResume) })
+                                trailing = { RowAction("Resume") }, onClick = { r.savedId?.let(onResume) })
                         }
                         GroupItem("All sessions on this computer", divider = true, leading = { RcIcon(R.drawable.ic_search, tint = Rc.faint) },
                             onClick = { onNavigate(Tab.Sessions) })
@@ -200,7 +216,7 @@ fun HomeScreen(
                                 subtitle = listOfNotNull(d.project?.substringAfterLast('/') ?: d.cwd?.substringAfterLast('/') ?: d.process.ifEmpty { null }, if (d.fromTerminal) "from terminal" else null,
                                     if (target == null) "start a session to preview it" else null).joinToString(" · ").ifEmpty { null },
                                 leading = { RcIcon(R.drawable.ic_globe) },
-                                trailing = if (target != null) { { Text("Open", style = RcType.tiny11.copy(color = Rc.accentHi)) } } else null,
+                                trailing = if (target != null) { { RowAction("Open") } } else null,
                                 onClick = target?.let { t -> { onOpenPreview(t) } },
                             )
                         }
@@ -303,18 +319,14 @@ fun activity(s: SessionSummary): String = when (s.state) {
 fun verb(kind: String) = when (kind) { "execute" -> "run"; "edit" -> "edit"; "delete" -> "delete"; "move" -> "move"; "fetch" -> "fetch"; else -> "use" }
 
 
-/** CPU, memory, battery and uptime as small meters — numbers animate when they change. */
+/** CPU, memory and battery as small meters — numbers animate when they change. */
 @Composable
-internal fun ComputerHealth(st: dev.remotecontrol.model.MachineStats, latency: Int?) {
+internal fun ComputerHealth(st: dev.remotecontrol.model.MachineStats) {
     Group {
         Row(Modifier.fillMaxWidth().padding(horizontal = Rc.itemPadH, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Meter("CPU", st.cpu, Modifier.weight(1f))
             Meter("Memory", st.mem, Modifier.weight(1f))
-            st.battery?.let { Meter(if (st.charging == true) "Battery ⚡" else "Battery", it, Modifier.weight(1f), warnBelow = 20) }
-        }
-        Row(Modifier.fillMaxWidth().padding(start = Rc.itemPadH, end = Rc.itemPadH, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("up ${uptime(st.uptimeS)}", style = RcType.small11_5)
-            latency?.let { Text("$it ms", style = RcType.small11_5) }
+            st.battery?.let { Meter(if (st.charging == true) "Charging" else "Battery", it, Modifier.weight(1f), warnBelow = 20) }
         }
     }
 }
@@ -324,18 +336,16 @@ private fun Meter(label: String, pct: Int, modifier: Modifier = Modifier, warnBe
     val v by androidx.compose.animation.core.animateFloatAsState(pct.coerceIn(0, 100) / 100f, dev.remotecontrol.ui.theme.Motion.soft, label = label)
     val warn = (warnBelow != null && pct < warnBelow) || (warnBelow == null && pct >= 90)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(verticalAlignment = Alignment.Bottom) {
-            androidx.compose.animation.AnimatedContent(pct, label = "n") { n -> Text("$n%", style = RcType.label13) }
-            Spacer(Modifier.size(5.dp))
-            Text(label, style = RcType.small11_5)
-        }
+        // The name has its own line: beside the number it broke in the middle of a word on a small phone with large text.
+        Text(label, style = RcType.small11_5, maxLines = 1)
+        androidx.compose.animation.AnimatedContent(pct, label = "n") { n -> Text("$n%", style = RcType.label13) }
         Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(3.dp)).background(Rc.hair)) {
             Box(Modifier.fillMaxWidth(v).height(3.dp).clip(RoundedCornerShape(3.dp)).background(if (warn) Rc.amber else Rc.accent))
         }
     }
 }
 
-private fun uptime(s: Long) = when {
+internal fun uptime(s: Long) = when {
     s >= 86_400 -> "${s / 86_400}d ${(s % 86_400) / 3600}h"
     s >= 3600 -> "${s / 3600}h ${(s % 3600) / 60}m"
     else -> "${s / 60}m"

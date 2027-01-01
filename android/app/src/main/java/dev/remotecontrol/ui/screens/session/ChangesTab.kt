@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableIntStateOf
@@ -84,7 +85,7 @@ fun ChangesTab(
     var committing by remember { mutableStateOf(false) }
     var message by remember(s.summary.title) { mutableStateOf(s.summary.title) }
     var scope by rememberSaveable { mutableIntStateOf(0) }
-    LaunchedEffect(id, s.lastSeq / 20) { Store.launch { otherHere = Store.getChanges(id).otherSessionInRepo } }
+    LaunchedEffect(id, s.lastSeq / 20) { Store.launch("Couldn't load the changes") { otherHere = Store.getChanges(id).otherSessionInRepo } }
     val reviewed = Store.reviewed.collectAsState().value[id].orEmpty()
     val comments = Store.comments.collectAsState().value[id].orEmpty()
 
@@ -109,7 +110,7 @@ fun ChangesTab(
             item {
                 val add = shown.sumOf { it.added }; val rem = shown.sumOf { it.removed }
                 Row(Modifier.fillMaxWidth().padding(horizontal = Rc.gutter, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("${shown.size} files", style = RcType.label13, modifier = Modifier.padding(end = 8.dp))
+                    Text(files(shown.size), style = RcType.label13, modifier = Modifier.padding(end = 8.dp))
                     Text("+$add", style = RcType.mono11.copy(color = Rc.mint)); Text(" −$rem", style = RcType.mono11.copy(color = Rc.coral))
                     Spacer(Modifier.weight(1f))
                     if (others.isNotEmpty()) Segmented(listOf("This session", "All"), scope, Modifier.width(170.dp)) { scope = it }
@@ -123,7 +124,7 @@ fun ChangesTab(
                 if (otherHere) Text("Another session is working in this folder.", style = RcType.small11_5.copy(color = Rc.amber), modifier = Modifier.padding(horizontal = Rc.gutter, vertical = 4.dp))
             }
             if (comments.isNotEmpty()) item {
-                Text("Review comments", style = RcType.small11_5.copy(color = Rc.faint), modifier = Modifier.padding(start = Rc.gutter + 4.dp, top = 12.dp, bottom = 4.dp))
+                Text("Review comments", style = RcType.small11_5.copy(color = Rc.faint), modifier = Modifier.padding(start = Rc.gutter, top = 12.dp, bottom = 4.dp))
                 Group {
                     comments.forEachIndexed { i, c ->
                         val where = "${c.path.substringAfterLast('/')}:${c.line}"
@@ -138,10 +139,10 @@ fun ChangesTab(
                     }
                 }
             }
-            if (shown.isEmpty()) item { EmptyState("No changes yet.") }
+            if (shown.isEmpty()) item { EmptyState("No changes yet. Files the agent edits appear here to review.", icon = R.drawable.ic_diff) }
             groupByFolder(shown).forEach { (folder, fs) ->
                 item {
-                    Text(folder, style = RcType.mono10.copy(color = Rc.faint), modifier = Modifier.padding(start = Rc.gutter + 4.dp, top = 12.dp, bottom = 4.dp))
+                    Text(folder, style = RcType.mono10.copy(color = Rc.faint), modifier = Modifier.padding(start = Rc.gutter, top = 12.dp, bottom = 4.dp))
                     Group {
                         fs.forEachIndexed { i, f ->
                             ChangeRow(f, f.path in reviewed, comments.count { it.path == f.path }, divider = i > 0,
@@ -153,7 +154,7 @@ fun ChangesTab(
         }
         if (mine.isNotEmpty() || comments.isNotEmpty()) ActionBar {
             if (mine.isNotEmpty()) RcButton("Discard", ButtonKind.Ghost, Modifier.weight(1f)) { confirmDiscard = true }
-            if (comments.isEmpty()) RcButton("Commit ${mine.size} files", ButtonKind.Primary, Modifier.weight(1.4f)) { committing = true }
+            if (comments.isEmpty()) RcButton("Commit ${files(mine.size)}", ButtonKind.Primary, Modifier.weight(1.4f)) { committing = true }
             else {
                 if (mine.isNotEmpty()) RcButton("Commit", ButtonKind.Ghost, Modifier.weight(1f)) { committing = true }
                 RcButton("Send review (${comments.size})", ButtonKind.Primary, Modifier.weight(1.6f)) { onSendReview(reviewPrompt(comments)) }
@@ -162,9 +163,9 @@ fun ChangesTab(
     }
 
     val paths = mine.map { it.path }
-    fun discard(confirmPrior: Boolean) = Store.launch {
+    fun discard(confirmPrior: Boolean) = Store.launch("Couldn't discard the changes") {
         try {
-            Store.discard(id, paths, confirmPrior); Store.getChanges(id); Store.errors.value = "Discarded ${paths.size} files"
+            Store.discard(id, paths, confirmPrior); Store.getChanges(id); Store.errors.value = "Discarded ${files(paths.size)}"
         } catch (e: RcException) {
             if (e.code == "conflict" && e.paths != null) priorPaths = e.paths else throw e
         }
@@ -187,31 +188,33 @@ fun ChangesTab(
     }
     if (committing) RcSheet({ committing = false }) {
         Text("Commit changes", style = RcType.sheet16)
-        Text("${paths.size} files from this session", style = RcType.small11_5, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp))
+        Text("${files(paths.size)} from this session", style = RcType.small11_5, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp))
         BasicTextField(
             message, { message = it }, textStyle = RcType.body13, cursorBrush = SolidColor(Rc.accent),
             modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(Rc.controlRadius)).background(Rc.sunken).padding(12.dp),
         )
         RcButton("Commit changes", modifier = Modifier.fillMaxWidth().padding(top = 14.dp), enabled = message.isNotBlank()) {
             committing = false
-            Store.launch { val sha = Store.commit(id, message); Store.getChanges(id); Store.errors.value = "Committed $sha" }
+            Store.launch("Couldn't commit the changes") { val sha = Store.commit(id, message); Store.getChanges(id); Store.errors.value = "Committed $sha" }
         }
     }
 }
+
+private fun files(n: Int) = "$n ${if (n == 1) "file" else "files"}"
 
 @Composable
 private fun ChangeRow(f: ChangeFile, reviewed: Boolean, comments: Int, divider: Boolean, onToggle: () -> Unit, onOpen: () -> Unit) {
     val name = f.path.substringAfterLast('/')
     Column {
         if (divider) Box(Modifier.fillMaxWidth().padding(start = 44.dp).height(1.dp).background(Rc.hair))
-        Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(end = Rc.itemPadH), verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier.size(44.dp).clickable(onClick = onToggle)
                     .semantics { contentDescription = if (reviewed) "$name reviewed" else "Mark $name reviewed" },
-                contentAlignment = Alignment.Center,
+                contentAlignment = Alignment.CenterStart,
             ) {
                 Box(
-                    Modifier.size(16.dp).clip(CircleShape).background(if (reviewed) Rc.accent else Rc.raised)
+                    Modifier.padding(start = Rc.itemPadH).size(16.dp).clip(CircleShape).background(if (reviewed) Rc.accent else Rc.raised)
                         .border(1.5.dp, if (reviewed) Rc.accent else Rc.faint, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) { if (reviewed) RcIcon(R.drawable.ic_check, tint = Rc.base, size = 11.dp) }
@@ -226,7 +229,8 @@ private fun ChangeRow(f: ChangeFile, reviewed: Boolean, comments: Int, divider: 
                 if (caption.isNotEmpty()) Text(caption, style = RcType.small11_5.copy(color = when (f.status) { "A", "?" -> Rc.mint; "D" -> Rc.coral; else -> Rc.faint }))
             }
             RatioBar(f.added, f.removed)
-            Text("+${f.added} −${f.removed}", style = RcType.mono10.copy(color = Rc.faint), modifier = Modifier.padding(start = 8.dp))
+            // one width for every row, so the bars and the numbers stand in columns
+            Box(Modifier.widthIn(min = 76.dp), contentAlignment = Alignment.CenterEnd) { dev.remotecontrol.ui.components.DeltaText(f.added, f.removed) }
         }
     }
 }

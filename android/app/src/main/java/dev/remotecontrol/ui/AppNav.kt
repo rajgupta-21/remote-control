@@ -114,8 +114,6 @@ fun AppNav(startSession: String? = null) {
     val back by nav.currentBackStackEntryAsState()
     val route = back?.destination?.route
 
-    LaunchedEffect(startSession) { startSession?.let { nav.navigate(Routes.session(it)) } }
-
     // "While you were away": remember when the app leaves the screen; on return after ≥ 10 min, ask for a recap.
     val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
     androidx.compose.runtime.DisposableEffect(lifecycle) {
@@ -144,11 +142,17 @@ fun AppNav(startSession: String? = null) {
         if (hasNextRun && online && scheduleZone == null) scheduleZone = try { dev.remotecontrol.ui.screens.StoreSchedules.list().timeZone.ifBlank { null } }
             catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
     }
-    LaunchedEffect(error) { if (error != null) { delay(3500); Store.errors.value = null } }
+    LaunchedEffect(error) { error?.let { delay(messageTime(it)); Store.errors.value = null } }
 
     // Wait for the saved computers before the first screen, so the picker decision is made once, with real data.
     val loaded by remember { Store.prefs.computers.map { Optional.of(it) } }.collectAsState(initial = null)
     loaded ?: run { Box(Modifier.fillMaxSize().background(Rc.base)); return }
+    // Opened from a notification. This must stay below the return above: NavHost sets the navigation graph, and navigating
+    // before that crashes. Saved, so turning the phone doesn't open the same session a second time.
+    var startOpened by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(startSession) {
+        if (startSession != null && !startOpened) { startOpened = true; nav.navigate(Routes.session(startSession)) }
+    }
     val computers by Store.computers.collectAsState()
     val active by Store.active.collectAsState()
     /** "Choose a computer": offered once per launch, and from the banner / new-session when not connected. */
@@ -179,7 +183,7 @@ fun AppNav(startSession: String? = null) {
     // or start a new session about the note through the usual new-session sheet.
     val noteActions = dev.remotecontrol.ui.screens.knowledge.NoteActions(
         openChat = { n ->
-            n.sessionId?.let { sid -> if (sid in state.sessions) open(sid) else Store.launch { open(Store.resume(sid).id) } }
+            n.sessionId?.let { sid -> if (sid in state.sessions) open(sid) else Store.launch("Couldn't resume the session") { open(Store.resume(sid).id) } }
         },
         openFile = { n, sid ->
             n.path?.let { p ->
@@ -206,7 +210,7 @@ fun AppNav(startSession: String? = null) {
             val bannerShown = mainRoute && (conn0 is Conn.Unpaired || (conn0 is Conn.Unreachable && !conn0.addressGone))
             if (mainRoute) when {
                 conn0 is Conn.Unpaired -> dev.remotecontrol.ui.components.ConnBanner("Not connected", if (computers.isEmpty()) "Connect a computer" else "Choose", connect, Modifier.statusBarsPadding())
-                conn0 is Conn.Unreachable && !conn0.addressGone -> dev.remotecontrol.ui.components.ConnBanner("Can't reach ${state.machine?.name ?: "your computer"}", "Retry", { Store.reconnect() }, Modifier.statusBarsPadding())
+                conn0 is Conn.Unreachable && !conn0.addressGone -> dev.remotecontrol.ui.components.ConnBanner(if (conn0.offline) "${state.machine?.name ?: "Your computer"} is offline" else "Can't reach ${state.machine?.name ?: "your computer"}", "Retry", { Store.reconnect() }, Modifier.statusBarsPadding())
             }
             NavHost(
                 nav, startDestination = start,
@@ -221,7 +225,7 @@ fun AppNav(startSession: String? = null) {
                     recap = recapItems, onDismissRecap = { Store.recap.dismiss() }, scheduleTimeZone = scheduleZone,
                     onOpenSchedules = { nav.navigate(Routes.SCHEDULES) },
                     nickname = computers.firstOrNull { it.pairing.id == active?.id }?.nickname,
-                    onRename = active?.id?.let { id -> { name: String? -> Store.launch { Store.renameComputer(id, name) } } }) }
+                    onRename = active?.id?.let { id -> { name: String? -> Store.launch("Couldn't rename the computer") { Store.renameComputer(id, name) } } }) }
                 composable(Routes.CONTAINERS) {
                     dev.remotecontrol.ui.screens.containers.ContainersScreen(state, onBack = { nav.popBackStack() },
                         onOpenContainer = { nav.navigate(Routes.container(it)) }, onOpenProject = { nav.navigate(Routes.compose(it)) },
@@ -257,7 +261,7 @@ fun AppNav(startSession: String? = null) {
                 }
                 composable(Routes.KNOWLEDGE_SETTINGS) { dev.remotecontrol.ui.screens.knowledge.KnowledgeSettingsScreen(state, onBack = { if (!nav.popBackStack()) go(Tab.Computer) }) }
                 composable(Routes.SESSIONS) { SessionsScreen(state, onOpen = open, onNew = { if (state.conn is Conn.Unpaired) connect() else sheet = true }, onNavigate = go,
-                    board = sessionsBoard, onBoardChange = { on -> Store.launch { Store.prefs.setSessionsBoard(on) } },
+                    board = sessionsBoard, onBoardChange = { on -> Store.launch("Couldn't save the setting") { Store.prefs.setSessionsBoard(on) } },
                 ) }
                 composable(Routes.RULES) {
                     dev.remotecontrol.ui.screens.rules.RulesScreen(state, pickedProject ?: lastProject, onNavigate = go, onSection = librarySection,
@@ -298,14 +302,14 @@ fun AppNav(startSession: String? = null) {
                     SettingsScreen(
                         state, notify, look, askDefault,
                         onPair = { nav.navigate(Routes.PAIR) }, onBack = { nav.popBackStack() },
-                        onNotify = { n -> Store.launch { Store.prefs.setNotify(n) } },
-                        onAppearance = { a -> Store.launch { Store.prefs.setTheme(a.theme); Store.prefs.setTextSize(a.textSize); Store.prefs.setCodeSize(a.codeSp); Store.prefs.setHaptics(a.haptics) } },
-                        onAskDefault = { v -> Store.launch { Store.prefs.setAskBefore(v.name) } },
+                        onNotify = { n -> Store.launch("Couldn't save the setting") { Store.prefs.setNotify(n) } },
+                        onAppearance = { a -> Store.launch("Couldn't save the setting") { Store.prefs.setTheme(a.theme); Store.prefs.setTextSize(a.textSize); Store.prefs.setCodeSize(a.codeSp); Store.prefs.setHaptics(a.haptics) } },
+                        onAskDefault = { v -> Store.launch("Couldn't save the setting") { Store.prefs.setAskBefore(v.name) } },
                         voice = voiceSettings,
-                        onVoice = { v -> Store.launch { Store.prefs.setVoice(v) } },
+                        onVoice = { v -> Store.launch("Couldn't save the setting") { Store.prefs.setVoice(v) } },
                         computers = computers, activeId = active?.id,
                         onSwitch = { id -> Store.launch { Store.choose(id) } },
-                        onForget = { id -> Store.launch { Store.forget(id) } },
+                        onForget = { id -> Store.launch("Couldn't remove the computer") { Store.forget(id) } },
                         onKnowledge = { nav.navigate(Routes.KNOWLEDGE_SETTINGS) },
                     )
                 }
@@ -340,7 +344,7 @@ fun AppNav(startSession: String? = null) {
                     is dev.remotecontrol.ui.palette.PaletteAction.OpenSession -> when {
                         a.id == from -> Unit
                         a.id in state.sessions || a.savedId == null -> open(a.id)
-                        else -> Store.launch { open(Store.resume(a.savedId).id) } // gone from the computer: resume it
+                        else -> Store.launch("Couldn't resume the session") { open(Store.resume(a.savedId).id) } // gone from the computer: resume it
                     }
                     else -> Store.paletteRequest.value = a
                 }
@@ -372,5 +376,8 @@ fun AppNav(startSession: String? = null) {
         }
     }
 }
+
+/** How long a message stays: long enough to read it (about 60 ms a letter), at least 3.5 s and at most 10 s. */
+internal fun messageTime(text: String): Long = (text.length * 60L).coerceIn(3_500, 10_000)
 
 private fun NavHostController.goHome() = navigate(Routes.HOME) { popUpTo(0) { inclusive = true } }

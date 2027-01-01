@@ -59,6 +59,8 @@ object Rc {
     val raised get() = palette.raised
     val raised2 get() = palette.raised2
     val sunken get() = palette.sunken
+    /** The chosen part of a switch that stands on [sunken]. In the light theme [raised2] is nearly the same grey, so it is white there. */
+    val chosen get() = if (palette.dark) palette.raised2 else palette.raised
     val hair get() = palette.hair
     val scrim get() = palette.scrim
 

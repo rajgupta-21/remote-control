@@ -46,12 +46,11 @@ fun RulesScreen(
     var picked by rememberSaveable { mutableStateOf<String?>(null) }
     val project = picked?.takeIf { it in projects } ?: projects.firstOrNull()
     RcScreen(header = {
-        Column(Modifier.padding(horizontal = Rc.gutter).padding(top = Rc.space.s, bottom = Rc.space.s), verticalArrangement = Arrangement.spacedBy(Rc.space.s)) {
-            androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Text("Library", style = RcType.title22, modifier = Modifier.weight(1f))
+        Column {
+            dev.remotecontrol.ui.components.TabHeader("Library") {
                 if (project != null) {
                     var menu by remember { mutableStateOf(false) }
-                    Box {
+                    Box(Modifier.padding(end = Rc.gutter)) {
                         Chip(File(project).name, Modifier.testTag("rules-project-picker"), icon = R.drawable.ic_folder, dropdown = projects.size > 1) { if (projects.size > 1) menu = true }
                         DropdownMenu(menu, { menu = false }, containerColor = Rc.raised2) {
                             projects.forEach { p -> DropdownMenuItem({ Text(File(p).name, style = RcType.body13) }, { menu = false; picked = p }) }
@@ -59,10 +58,10 @@ fun RulesScreen(
                     }
                 }
             }
-            LibrarySections(LibrarySection.Rules, librarySections(state.machine).let { if (LibrarySection.Rules in it) it else it + LibrarySection.Rules }, onSection)
+            LibrarySections(LibrarySection.Rules, librarySections(state.machine).let { if (LibrarySection.Rules in it) it else it + LibrarySection.Rules }, onSection, Modifier.padding(horizontal = Rc.gutter, vertical = Rc.space.s))
         }
     }, bottom = { BottomNav(Tab.Library, onNavigate) }) {
-        if (project == null) EmptyState("Start a session in a project first. Rules belong to a project, or to all of them.")
+        if (project == null) EmptyState("Start a session in a project first. Rules belong to a project, or to all of them.", icon = R.drawable.ic_folder)
         else androidx.compose.runtime.key(project) { RulesPane(project, source, onOpenRules = { onOpenRules(it, project) }, onOpenMemory = { onOpenMemory(project, it) }) }
     }
 }

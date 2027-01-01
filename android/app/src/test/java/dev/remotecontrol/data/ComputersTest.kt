@@ -53,4 +53,21 @@ class ComputersTest {
         assertEquals("Work laptop", Computers.upsert(named, p("work", "wss://new.trycloudflare.com/v1"), now = 2).single().nickname)
         assertEquals(null, Computers.rename(named, "work", " ").single().nickname)
     }
+
+    @Test fun aNewAddressFromTheComputerReplacesTheOldOneAndNothingElseDoes() {
+        val relay = dev.remotecontrol.model.RelayRoute("https://rc-relay.someone.workers.dev", "k".repeat(64))
+        val old = p("work")
+        assertEquals("wss://new-name.trycloudflare.com/v1", Computers.withRoutes(old, "https://new-name.trycloudflare.com", null).url)
+        assertEquals(relay, Computers.withRoutes(old, null, relay).relay)
+        assertEquals("the tunnel is down for a moment", old, Computers.withRoutes(old, null, null))
+        assertEquals(old, Computers.withRoutes(old, "javascript:alert(1)", relay.copy(url = "http://relay.example.com")))
+        assertEquals("an old daemon doesn't mention the relay", relay, Computers.withRoutes(old.copy(relay = relay), "https://x.trycloudflare.com", null).relay)
+    }
+
+    @Test fun aComputerThatSealsTheTunnelStaysThatWay() {
+        val old = Pairing("wss://a.trycloudflare.com/v1", "ab".repeat(32), "Mac", "m")
+        val seals = Computers.withRoutes(old, null, null, seals = true)
+        assertEquals(true, seals.sealed)
+        assertEquals("an answer without the feature changes nothing", true, Computers.withRoutes(seals, "https://b.trycloudflare.com", null, seals = false).sealed)
+    }
 }

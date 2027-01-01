@@ -1,5 +1,6 @@
 package dev.remotecontrol.ui.screens
 
+import dev.remotecontrol.net.reasonOf
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -83,13 +84,13 @@ fun UpdateSheet(
     val scope = rememberCoroutineScope()
     LaunchedEffect(attempt) {
         if (phase != UpdatePhase.Checking) return@LaunchedEffect
-        phase = try { UpdatePhase.Ready(check()) } catch (e: CancellationException) { throw e } catch (e: Exception) { UpdatePhase.CheckFailed(e.message ?: "Something went wrong") }
+        phase = try { UpdatePhase.Ready(check()) } catch (e: CancellationException) { throw e } catch (e: Exception) { UpdatePhase.CheckFailed(reasonOf(e)) }
     }
     fun recheck() { phase = UpdatePhase.Checking; attempt++ }
     fun start(force: Boolean) {
         phase = UpdatePhase.Starting
         scope.launch {
-            phase = try { apply(force); UpdatePhase.Progress } catch (e: CancellationException) { throw e } catch (e: Exception) { UpdatePhase.StartFailed(e.message ?: "Something went wrong") }
+            phase = try { apply(force); UpdatePhase.Progress } catch (e: CancellationException) { throw e } catch (e: Exception) { UpdatePhase.StartFailed(reasonOf(e)) }
         }
     }
     val r = run
@@ -217,7 +218,7 @@ private fun StageBody(stage: UpdateStage) {
             Status(R.drawable.ic_x, Rc.coral, "The update didn't finish", stage.message, Modifier.testTag("update-failed"))
             when (stage.rolledBack) {
                 true -> Note("rc went back to the version it had before, so nothing changed.", Rc.mintWash)
-                false -> Note("Going back to the previous version failed too${stage.rollbackError?.let { ": $it" } ?: ""}. Open the rc folder on your computer and run git status.", Rc.coralWash)
+                false -> Note("Going back to the previous version failed too. ${stage.rollbackError?.let { "$it " } ?: ""}Open the rc folder on your computer and run git status.", Rc.coralWash)
                 null -> Unit
             }
             Steps(stage.rows)

@@ -1,5 +1,7 @@
 package dev.remotecontrol.ui.screens.knowledge
 
+import dev.remotecontrol.net.plainText
+import dev.remotecontrol.net.errorText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -69,7 +71,7 @@ fun AddToGraphSheet(
     source: KnowledgeSource = StoreKnowledge,
     pollMs: Long = JOB_POLL_MS,
     /** Runs work that must outlive the sheet (the discard after it closes). */
-    background: (suspend () -> Unit) -> Unit = { block -> dev.remotecontrol.state.Store.launch(block) },
+    background: (suspend () -> Unit) -> Unit = { block -> dev.remotecontrol.state.Store.launch(block = block) },
 ) {
     var jobId by remember { mutableStateOf<String?>(null) }
     var job by remember { mutableStateOf<KJob?>(null) }
@@ -101,7 +103,7 @@ fun AddToGraphSheet(
                 if (j.state != KJobState.RUNNING) break
                 delay(pollMs)
             }
-        } catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.message ?: "Something went wrong" }
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { error = errorText("Couldn't read the chat", e) }
     }
     // Closing before adding throws the proposal away (it would expire on its own after 30 minutes anyway).
     DisposableEffect(Unit) { onDispose { discardOpenJob() } }
@@ -125,7 +127,7 @@ fun AddToGraphSheet(
                         track.live = false // closing while it's being added must not discard it
                         scope.launch {
                             try { val r = source.commit(id); onAdded(r) }
-                            catch (e: CancellationException) { throw e } catch (e: Exception) { track.live = true; error = e.message ?: "Couldn't add it" }
+                            catch (e: CancellationException) { throw e } catch (e: Exception) { track.live = true; error = errorText("Couldn't add it", e) }
                             finally { committing = false }
                         }
                     }
@@ -136,7 +138,7 @@ fun AddToGraphSheet(
         Text("Pulls out ideas, decisions and the code it touched, then links them to what's already there.", style = RcType.body12_5.copy(color = Rc.soft), modifier = Modifier.padding(bottom = 8.dp))
         if (j == null && error == null) StepRow(KStep("Starting…", "running"))
         j?.steps?.forEach { StepRow(it) }
-        val err = error ?: j?.error?.takeIf { j.state == KJobState.FAILED } ?: if (j?.state == KJobState.FAILED) "The job failed" else null
+        val err = error ?: if (j?.state == KJobState.FAILED) "Couldn't read the chat. ${plainText(j.error)}" else null
         err?.let { Text(it, style = RcType.body13.copy(color = Rc.coral), modifier = Modifier.padding(top = 8.dp).testTag("kjob-error")) }
         if (j?.state == KJobState.DISCARDED) Text("This proposal was discarded. Try again to make a new one.", style = RcType.body13.copy(color = Rc.faint), modifier = Modifier.padding(top = 8.dp))
         if (j?.state == KJobState.COMMITTED) Text("Already added to your knowledge graph.", style = RcType.body13.copy(color = Rc.mint), modifier = Modifier.padding(top = 8.dp))

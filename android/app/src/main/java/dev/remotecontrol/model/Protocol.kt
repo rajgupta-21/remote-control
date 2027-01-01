@@ -105,6 +105,8 @@ object Feature {
     const val CONTAINERS = "containers"
     /** Rules both CLIs follow (CLAUDE.md, mirrored to kiro's steering) and Claude's memories: Library → Rules (`rules*`, `memory*` requests). */
     const val RULES = "rules"
+    /** The tunnel can carry sealed messages, like the relay: its provider can't read them and never sees the token. */
+    const val SEALED_TUNNEL = "sealedTunnel"
 }
 
 /** Topics of the machine-level `notice` event; each one becomes a phone notification. */
@@ -233,7 +235,7 @@ data class UsageDay(
 
 // ---- replies ----
 
-@Serializable data class HelloOk(val machine: Machine, val sessions: List<SessionSummary> = emptyList(), val terminals: List<TermInfo> = emptyList())
+@Serializable data class HelloOk(val machine: Machine, val sessions: List<SessionSummary> = emptyList(), val terminals: List<TermInfo> = emptyList(), val relay: RelayRoute? = null)
 @Serializable data class SessionReply(val session: SessionSummary)
 @Serializable data class SessionsReply(val sessions: List<SessionSummary> = emptyList())
 @Serializable data class SavedReply(val saved: List<SavedSession> = emptyList())

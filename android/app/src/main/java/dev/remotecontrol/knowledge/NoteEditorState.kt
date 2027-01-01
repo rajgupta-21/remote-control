@@ -1,5 +1,6 @@
 package dev.remotecontrol.knowledge
 
+import dev.remotecontrol.net.errorText
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -69,7 +70,7 @@ class NoteEditorState(
             savedTitle = doc.title; savedBody = doc.body
             baseMtime = doc.mtime; baseHash = doc.hash
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
-            message = e.message ?: "Couldn't open the note"
+            message = errorText("Couldn't open the note", e)
         } finally { busy = false }
     }
 
@@ -89,7 +90,7 @@ class NoteEditorState(
             savedTitle = title; savedBody = body
             SaveResult.Saved(r.id, r.conflict)
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
-            SaveResult.Error(e.message ?: "Couldn't save the note")
+            SaveResult.Error(errorText("Couldn't save the note", e))
         } finally { busy = false }
     }
 
@@ -100,7 +101,7 @@ class NoteEditorState(
             val text = source.draftNote(project, title.trim(), body, prompt)
             body = text; cursor = text.length
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
-            message = e.message ?: "Couldn't draft the note"
+            message = errorText("Couldn't draft the note", e)
         } finally { busy = false }
     }
 }

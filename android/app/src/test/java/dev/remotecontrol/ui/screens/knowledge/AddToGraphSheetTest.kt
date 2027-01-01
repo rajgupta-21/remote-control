@@ -141,7 +141,7 @@ class AddToGraphSheetTest {
     @Test fun refusedShowsTheReasonAndRetries() {
         val src = FakeKnowledge().apply { addError = RcException("bad_request", "Turn on the knowledge graph in Settings first"); jobs = mutableListOf(ready) }
         sheet(src)
-        waitForText("Turn on the knowledge graph in Settings first")
+        waitForText("Couldn't read the chat. Turn on the knowledge graph in Settings first.")
         src.addError = null
         rule.onNodeWithTag("kjob-retry").performClick()
         waitForTag("kjob-counts")

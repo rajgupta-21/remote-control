@@ -1,5 +1,6 @@
 package dev.remotecontrol.state
 
+import dev.remotecontrol.net.plainText
 import dev.remotecontrol.model.Event
 
 /** Steps of `update_progress`, in the order the daemon runs them (docs/protocol.md "Update"). */
@@ -102,7 +103,7 @@ fun stepRows(steps: List<Event.UpdateProgress>): List<StepRow> {
             next != null || finished -> StepStatus.Done
             else -> StepStatus.Active
         }
-        StepRow(step, stepLabel(step), status, e.message)
+        StepRow(step, stepLabel(step), status, if (status == StepStatus.Failed) e.message?.let(::plainText) else e.message)
     }
 }
 
@@ -121,6 +122,14 @@ sealed interface UpdateStage {
     data class StillOld(val commit: String?, val to: String?) : UpdateStage
 }
 
+private val STEP_FAILED = Regex("^(\\w+) failed: (.*)$", RegexOption.DOT_MATCHES_ALL)
+
+/** rc says "install failed: npm ERR! …": name the step the way the sheet does, then the reason in plain words. */
+fun updateFailure(message: String?): String {
+    val (step, raw) = message?.let { STEP_FAILED.find(it) }?.destructured ?: return if (message.isNullOrBlank()) "The update didn't finish." else plainText(message)
+    return "Failed at: ${stepLabel(step)}. ${plainText(raw)}"
+}
+
 /** Pure: maps everything the phone knows about a run to one sheet state. */
 fun updateStage(run: UpdateRun): UpdateStage {
     val rows = stepRows(run.steps)
@@ -128,12 +137,12 @@ fun updateStage(run: UpdateRun): UpdateStage {
     val rollback = run.steps.lastOrNull { it.step == UpdateStep.ROLLBACK && it.ok != null }
     if (done != null) {
         return if (done.ok == false) UpdateStage.Failed(
-            done.message?.takeIf { it.isNotBlank() } ?: "The update didn't finish.",
-            rolledBack = rollback?.ok, rollbackError = rollback?.takeIf { it.ok == false }?.message, rows = rows,
+            updateFailure(done.message),
+            rolledBack = rollback?.ok, rollbackError = rollback?.takeIf { it.ok == false }?.message?.let(::plainText), rows = rows,
         ) else UpdateStage.RestartToFinish(done.to ?: run.target, done.message?.takeIf { it.isNotBlank() } ?: "Restart rc on your computer to finish.")
     }
     val restart = run.steps.lastOrNull { it.step == UpdateStep.RESTART }
-    if (restart?.ok == false) return UpdateStage.Failed(restart.message ?: "rc couldn't restart.", rollback?.ok, rollback?.takeIf { it.ok == false }?.message, rows)
+    if (restart?.ok == false) return UpdateStage.Failed("rc couldn't restart. ${plainText(restart.message)}", rollback?.ok, rollback?.takeIf { it.ok == false }?.message?.let(::plainText), rows)
     if (restart != null) {
         val to = restart.to ?: run.target
         return when {

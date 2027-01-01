@@ -82,4 +82,16 @@ class TokensTest {
     @Test fun spacingStepsAreOnTheFourGrid() {
         assertEquals(listOf(4f, 8f, 12f, 16f, 24f), listOf(Rc.space.xs, Rc.space.s, Rc.space.m, Rc.space.l, Rc.space.xl).map { it.value })
     }
+
+    /** Seen in a picture of the light theme: nobody could tell which part of a switch was chosen. */
+    @Test fun theChosenPartOfASwitchCanBeSeenInEveryTheme() {
+        val before = Rc.palette
+        try {
+            for (p in listOf(Graphite, Paper)) {
+                Rc.palette = p
+                fun sum(c: androidx.compose.ui.graphics.Color) = (c.red + c.green + c.blue) * 255
+                org.junit.Assert.assertTrue("dark=${p.dark}", kotlin.math.abs(sum(Rc.chosen) - sum(Rc.sunken)) > 30)
+            }
+        } finally { Rc.palette = before }
+    }
 }

@@ -144,11 +144,11 @@ fun ChatComposer(
         if (canSend.value) send.value()
     }
     if (engine != null) androidx.compose.runtime.DisposableEffect(engine) { onDispose { engine.cancel() } }
-    androidx.compose.foundation.layout.Column(modifier.fillMaxWidth().background(Rc.base).padding(horizontal = 12.dp).padding(top = 6.dp, bottom = 8.dp)) {
+    androidx.compose.foundation.layout.Column(modifier.fillMaxWidth().background(Rc.base).padding(horizontal = Rc.gutter).padding(top = 6.dp, bottom = 8.dp)) {
         above?.invoke()
         if (engine != null) VoiceStrip(engine, voice, { latest.value }, onValueChange)
         if (chips != null) Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 2.dp, bottom = 7.dp),
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 7.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
             content = chips,
@@ -170,22 +170,24 @@ fun ChatComposer(
             }
         }
         Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Rc.raised).padding(5.dp),
-            verticalAlignment = Alignment.Bottom,
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Rc.raised).padding(end = 6.dp),
+            verticalAlignment = Alignment.Bottom, // the buttons stay on the last line while the text grows; each part is 48 dp, so one line is level
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             IconBtn(R.drawable.ic_plus, "Attach", onAttach)
-            Box(Modifier.weight(1f).heightIn(min = 36.dp).padding(horizontal = 4.dp, vertical = 9.dp), contentAlignment = Alignment.CenterStart) {
+            Box(Modifier.weight(1f).heightIn(min = 48.dp).padding(vertical = 12.dp), contentAlignment = Alignment.CenterStart) {
                 if (value.isEmpty()) Text(placeholder, style = RcType.body13.copy(color = Rc.faint), maxLines = 1)
                 BasicTextField(value, onValueChange, textStyle = RcType.body13, cursorBrush = SolidColor(Rc.accent), maxLines = 6, modifier = Modifier.fillMaxWidth())
             }
-            if (engine != null) VoiceMic(engine, voice, { latest.value }, onValueChange, onSend)
-            Box(
-                Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(if (sendEnabled) Rc.accent else Rc.raised2)
-                    .clickable(enabled = sendEnabled, onClick = onSend)
-                    .semantics { contentDescription = "Send" },
-                contentAlignment = Alignment.Center,
-            ) { RcIcon(R.drawable.ic_up, tint = if (sendEnabled) Rc.onAccent else Rc.faint) }
+            if (engine != null) Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) { VoiceMic(engine, voice, { latest.value }, onValueChange, onSend) }
+            Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(if (sendEnabled) Rc.accent else Rc.raised2)
+                        .clickable(enabled = sendEnabled, onClick = onSend)
+                        .semantics { contentDescription = "Send" },
+                    contentAlignment = Alignment.Center,
+                ) { RcIcon(R.drawable.ic_up, tint = if (sendEnabled) Rc.onAccent else Rc.faint) }
+            }
         }
     }
 }

@@ -1,5 +1,7 @@
 package dev.remotecontrol.ui.screens.session.preview
 
+import dev.remotecontrol.net.reasonOf
+import dev.remotecontrol.net.errorText
 import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -43,7 +45,6 @@ import dev.remotecontrol.ui.components.RcButton
 import dev.remotecontrol.ui.components.RcIcon
 import dev.remotecontrol.ui.components.RcSheet
 import dev.remotecontrol.ui.screens.board.BoardsSource
-import dev.remotecontrol.ui.screens.board.plain
 import dev.remotecontrol.ui.theme.Rc
 import dev.remotecontrol.ui.theme.RcType
 import kotlinx.coroutines.CancellationException
@@ -82,7 +83,7 @@ internal fun AddToBoardSheet(cwd: String, dataUrl: String?, defaultTitle: String
     var problem by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(attempt) {
-        try { boards = source.list(cwd); error = null } catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.plain() }
+        try { boards = source.list(cwd); error = null } catch (e: CancellationException) { throw e } catch (e: Exception) { error = reasonOf(e) }
     }
     val doneAction: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = { RcButton("Done", modifier = Modifier.weight(1f).testTag("add-board-done"), onClick = onDismiss) }
     RcSheet(onDismiss, title = "Add to board", actions = if (done != null) doneAction else null) {
@@ -118,7 +119,7 @@ internal fun AddToBoardSheet(cwd: String, dataUrl: String?, defaultTitle: String
                                     try {
                                         source.addImageFrame(cwd, b.id, title.trim().ifBlank { defaultTitle }, dataUrl)
                                         done = "Added “${title.trim().ifBlank { defaultTitle }}” to “${b.title.ifBlank { "Untitled board" }}” as a new frame."
-                                    } catch (e: CancellationException) { throw e } catch (e: Exception) { problem = "Couldn't add it: ${e.plain()}" }
+                                    } catch (e: CancellationException) { throw e } catch (e: Exception) { problem = errorText("Couldn't add it to the board", e) }
                                     sending = null
                                 }
                             },

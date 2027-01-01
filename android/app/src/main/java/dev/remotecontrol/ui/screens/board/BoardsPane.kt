@@ -1,5 +1,7 @@
 package dev.remotecontrol.ui.screens.board
 
+import dev.remotecontrol.net.reasonOf
+import dev.remotecontrol.net.errorText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -94,7 +96,6 @@ class RequestBoards(
 
 val StoreBoards: BoardsSource by lazy { RequestBoards(Store.boardEvents) { t, b, ms -> Store.request(t, b, ms) } }
 
-internal fun Throwable.plain() = message?.takeIf { it.isNotBlank() } ?: "Something went wrong"
 
 /**
  * Design → Boards: the boards of project [cwd] (or of every project when [all]) with frames, open comments and last
@@ -122,7 +123,7 @@ fun BoardsPane(
     suspend fun load() {
         try { boards = if (all) source.listAll() else source.list(cwd ?: return); error = null }
         catch (e: CancellationException) { throw e }
-        catch (e: Exception) { if (boards == null) error = e.plain() else Store.errors.value = e.plain() }
+        catch (e: Exception) { if (boards == null) error = reasonOf(e) else Store.fail("Couldn't refresh the boards", e) }
     }
     LaunchedEffect(cwd, all, online, attempt) { if (online) load() }
     LaunchedEffect(cwd, all, online, source) {
@@ -174,7 +175,7 @@ fun BoardsPane(
                     boards = listOf(row) + boards.orEmpty().filterNot { it.id == b.id }
                     onCreateDone()
                     onOpen(row)
-                } catch (e: CancellationException) { throw e } catch (e: Exception) { done(e.plain()) }
+                } catch (e: CancellationException) { throw e } catch (e: Exception) { done(errorText("Couldn't create the board", e)) }
             }
         },
     )
@@ -188,7 +189,7 @@ fun BoardsPane(
                 busy = true
                 scope.launch {
                     try { source.delete(c, b.id); boards = boards?.filterNot { it.id == b.id }; deleting = null }
-                    catch (e: CancellationException) { throw e } catch (e: Exception) { problem = e.plain() }
+                    catch (e: CancellationException) { throw e } catch (e: Exception) { problem = errorText("Couldn't save the change", e) }
                     busy = false
                 }
             }

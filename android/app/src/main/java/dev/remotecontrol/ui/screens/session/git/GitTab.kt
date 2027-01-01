@@ -1,5 +1,6 @@
 package dev.remotecontrol.ui.screens.session.git
 
+import dev.remotecontrol.net.errorText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -29,7 +30,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.remotecontrol.R
 import dev.remotecontrol.model.RepoStatus
-import dev.remotecontrol.net.RcException
 import dev.remotecontrol.state.Store
 import dev.remotecontrol.ui.components.Chip
 import dev.remotecontrol.ui.components.EmptyState
@@ -51,7 +51,7 @@ fun branchLine(s: RepoStatus): String = when {
 }
 
 /** Runs git actions, reports errors, and reloads status afterwards. */
-class GitActions(val run: (suspend () -> Unit) -> Unit)
+class GitActions(val run: (failed: String, action: suspend () -> Unit) -> Unit)
 
 /**
  * The session's repository: branch header with Pull/Push/Fetch/Stash/Branch, then Status · History · Branches · Stashes.
@@ -75,9 +75,9 @@ fun GitTab(
     val scope = rememberCoroutineScope()
     LaunchedEffect(reload) { status = runCatching { source.status() } }
     val actions = remember(source) {
-        GitActions { block ->
+        GitActions { failed, block ->
             scope.launch {
-                try { block() } catch (e: RcException) { Store.errors.value = e.message } catch (e: Exception) { Store.errors.value = e.message ?: "Something went wrong" }
+                try { block() } catch (e: Exception) { Store.fail(failed, e) }
                 reload++
             }
         }
@@ -86,7 +86,7 @@ fun GitTab(
 
     Column(Modifier.fillMaxSize()) {
         if (status == null) { EmptyState("Loading…"); return@Column }
-        if (st == null) { EmptyState(status?.exceptionOrNull()?.message ?: "This folder isn't a git repository."); return@Column }
+        if (st == null) { EmptyState(status?.exceptionOrNull()?.let { errorText("Couldn't load the Git status", it) } ?: "This folder isn't a Git project."); return@Column }
         Row(Modifier.fillMaxWidth().padding(horizontal = Rc.gutter, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             RcIcon(R.drawable.ic_branch, tint = Rc.faint)
             Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
@@ -97,11 +97,11 @@ fun GitTab(
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Rc.gutter, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (st.hasRemote && st.hasCommits) {
-                Chip("Pull", icon = R.drawable.ic_pull) { actions.run { if (!source.pull()) Store.errors.value = "Already up to date" } }
-                if (!st.detached) Chip(if (st.ahead > 0) "Push ${st.ahead}" else "Push", icon = R.drawable.ic_push, selected = st.ahead > 0) { actions.run { source.push() } }
-                Chip("Fetch", icon = R.drawable.ic_refresh) { actions.run { source.fetch() } }
+                Chip("Pull", icon = R.drawable.ic_pull) { actions.run("Couldn't pull") { if (!source.pull()) Store.errors.value = "Already up to date" } }
+                if (!st.detached) Chip(if (st.ahead > 0) "Push ${st.ahead}" else "Push", icon = R.drawable.ic_push, selected = st.ahead > 0) { actions.run("Couldn't push") { source.push() } }
+                Chip("Fetch", icon = R.drawable.ic_refresh) { actions.run("Couldn't fetch") { source.fetch() } }
             }
-            if (st.files.isNotEmpty()) Chip("Stash", icon = R.drawable.ic_box) { actions.run { source.stash("push"); pane = 3 } }
+            if (st.files.isNotEmpty()) Chip("Stash", icon = R.drawable.ic_box) { actions.run("Couldn't stash the changes") { source.stash("push"); pane = 3 } }
             if (st.hasCommits) Chip("Branch", icon = R.drawable.ic_plus) { creating = true }
         }
         Segmented(listOf("Status", "History", "Branches", "Stashes"), pane, Modifier.padding(horizontal = Rc.gutter, vertical = 6.dp)) { pane = it }
@@ -123,7 +123,7 @@ fun GitTab(
             )
             RcButton("Create and switch", modifier = Modifier.fillMaxWidth().padding(top = 14.dp), enabled = name.isNotBlank()) {
                 creating = false
-                actions.run { source.createBranch(name.trim()) }
+                actions.run("Couldn't create the branch") { source.createBranch(name.trim()) }
             }
         }
     }

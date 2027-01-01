@@ -51,7 +51,7 @@ fun ErrorState(
     var open by rememberSaveable { mutableStateOf(false) }
     val clip = LocalClipboardManager.current
     Column(modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 36.dp).testTag("error-state"), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(Modifier.size(52.dp).clip(CircleShape).background(Rc.raised), contentAlignment = Alignment.Center) { RcIcon(icon, tint = Rc.soft, size = 22.dp) }
+        IconCircle(icon)
         Text(title, style = RcType.sheet16)
         Text(cause, style = RcType.body13.copy(color = Rc.soft, textAlign = androidx.compose.ui.text.style.TextAlign.Center))
         command?.let { c ->

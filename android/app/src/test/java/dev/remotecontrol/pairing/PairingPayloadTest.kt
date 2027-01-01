@@ -42,4 +42,21 @@ class PairingPayloadTest {
             assertEquals("This code isn't from rc pair", r.exceptionOrNull()!!.message)
         }
     }
+
+    private fun withRelay(relayUrl: String, key: String = "k".repeat(64), url: String = "wss://a-b.trycloudflare.com/v1") =
+        payload(url = url).dropLast(1) + ""","relay":{"url":"$relayUrl","key":"$key"}}"""
+
+    @Test fun aCodeWithARelayParsesAlsoWithoutATunnel() {
+        assertEquals("https://rc-relay.someone.workers.dev", parsePairing(withRelay("https://rc-relay.someone.workers.dev")).getOrThrow().relay!!.url)
+        assertEquals("", parsePairing(withRelay("https://rc-relay.someone.workers.dev", url = "")).getOrThrow().url)
+        assertTrue("no way in at all", parsePairing(payload(url = "")).isFailure)
+        assertTrue("the key would travel in the open", parsePairing(withRelay("http://relay.example.com")).isFailure)
+        assertTrue(parsePairing(withRelay("https://relay.example.com", key = "short")).isFailure)
+    }
+
+    @Test fun theCodeSaysWhetherTheComputerSealsTheTunnel() {
+        val code = """{"v":2,"url":"wss://a.trycloudflare.com/v1","token":"${"ab".repeat(32)}","name":"Mac","id":"m"%s}"""
+        assertEquals(true, parsePairing(code.format(""","sealed":true""")).getOrThrow().sealed)
+        assertEquals("a code from an older rc", false, parsePairing(code.format("")).getOrThrow().sealed)
+    }
 }

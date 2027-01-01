@@ -145,7 +145,6 @@ fun PreviewTab(
                     scope.launch { try { setPreview(source.open(port)) } catch (e: Exception) { failed = port to (e.message ?: "unknown error") }; opening = null }
                 },
                 secondary = ErrorAction("Back") { failed = null },
-                details = msg,
             )
             return
         }
@@ -208,7 +207,7 @@ fun PreviewTab(
             if (drawerOpen) Box(Modifier.fillMaxWidth().height(300.dp)) {
                 when (drawer) {
                     0 -> ConsolePane(consoles, agent, onAsk, onClear = { consoles.clear() }, onEval = { code, done -> hooks.eval(code, done) })
-                    1 -> NetworkPane(nets, onOpen = { n -> scope.launch { detail = runCatching { source.detail(p.previewId, n.id) }.getOrElse { Store.errors.value = it.message; null } } }, onClear = { nets.clear() })
+                    1 -> NetworkPane(nets, onOpen = { n -> scope.launch { detail = runCatching { source.detail(p.previewId, n.id) }.getOrElse { Store.fail("Couldn't open the request", it); null } } }, onClear = { nets.clear() })
                     else -> {
                         val tid = server?.termId
                         if (tid == null) EmptyState("Started outside Remote Control — output not available.")
@@ -224,7 +223,7 @@ fun PreviewTab(
     }
     detail?.let { r ->
         RcSheet(onDismiss = { detail = null }, title = "${r.method} ${r.url}", maxHeightFraction = 0.85f, actions = {
-            RcButton("Replay", dev.remotecontrol.ui.components.ButtonKind.Ghost, Modifier.weight(1f)) { scope.launch { runCatching { source.replay(p.previewId, r.id) }.onSuccess { detail = it }.onFailure { Store.errors.value = it.message } } }
+            RcButton("Replay", dev.remotecontrol.ui.components.ButtonKind.Ghost, Modifier.weight(1f)) { scope.launch { runCatching { source.replay(p.previewId, r.id) }.onSuccess { detail = it }.onFailure { Store.fail("Couldn't replay the request", it) } } }
             RcButton("Ask $agent", modifier = Modifier.weight(1f)) { detail = null; onAsk(askNetwork(r)) }
         }) {
             NetDetailBody(r)

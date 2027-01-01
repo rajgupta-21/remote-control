@@ -57,13 +57,13 @@ fun SessionBoard(sessions: List<SessionSummary>, onOpen: (String) -> Unit, modif
     val cols = boardColumns(sessions)
     LazyRow(
         modifier.fillMaxSize().testTag("session-board"),
-        contentPadding = PaddingValues(horizontal = Rc.gutter, vertical = 8.dp),
+        contentPadding = PaddingValues(horizontal = Rc.gutter, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         items(BoardColumn.entries, key = { it.name }) { c ->
             val list = cols[c].orEmpty()
             Column(
-                Modifier.width(248.dp).fillMaxHeight().testTag("board-col-${c.name}").clip(RoundedCornerShape(14.dp)).background(Rc.sunken).padding(8.dp),
+                Modifier.width(248.dp).testTag("board-col-${c.name}").clip(RoundedCornerShape(14.dp)).background(Rc.sunken).padding(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(Modifier.padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -89,9 +89,9 @@ private fun BoardCard(s: SessionSummary, onClick: () -> Unit) {
     ) {
         Text(s.title, style = RcType.label13, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(listOfNotNull(s.project, s.worktree?.branch).joinToString(" · "), style = RcType.small11_5, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (s.schedule != null || s.added + s.removed > 0) Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Rc.space.s)) {
             s.schedule?.let { ScheduleTagChip(it.name) }
-            Spacer(Modifier.weight(1f))
+            Text(dev.remotecontrol.ui.agoText(s.updatedAt).orEmpty(), style = RcType.small11_5.copy(color = Rc.faint), maxLines = 1, modifier = Modifier.weight(1f))
             DeltaText(s.added, s.removed)
         }
     }

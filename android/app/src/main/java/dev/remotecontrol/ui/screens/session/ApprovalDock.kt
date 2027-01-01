@@ -126,7 +126,7 @@ fun ApprovalDock(
     }
 
     Column(
-        Modifier.padding(horizontal = 10.dp).padding(top = 6.dp, bottom = 8.dp).fillMaxWidth()
+        Modifier.padding(horizontal = Rc.gutter).padding(top = 6.dp, bottom = 8.dp).fillMaxWidth()
             .graphicsLayer { translationX = drag.value; rotationZ = frac * 1.5f }
             .pointerInput(req.requestId, armed) {
                 if (!armed) return@pointerInput
@@ -207,7 +207,7 @@ fun ApprovalDock(
             deny?.let { RcButton("Deny", ButtonKind.Ghost, Modifier.weight(1f)) { answer(it.optionId) } }
             allow?.let { RcButton("Allow", ButtonKind.Primary, Modifier.weight(1.4f)) { answer(it.optionId) } }
         }
-        if (!compact) Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        if (!compact) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             always?.let {
                 val what = command.trim().split(Regex("\\s+")).take(2).joinToString(" ")
                 Text("Always allow $what", style = RcType.tiny11.copy(color = Rc.accentHi), maxLines = 1, overflow = TextOverflow.Ellipsis,

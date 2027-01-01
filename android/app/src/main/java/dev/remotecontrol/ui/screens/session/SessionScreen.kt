@@ -152,22 +152,28 @@ fun SessionScreen(
     }
     val canAddToGraph = hasKnowledge && knowledgeSettings?.takeIf { it.first == machineId }?.second?.enabled == true
     var addingToGraph by remember { mutableStateOf(false) }
-    sum.worktree?.let { w -> if (endChoice) EndSessionSheet(w, onPick = { pick -> endChoice = false; Store.launch { Store.endSession(id, pick) } }, onDismiss = { endChoice = false }) }
+    sum.worktree?.let { w -> if (endChoice) EndSessionSheet(w, onPick = { pick -> endChoice = false; Store.launch("Couldn't end the session") { Store.endSession(id, pick) } }, onDismiss = { endChoice = false }) }
     var options by remember { mutableStateOf(AgentOptions(null, null)) }
     var picking by remember { mutableStateOf<Pair<String, Picker>?>(null) }
     val notifyAsk = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) {}
     LaunchedEffect(Unit) { if (android.os.Build.VERSION.SDK_INT >= 33) notifyAsk.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
-    LaunchedEffect(id, sum.state == SessionState.ended) { Store.launch { options = agentOptions(Store.agentInfo(id)) } }
+    LaunchedEffect(id, sum.state == SessionState.ended) { Store.launch("Couldn't load the agent's options") { options = agentOptions(Store.agentInfo(id)) } }
 
     val working = sum.state == SessionState.working || sum.state == SessionState.needs_you || sum.state == SessionState.starting
     val ended = sum.state == SessionState.ended
     val canSend = !ended && (draft.isNotBlank() || outgoing.isNotEmpty())
     val send: () -> Unit = {
         val t = draft
-        val atts = outgoing.map { it.second }
+        val atts = outgoing.toList()
         draft = ""
         outgoing.clear()
-        Store.launch { Store.prompt(id, t, atts) }
+        Store.launch("Couldn't send your message") {
+            try { Store.prompt(id, t, atts.map { it.second }) } catch (e: Exception) {
+                // Not sent: put it back in the box, unless something new was typed meanwhile.
+                if (draft.isBlank() && outgoing.isEmpty()) { draft = t; outgoing.addAll(atts) }
+                throw e
+            }
+        }
         Unit
     }
     LaunchedEffect(id) {
@@ -184,12 +190,12 @@ fun SessionScreen(
     val dock: (@Composable () -> Unit)? = when {
         s.pending.isNotEmpty() -> ({
             ApprovalDock(s.pending, sum.project, agentName(sum.cli),
-                onAnswer = { rid, opt -> Store.launch { Store.answer(id, rid, opt) } },
-                onReplyInstead = { rid, reject, text -> Store.launch { Store.answer(id, rid, reject); if (text.isNotBlank()) Store.prompt(id, text) } })
+                onAnswer = { rid, opt -> Store.launch("Couldn't send your answer") { Store.answer(id, rid, opt) } },
+                onReplyInstead = { rid, reject, text -> Store.launch("Couldn't send your answer") { Store.answer(id, rid, reject); if (text.isNotBlank()) Store.prompt(id, text) } })
         })
         s.questions.isNotEmpty() -> ({
             val q = s.questions.first()
-            androidx.compose.runtime.key(q.requestId) { QuestionCard(q, agentName(sum.cli)) { v -> Store.launch { Store.answerQuestion(id, q.requestId, v) } } }
+            androidx.compose.runtime.key(q.requestId) { QuestionCard(q, agentName(sum.cli)) { v -> Store.launch("Couldn't send your answer") { Store.answerQuestion(id, q.requestId, v) } } }
         })
         else -> null
     }
@@ -243,19 +249,21 @@ fun SessionScreen(
                     if (contextMeter) s.context?.let { c -> ContextMeter(c.fraction) }
                     if (canAddToGraph) IconBtn(R.drawable.ic_graph, "Add chat to knowledge graph", { addingToGraph = true },
                         Modifier.testTag("add-to-graph"), tint = if (addingToGraph) Rc.accent else Rc.soft)
-                    IconBtn(R.drawable.ic_globe, "Preview", { tool = SessionTool.Preview }, Modifier.testTag("open-preview"))
-                    IconBtn(R.drawable.ic_term, "Terminal", { tool = SessionTool.Terminal }, Modifier.testTag("open-terminal"))
                     IconBtn(R.drawable.ic_search, "Search", { onSearch(id) })
                     Box {
                         IconBtn(R.drawable.ic_more, "More", { menu = true })
                         DropdownMenu(menu, { menu = false }, containerColor = Rc.raised2) {
                             DropdownMenuItem({ Text("Switch session", style = RcType.body13) }, { menu = false; switching = true })
-                            if (working) DropdownMenuItem({ Text("Stop", style = RcType.body13) }, { menu = false; Store.launch { Store.cancel(id) } })
-                            if (!ended) DropdownMenuItem({ Text("End session", style = RcType.body13.copy(color = Rc.coral)) }, { menu = false; if (sum.worktree == null) Store.launch { Store.endSession(id) } else endChoice = true })
+                            if (working) DropdownMenuItem({ Text("Stop", style = RcType.body13) }, { menu = false; Store.launch("Couldn't stop the agent") { Store.cancel(id) } })
+                            if (!ended) DropdownMenuItem({ Text("End session", style = RcType.body13.copy(color = Rc.coral)) }, { menu = false; if (sum.worktree == null) Store.launch("Couldn't end the session") { Store.endSession(id) } else endChoice = true })
                         }
                     }
                 }
-                ScrollTabs(sessionTabs(s), tab, onSelect = { tab = it })
+                // Beside the tabs there is room for these two; next to the title they cut it down to a few letters.
+                ScrollTabs(sessionTabs(s), tab, trailing = {
+                    IconBtn(R.drawable.ic_globe, "Preview", { tool = SessionTool.Preview }, Modifier.testTag("open-preview"))
+                    IconBtn(R.drawable.ic_term, "Terminal", { tool = SessionTool.Terminal }, Modifier.testTag("open-terminal"))
+                }, onSelect = { tab = it })
             }
         },
         bottom = {
@@ -279,7 +287,7 @@ fun SessionScreen(
                         }
                         s.costUsd?.let { c -> Text("$" + "%.2f".format(c), style = RcType.tiny11.copy(color = Rc.faint)) }
                         if (s.queued > 0) Text("${s.queued} queued", style = RcType.tiny11.copy(color = Rc.faint))
-                        if (working) Chip("Stop", icon = R.drawable.ic_stop) { Store.launch { Store.cancel(id) } }
+                        if (working) Chip("Stop", icon = R.drawable.ic_stop) { Store.launch("Couldn't stop the agent") { Store.cancel(id) } }
                     },
                 )
           }
@@ -287,11 +295,11 @@ fun SessionScreen(
     ) {
         Box(Modifier.fillMaxSize()) {
             when (tab) {
-                "chat" -> ChatTab(s, sendNow = if (state.machine?.has(dev.remotecontrol.model.Feature.SEND_NOW) == true) { q -> Store.launch { Store.sendNow(id, q) } } else null, onOpenAgent = { agentAt = it }, listState = chatList,
+                "chat" -> ChatTab(s, sendNow = if (state.machine?.has(dev.remotecontrol.model.Feature.SEND_NOW) == true) { q -> Store.launch("Couldn't send your message") { Store.sendNow(id, q) } } else null, onOpenAgent = { agentAt = it }, listState = chatList,
                     onOpenPath = openPath, onReviewChanges = { tab = "changes" }, onOpenSession = onSwitch)
                 "changes" -> ChangesTab(
                     s, onAsk = { text -> draft = text; tab = "chat" }, onOpen = { diffAt = it },
-                    onSendReview = { text -> tab = "chat"; Store.launch { Store.prompt(id, text); Store.clearComments(id) } },
+                    onSendReview = { text -> tab = "chat"; Store.launch("Couldn't send the review") { Store.prompt(id, text); Store.clearComments(id) } },
                     onOpenRepository = { tool = SessionTool.Repository },
                 )
                 "files" -> FilesTab(id, s.changes, onOpenFile = { p, l -> fileAt = p; fileLine = l }, onAsk = toChat, onAttach = mention)
@@ -324,7 +332,7 @@ fun SessionScreen(
                 p.choices.forEachIndexed { i, c ->
                     GroupItem(c.name, divider = i > 0, titleColor = if (c.id == p.current) Rc.accentHi else Rc.text, onClick = {
                         picking = null
-                        Store.launch { if (what == "model") Store.setModel(id, c.id) else Store.setAgent(id, c.id) }
+                        Store.launch(if (what == "model") "Couldn't change the model" else "Couldn't change the agent") { if (what == "model") Store.setModel(id, c.id) else Store.setAgent(id, c.id) }
                     })
                 }
             }

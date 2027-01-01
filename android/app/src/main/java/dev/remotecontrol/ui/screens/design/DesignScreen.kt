@@ -1,5 +1,6 @@
 package dev.remotecontrol.ui.screens.design
 
+import dev.remotecontrol.net.reasonOf
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Bitmap
@@ -111,6 +112,7 @@ fun DesignScreen(
     var creating by remember { mutableStateOf(false) }
     var open by remember { mutableStateOf<Pair<String, String>?>(null) } // cwd to artifact id
     var error by remember { mutableStateOf<String?>(null) }
+    var loaded by remember(cwd) { mutableStateOf(false) }
     val hasBoards = state.machine?.has(Feature.BOARDS) == true
     // "All projects" (the default when the computer can list across projects): designs and boards from every folder.
     val canListAll = state.machine?.has(Feature.GLOBAL_LISTS) == true
@@ -126,11 +128,11 @@ fun DesignScreen(
         val fetched: Set<String> = if (all) {
             runCatching { Store.designListAll() }.onSuccess { l ->
                 l.filter { it.cwd != null }.groupBy { it.cwd!! }.forEach { (c, list) -> store.mergeRemote(c, list) }
-                local = store.all(); error = null
-            }.onFailure { error = it.message; return }.getOrNull().orEmpty().mapNotNull { it.cwd }.toSet()
+                local = store.all(); error = null; loaded = true
+            }.onFailure { error = reasonOf(it); return }.getOrNull().orEmpty().mapNotNull { it.cwd }.toSet()
         } else {
             val c = cwd ?: return
-            runCatching { Store.designList(c) }.onSuccess { store.mergeRemote(c, it); local = store.all(); error = null }.onFailure { error = it.message; return }
+            runCatching { Store.designList(c) }.onSuccess { store.mergeRemote(c, it); local = store.all(); error = null; loaded = true }.onFailure { error = reasonOf(it); return }
             setOf(c)
         }
         // Keep every design viewable offline: fetch its latest finished version if the phone lacks it (or has a CDN-only copy).
@@ -164,12 +166,11 @@ fun DesignScreen(
     RcScreen(
         onRefresh = { if (!showBoards) refresh() },
         header = {
-            Column(Modifier.padding(horizontal = Rc.gutter).padding(top = 8.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Library", style = RcType.title22, modifier = Modifier.weight(1f))
+            dev.remotecontrol.ui.components.TabHeader("Library") {
                     if (showBoards) IconBtn(R.drawable.ic_plus, "New board", { if (cwd != null && online) creatingBoard = true else if (!online) Store.errors.value = "Connect a computer to make a board" }, Modifier.testTag("new-board"))
                     else IconBtn(R.drawable.ic_plus, "New design", { if (cwd != null && online) creating = true else if (!online) Store.errors.value = "Connect a computer to design" })
-                }
+            }
+            Column(Modifier.padding(horizontal = Rc.gutter).padding(top = 8.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 dev.remotecontrol.ui.screens.LibrarySections(dev.remotecontrol.ui.screens.LibrarySection.Boards,
                     dev.remotecontrol.ui.screens.librarySections(state.machine), onSection)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -193,13 +194,18 @@ fun DesignScreen(
         }
         val mine = if (all) local else local.filter { it.cwd == cwd }
         LazyColumn(Modifier.fillMaxSize()) {
-            if (mine.isEmpty()) item {
+            // Not loaded is not the same as none: say which of the two it is.
+            if (mine.isEmpty() && error != null) item {
+                ErrorState("Couldn't load the designs", error!!, icon = R.drawable.ic_spark, primary = ErrorAction("Try again") { scope.launch { refresh() } })
+            }
+            else if (mine.isEmpty() && online && !loaded && cwd != null) item { dev.remotecontrol.ui.components.SkeletonRows(Modifier.padding(top = Rc.space.s)) }
+            else if (mine.isEmpty()) item {
                 ErrorState(
                     "No designs yet", if (cwd == null) "Pick a project above." else "Describe a screen or flow and ${agentName(state)} builds it as a clickable prototype. Every version is saved here, offline too.",
                     icon = R.drawable.ic_spark, primary = if (cwd != null && online) ErrorAction("New design") { creating = true } else null,
                 )
             }
-            error?.let { e -> item { Text(e, style = RcType.small11_5.copy(color = Rc.amber), modifier = Modifier.padding(horizontal = Rc.gutter)) } }
+            if (mine.isNotEmpty()) error?.let { e -> item { Text("Couldn't load the designs. $e", style = RcType.small11_5.copy(color = Rc.amber), modifier = Modifier.padding(horizontal = Rc.gutter)) } }
             if (mine.isNotEmpty()) {
                 item { SectionTitle("Designs") }
                 item {
@@ -214,7 +220,7 @@ fun DesignScreen(
                                     "${a.info.ready.size.coerceAtLeast(a.saved.size)} version${if (a.info.ready.size == 1) "" else "s"}",
                                     if (building) "designing…" else null,
                                     if (a.saved.isNotEmpty()) "offline" else null,
-                                    a.info.updatedAt.take(10),
+                                    dev.remotecontrol.ui.agoText(a.info.updatedAt),
                                 ).joinToString(" · "),
                                 leading = { dev.remotecontrol.ui.components.RcIcon(if (a.pinned) R.drawable.ic_lock else R.drawable.ic_image, tint = if (building) Rc.accent else Rc.faint) },
                                 onClick = { open = a.cwd to a.info.id },
@@ -232,7 +238,7 @@ fun DesignScreen(
             scope.launch {
                 runCatching { Store.designStart(c, req, kind, cli, device, theme, variations) }
                     .onSuccess { r -> refresh(); open = c to r.artifactId }
-                    .onFailure { Store.errors.value = it.message }
+                    .onFailure { Store.fail("Couldn't start the design", it) }
             }
         }
     }
@@ -341,7 +347,7 @@ fun ArtifactViewer(state: AppState, store: ArtifactStore, cwd: String, id: Strin
                     item("Export PNG") { web?.let { w -> exportFile(ctx, pngOf(ctx, w, "${id}-v$shown"), "image/png") } }
                     item("Share link…") { confirmShare = true }
                     item("Build this in code") {
-                        Store.launch {
+                        Store.launch("Couldn't start the session") {
                             val s = Store.newSession(cwd, "Implement the design in .rc/artifacts/$id/v$shown/index.html as real components in this project, using its framework, styles and conventions. Keep behaviour and layout faithful; ask before adding dependencies.", cli = a?.info?.agent ?: "claude")
                             onOpenSession(s.id)
                         }
@@ -375,7 +381,7 @@ fun ArtifactViewer(state: AppState, store: ArtifactStore, cwd: String, id: Strin
                     val notes = pins.mapIndexed { i, (s, t) -> "${i + 1}. element `$s`" + (if (t.isNotEmpty()) " (\"$t\")" else "") }
                     scope.launch {
                         runCatching { Store.designStart(cwd, feedback.ifBlank { "Apply the pinned feedback." }, a?.info?.kind ?: "screen", a?.info?.agent ?: "claude", "desktop", "dark", 1, artifactId = id, notes = notes) }
-                            .onSuccess { feedback = ""; pins.clear(); commenting = false; sync() }.onFailure { Store.errors.value = it.message }
+                            .onSuccess { feedback = ""; pins.clear(); commenting = false; sync() }.onFailure { Store.fail("Couldn't send your feedback", it) }
                         iterating = false
                     }
                 }
@@ -414,14 +420,14 @@ fun ArtifactViewer(state: AppState, store: ArtifactStore, cwd: String, id: Strin
         RcButton("Cancel", ButtonKind.Ghost, Modifier.weight(1f)) { confirmShare = false }
         RcButton("Create link", modifier = Modifier.weight(1f)) {
             confirmShare = false
-            scope.launch { runCatching { Store.designShare(cwd, id, shown) }.onSuccess { share = it }.onFailure { Store.errors.value = it.message } }
+            scope.launch { runCatching { Store.designShare(cwd, id, shown) }.onSuccess { share = it }.onFailure { Store.fail("Couldn't create the link", it) } }
         }
     }) {
         Text("Anyone with the link can view v$shown of this design (read-only) for 24 hours, while your computer is on. You can revoke it any time.", style = RcType.body13.copy(color = Rc.soft))
     }
     share?.let { s ->
         RcSheet(onDismiss = { share = null }, title = "Share link", actions = {
-            RcButton("Revoke", ButtonKind.Danger, Modifier.weight(1f)) { share = null; Store.launch { Store.designUnshare(s.shareId) } }
+            RcButton("Revoke", ButtonKind.Danger, Modifier.weight(1f)) { share = null; Store.launch("Couldn't revoke the link") { Store.designUnshare(s.shareId) } }
             RcButton("Copy", modifier = Modifier.weight(1f)) { clip.setText(AnnotatedString(s.url)) }
         }) {
             Text(s.url, style = RcType.mono11)
@@ -432,7 +438,7 @@ fun ArtifactViewer(state: AppState, store: ArtifactStore, cwd: String, id: Strin
         RcButton("This phone", ButtonKind.Ghost, Modifier.weight(1f)) { confirmDelete = false; store.delete(cwd, id); onBack() }
         RcButton("Everywhere", ButtonKind.Danger, Modifier.weight(1f), enabled = online) {
             confirmDelete = false
-            scope.launch { runCatching { Store.designDelete(cwd, id) }.onSuccess { store.delete(cwd, id); onBack() }.onFailure { Store.errors.value = it.message } }
+            scope.launch { runCatching { Store.designDelete(cwd, id) }.onSuccess { store.delete(cwd, id); onBack() }.onFailure { Store.fail("Couldn't delete the design", it) } }
         }
     }) {
         Text("“This phone” removes the offline copy. “Everywhere” also deletes it from .rc/artifacts on your computer.", style = RcType.body13.copy(color = Rc.soft))

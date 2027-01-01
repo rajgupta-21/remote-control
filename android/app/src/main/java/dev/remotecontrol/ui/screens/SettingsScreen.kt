@@ -100,10 +100,10 @@ fun SettingsScreen(
                 GroupItem("A session needs approval", trailing = { RcSwitch(notify.approval) { onNotify(notify.copy(approval = it)) } })
                 GroupItem("A task finishes", divider = true, trailing = { RcSwitch(notify.done) { onNotify(notify.copy(done = it)) } })
                 GroupItem("Something fails", divider = true, trailing = { RcSwitch(notify.fail) { onNotify(notify.copy(fail = it)) } })
-                GroupItem("Preview errors", subtitle = "A previewed page's request fails (5xx)", divider = true, trailing = { RcSwitch(notify.previewErrors) { onNotify(notify.copy(previewErrors = it)) } })
+                GroupItem("Preview errors", subtitle = "Something fails on a page you preview", subtitleLines = 2, divider = true, trailing = { RcSwitch(notify.previewErrors) { onNotify(notify.copy(previewErrors = it)) } })
                 if (!exempt) GroupItem(
-                    "Keep notifications working when your phone is idle", divider = true, titleColor = Rc.accentHi,
-                    subtitle = "Lets the app stay connected while tasks run",
+                    "Stay connected in the background", divider = true, titleColor = Rc.accentHi,
+                    subtitle = "Notifications keep coming while your phone is idle", subtitleLines = 2,
                     onClick = { ctx.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}"))) },
                 )
             }
@@ -114,13 +114,13 @@ fun SettingsScreen(
                 GroupItem("Code font size", divider = true, trailing = { Value(listOf("Small", "Default", "Large")[(appearance.codeSp - 10).coerceIn(0, 2)]) }, onClick = { picker = "code" })
                 GroupItem("Haptics", divider = true, trailing = { RcSwitch(appearance.haptics) { onAppearance(appearance.copy(haptics = it)) } })
             }
-            Spacer(Modifier.height(Rc.space.s))
+            SectionTitle("Voice input")
             Group {
                 GroupItem("Language", trailing = { Value(VOICE_LANGS.firstOrNull { it.first == voice.language }?.second ?: voice.language ?: "System") }, onClick = {
                     val i = VOICE_LANGS.indexOfFirst { it.first == voice.language }
                     onVoice(voice.copy(language = VOICE_LANGS[(i + 1).mod(VOICE_LANGS.size)].first))
                 })
-                GroupItem("On-device only", subtitle = "Nothing you say leaves the phone (needs a downloaded language)", divider = true, trailing = { RcSwitch(voice.onDeviceOnly) { onVoice(voice.copy(onDeviceOnly = it)) } })
+                GroupItem("On-device only", subtitle = "Nothing you say leaves the phone. Needs a downloaded language.", subtitleLines = 2, divider = true, trailing = { RcSwitch(voice.onDeviceOnly) { onVoice(voice.copy(onDeviceOnly = it)) } })
             }
             SectionTitle("Agent defaults")
             Group {
@@ -132,7 +132,7 @@ fun SettingsScreen(
                 val on = ks?.takeIf { it.first == m.id }?.second?.enabled
                 Group {
                     GroupItem(
-                        "Knowledge graph", subtitle = when (on) { true -> "On · linked notes from your chats, code and designs"; false -> "Off"; null -> "Linked notes from your chats, code and designs" },
+                        "Knowledge graph", subtitle = when (on) { true -> "On · notes from chats, code and designs"; false -> "Off"; null -> "Notes from your chats, code and designs" },
                         leading = { RcIcon(R.drawable.ic_graph) }, trailing = { RcIcon(R.drawable.ic_right, tint = Rc.faint) },
                         modifier = Modifier.testTag("knowledge-settings"), onClick = onKnowledge,
                     )

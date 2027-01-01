@@ -83,7 +83,7 @@ private fun FileBrowser(sessionId: String, onFile: (FileEntry) -> Unit) {
     var path by remember { mutableStateOf("") }
     var entries by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
     var query by remember { mutableStateOf("") }
-    LaunchedEffect(path) { Store.launch { entries = Store.listFiles(sessionId, path) } }
+    LaunchedEffect(path) { Store.launch("Couldn't load the files") { entries = Store.listFiles(sessionId, path) } }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Rc.sunken).padding(horizontal = 12.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             RcIcon(R.drawable.ic_search, tint = Rc.faint, size = 14.dp)

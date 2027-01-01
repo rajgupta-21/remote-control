@@ -102,7 +102,7 @@ fun TerminalTab(
     var line by rememberSaveable { mutableStateOf("") }
     var ctrl by remember { mutableStateOf(false) }
     LaunchedEffect(sessionId) { if (pinned == null) scripts = runCatching { source.scripts() }.getOrNull() }
-    fun act(block: suspend () -> Unit) = scope.launch { try { block() } catch (e: Exception) { Store.errors.value = e.message } }
+    fun act(failed: String, block: suspend () -> Unit) = scope.launch { try { block() } catch (e: Exception) { Store.fail(failed, e) } }
     var searching by remember { mutableStateOf(false) }
     var find by remember { mutableStateOf("") }
     var hit by remember { mutableIntStateOf(0) }
@@ -110,8 +110,8 @@ fun TerminalTab(
     var scale by rememberSaveable { mutableFloatStateOf(1f) }
     val clipAll = LocalClipboardManager.current
     val sent = remember { mutableStateListOf<String>() }
-    fun send(data: String) { val t = selected ?: return; if (data.endsWith("\r") && data.length > 1) sent += data.dropLast(1); act { source.input(t.info.termId, data) } }
-    fun open(cmd: String?) = act { selectedId = source.open(cmd).termId }
+    fun send(data: String) { val t = selected ?: return; if (data.endsWith("\r") && data.length > 1) sent += data.dropLast(1); act("Couldn't send that to the terminal") { source.input(t.info.termId, data) } }
+    fun open(cmd: String?) = act("Couldn't open a terminal") { selectedId = source.open(cmd).termId }
 
     Column(Modifier.fillMaxSize()) {
         if (pinned == null) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Rc.gutter, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -131,7 +131,7 @@ fun TerminalTab(
                 Text("A−", style = RcType.small11_5.copy(color = Rc.soft), modifier = Modifier.clickable { scale = (scale - 0.1f).coerceAtLeast(0.7f) }.padding(6.dp))
                 Text("A+", style = RcType.small11_5.copy(color = Rc.soft), modifier = Modifier.clickable { scale = (scale + 0.1f).coerceAtMost(1.6f) }.padding(6.dp))
                 IconBtn(R.drawable.ic_copy, "Copy all output", { clipAll.setText(AnnotatedString((0 until selected.buffer.size).joinToString("\n") { selected.buffer.line(it).text })) })
-                IconBtn(R.drawable.ic_x, "Close terminal", { val id = selected.info.termId; act { source.kill(id) } })
+                IconBtn(R.drawable.ic_x, "Close terminal", { val id = selected.info.termId; act("Couldn't close the terminal") { source.kill(id) } })
             }
             if (searching) Row(Modifier.fillMaxWidth().padding(horizontal = Rc.gutter, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f).background(Rc.sunken, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 6.dp)) {

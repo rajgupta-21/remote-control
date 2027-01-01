@@ -1,5 +1,8 @@
 package dev.remotecontrol.ui.screens.knowledge
 
+import dev.remotecontrol.net.plainText
+import dev.remotecontrol.net.reasonOf
+import dev.remotecontrol.net.errorText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -99,7 +102,7 @@ fun KnowledgeSettingsScreen(state: AppState, onBack: () -> Unit, source: Knowled
             val s = source.settings()
             settings = s; mid?.let { KnowledgeCache.put(it, s) }; loadError = null
             if (s.enabled) refreshGraph()
-        } catch (e: CancellationException) { throw e } catch (e: Exception) { if (settings == null) loadError = e.message ?: "Something went wrong" }
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { if (settings == null) loadError = reasonOf(e) }
     }
 
     /** Show the change at once, send only what changed, then show what the computer kept (or undo on failure). */
@@ -114,7 +117,7 @@ fun KnowledgeSettingsScreen(state: AppState, onBack: () -> Unit, source: Knowled
                 settings = s; mid?.let { KnowledgeCache.put(it, s) }
                 if (s.enabled && !before.enabled) refreshGraph()
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
-                settings = before; error = e.message ?: "Couldn't save that"
+                settings = before; error = errorText("Couldn't save that", e)
             }
         }
     }
@@ -190,13 +193,13 @@ fun KnowledgeSettingsScreen(state: AppState, onBack: () -> Unit, source: Knowled
                                 val j = source.job(id)
                                 rebuild = j.steps.lastOrNull { it.state == "running" }?.label ?: j.steps.lastOrNull()?.label ?: "Working…"
                                 if (j.state != KJobState.RUNNING) {
-                                    rebuild = when (j.state) { KJobState.FAILED -> "Rebuild failed: ${j.error ?: "unknown error"}"; else -> null }
+                                    rebuild = when (j.state) { KJobState.FAILED -> "Couldn't rebuild the graph. ${plainText(j.error)}"; else -> null }
                                     break
                                 }
                                 delay(pollMs)
                             }
                             refreshGraph()
-                        } catch (e: CancellationException) { throw e } catch (e: Exception) { rebuild = "Rebuild failed: ${e.message}" }
+                        } catch (e: CancellationException) { throw e } catch (e: Exception) { rebuild = errorText("Couldn't rebuild the graph", e) }
                         finally { rebuilding = false }
                     }
                 }
@@ -223,7 +226,7 @@ fun KnowledgeSettingsScreen(state: AppState, onBack: () -> Unit, source: Knowled
                     confirmDelete = false
                     scope.launch {
                         try { source.delete(); graph = KGraph(); mid?.let { KnowledgeCache.putGraph(it, KGraph()) } }
-                        catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.message ?: "Couldn't delete the graph" }
+                        catch (e: CancellationException) { throw e } catch (e: Exception) { error = errorText("Couldn't delete the graph", e) }
                     }
                 }, modifier = Modifier.testTag("kset-delete-confirm")) { Text("Delete graph", style = RcType.label13.copy(color = Rc.coral)) }
             },

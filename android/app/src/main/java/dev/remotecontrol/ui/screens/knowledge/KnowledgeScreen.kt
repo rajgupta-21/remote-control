@@ -1,5 +1,7 @@
 package dev.remotecontrol.ui.screens.knowledge
 
+import dev.remotecontrol.net.reasonOf
+import dev.remotecontrol.net.errorText
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -137,7 +139,7 @@ fun KnowledgeScreen(
             if (s.enabled && notesOn) noteProjects = runCatching { source.projects() }.getOrDefault(noteProjects)
             load = KLoad.Ready
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
-            if (graph == null) load = KLoad.Failed(e.message ?: "Something went wrong")
+            if (graph == null) load = KLoad.Failed(reasonOf(e))
         }
     }
 
@@ -190,9 +192,8 @@ fun KnowledgeScreen(
 
     RcScreen(
         header = {
-            Column(Modifier.padding(top = 4.dp)) {
-                Row(Modifier.fillMaxWidth().padding(start = Rc.gutter, end = 8.dp).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Library", style = RcType.title22, modifier = Modifier.weight(1f))
+            Column {
+                dev.remotecontrol.ui.components.TabHeader("Library") {
                     if (g != null && !off) {
                         var menu by remember { mutableStateOf(false) }
                         Box {
@@ -228,7 +229,7 @@ fun KnowledgeScreen(
                     }
                 }
                 dev.remotecontrol.ui.screens.LibrarySections(dev.remotecontrol.ui.screens.LibrarySection.Knowledge,
-                    dev.remotecontrol.ui.screens.librarySections(state.machine).let { if (dev.remotecontrol.ui.screens.LibrarySection.Knowledge in it) it else it + dev.remotecontrol.ui.screens.LibrarySection.Knowledge }, onSection, Modifier.padding(horizontal = Rc.gutter).padding(bottom = 8.dp))
+                    dev.remotecontrol.ui.screens.librarySections(state.machine).let { if (dev.remotecontrol.ui.screens.LibrarySection.Knowledge in it) it else it + dev.remotecontrol.ui.screens.LibrarySection.Knowledge }, onSection, Modifier.padding(horizontal = Rc.gutter).padding(vertical = 8.dp))
                 if (g != null && !off) Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Rc.gutter).padding(bottom = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -311,7 +312,7 @@ private fun NewProjectDialog(onDismiss: () -> Unit, onCreate: suspend (String) -
         if (n.isEmpty() || busy) return
         busy = true; error = null
         scope.launch {
-            try { onCreate(n) } catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.message ?: "Couldn't create the project" }
+            try { onCreate(n) } catch (e: CancellationException) { throw e } catch (e: Exception) { error = errorText("Couldn't create the project", e) }
             busy = false
         }
     }
@@ -359,14 +360,14 @@ private fun GraphStage(
             )
         } else GraphView(view, selected = sel?.id, onTap = onSelect, modifier = Modifier.fillMaxSize())
         OverlaySwitch(listOf("Everything", "Around a note"), if (aroundMode) 1 else 0, Modifier.align(Alignment.TopCenter).padding(top = 8.dp).testTag("kmode")) { onMode(it == 1) }
-        Column(Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = Rc.gutter), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             MapButton(R.drawable.ic_plus, "Zoom in") { view.zoomBy(1.2f) }
             MapButton(R.drawable.ic_minus, "Zoom out") { view.zoomBy(1 / 1.2f) }
             MapButton(R.drawable.ic_center, "Recenter") { view.recenter() }
         }
         if (sel == null && g.nodes.isNotEmpty()) Text(
             graphHint(g.nodes.size, g.edges.size), style = RcType.small11_5.copy(color = Rc.faint),
-            modifier = Modifier.align(Alignment.BottomStart).padding(12.dp).testTag("khint"),
+            modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = Rc.gutter, vertical = 12.dp).testTag("khint"),
         )
         val reduced = animationsOff()
         AnimatedVisibility(

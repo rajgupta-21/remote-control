@@ -209,7 +209,7 @@ class KnowledgeScreenTest {
     @Test fun loadErrorRetries() {
         val src = FakeKnowledge().apply { settingsError = RcException("internal", "Disk is full") }
         show(src)
-        waitForText("Disk is full")
+        waitForText("Your computer's disk is full. Free some space, then try again.")
         src.settingsError = null
         rule.onNodeWithText("Try again").performClick()
         waitForTag("khint")

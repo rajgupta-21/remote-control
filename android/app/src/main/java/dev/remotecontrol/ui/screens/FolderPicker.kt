@@ -31,7 +31,7 @@ import java.io.File
 fun FolderPicker(onPick: (String) -> Unit, onBack: () -> Unit) {
     var path by remember { mutableStateOf("") }
     var dirs by remember { mutableStateOf<List<DirEntry>>(emptyList()) }
-    LaunchedEffect(path) { Store.launch { dirs = Store.listDirs(path) } }
+    LaunchedEffect(path) { Store.launch("Couldn't open the folder") { dirs = Store.listDirs(path) } }
     val shown = path.ifEmpty { "~" }
     Column(Modifier.fillMaxSize().background(Rc.base).statusBarsPadding()) {
         TopBar("Choose a project", subtitle = shown, onBack = { if (path.isEmpty() || path == "/") onBack() else path = File(path).parent ?: "" })

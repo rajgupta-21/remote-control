@@ -1,5 +1,6 @@
 package dev.remotecontrol.ui.screens.session
 
+import dev.remotecontrol.net.errorText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -105,7 +106,7 @@ fun FileViewScreen(
 @Composable
 private fun CodeView(read: Result<ReadReply>?, lines: List<String>, ext: String, highlightLine: Int?, sel: IntRange?, onTap: (Int) -> Unit) {
     val r = read ?: return EmptyState("Loading…")
-    val res = r.getOrElse { return EmptyState(it.message ?: "Couldn't open the file") }
+    val res = r.getOrElse { return EmptyState(errorText("Couldn't open the file", it)) }
     if (res.binary) return EmptyState("Binary file — can't preview")
     val list = rememberLazyListState()
     LaunchedEffect(lines, highlightLine) { if (highlightLine != null && lines.isNotEmpty()) list.scrollToItem((highlightLine - 4).coerceIn(0, lines.lastIndex)) }
@@ -129,7 +130,7 @@ private fun ChangesView(path: String, ext: String, source: FileSource, onAsk: (S
     }
     val clip = LocalClipboardManager.current
     val h = hunks ?: return EmptyState("Loading…")
-    val list = h.getOrElse { return EmptyState(it.message ?: "Couldn't load the diff") }
+    val list = h.getOrElse { return EmptyState(errorText("Couldn't load the diff", it)) }
     if (list.isEmpty()) return EmptyState("No uncommitted changes in this file.")
     val actions = remember(path) {
         DiffActions(
@@ -147,7 +148,7 @@ private fun ChangesView(path: String, ext: String, source: FileSource, onAsk: (S
 private fun BlameView(path: String, lines: List<String>, ext: String, source: FileSource) {
     val blame by produceState<Result<List<BlameLine>>?>(null, path) { value = runCatching { source.blame(path) } }
     val b = blame ?: return EmptyState("Loading…")
-    val rows = b.getOrElse { return EmptyState(it.message ?: "Couldn't load blame") }
+    val rows = b.getOrElse { return EmptyState(errorText("Couldn't load blame", it)) }
     if (rows.isEmpty()) return EmptyState("No history for this file yet.")
     LazyColumn(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 8.dp)) {
         itemsIndexed(rows) { i, bl ->
@@ -170,7 +171,7 @@ private fun BlameView(path: String, lines: List<String>, ext: String, source: Fi
 private fun HistoryView(path: String, source: FileSource) {
     val log by produceState<Result<List<FileCommit>>?>(null, path) { value = runCatching { source.log(path) } }
     val l = log ?: return EmptyState("Loading…")
-    val commits = l.getOrElse { return EmptyState(it.message ?: "Couldn't load history") }
+    val commits = l.getOrElse { return EmptyState(errorText("Couldn't load history", it)) }
     if (commits.isEmpty()) return EmptyState("Not committed yet.")
     LazyColumn(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 8.dp)) {
         item {

@@ -1,5 +1,6 @@
 package dev.remotecontrol.ui.screens.session
 
+import dev.remotecontrol.net.errorText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -90,7 +91,7 @@ fun DiffScreen(
         value = try {
             val r = loadDiff(f.path)
             DiffLoad.Ready(withContext(parseOn) { prepareDiff(r.diff) }, r.truncated)
-        } catch (e: Exception) { DiffLoad.Failed(e.message ?: "Couldn't load the diff") }
+        } catch (e: Exception) { DiffLoad.Failed(errorText("Couldn't load the diff", e)) }
     }
     val list = rememberLazyListState()
     LaunchedEffect(f.path) { list.scrollToItem(0) }
@@ -139,8 +140,8 @@ fun DiffScreen(
             confirmButton = {
                 TextButton({
                     reverting = null
-                    Store.launch {
-                        try { Store.revertHunk(id, f.path, h.index, h.hash) } catch (e: RcException) { Store.errors.value = e.message }
+                    Store.launch("Couldn't reload the changes") {
+                        try { Store.revertHunk(id, f.path, h.index, h.hash) } catch (e: RcException) { Store.fail("Couldn't revert this change", e) }
                         reload++
                         Store.getChanges(id)
                     }

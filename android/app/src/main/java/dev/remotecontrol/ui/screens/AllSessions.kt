@@ -1,5 +1,7 @@
 package dev.remotecontrol.ui.screens
 
+import dev.remotecontrol.net.isCancelled
+import dev.remotecontrol.net.errorText
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -97,7 +99,7 @@ fun AllSessionsPane(query: String, onOpen: (String) -> Unit, source: AllSessions
             if (reset) rows.clear()
             rows.addAll(r.sessions); next = r.next; error = null
             if (reset) cache = rows.toList()
-        } catch (e: Exception) { error = e.message } finally { loading = false }
+        } catch (e: Exception) { if (!isCancelled(e)) error = errorText("Couldn't load the sessions", e) } finally { loading = false }
     }
     LaunchedEffect(tool, st, source.online) { load(reset = true) }
     val nearEnd by remember { derivedStateOf { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index?.let { it >= list.layoutInfo.totalItemsCount - 5 } == true } }
@@ -125,9 +127,9 @@ fun AllSessionsPane(query: String, onOpen: (String) -> Unit, source: AllSessions
                         r.title,
                         modifier = Modifier.combinedClickable(onClick = {
                             val id = r.sessionId
-                            if (id != null) onOpen(id) else r.savedId?.let { sid -> scope.launch { runCatching { onOpen(source.resume(sid)) }.onFailure { Store.errors.value = it.message } } }
+                            if (id != null) onOpen(id) else r.savedId?.let { sid -> scope.launch { runCatching { onOpen(source.resume(sid)) }.onFailure { Store.fail("Couldn't resume the session", it) } } }
                         }, onLongClick = { menu = true }),
-                        subtitle = listOfNotNull(r.project, r.branch, if (r.cli == "claude") "Claude Code" else if (r.cli == "kiro") "kiro-cli" else null, r.updatedAt.take(10)).joinToString(" · "),
+                        subtitle = listOfNotNull(r.project, r.branch, if (r.cli == "claude") "Claude Code" else if (r.cli == "kiro") "kiro-cli" else null, dev.remotecontrol.ui.agoText(r.updatedAt)).joinToString(" · "),
                         divider = i > 0,
                         leading = { if (r.state == "saved") StatusDot(SessionState.idle, pulse = false) else StatusDot(rowState(r)) },
                         trailing = { if (r.state == "saved") Text("Resume", style = RcType.tiny11.copy(color = Rc.accentHi)) else if (r.needsYou) Text("Review", style = RcType.tiny11.copy(color = Rc.accentHi)) },
@@ -147,7 +149,7 @@ fun AllSessionsPane(query: String, onOpen: (String) -> Unit, source: AllSessions
             RcButton("Save", modifier = Modifier.weight(1f), enabled = t.isNotBlank()) {
                 val id = r.sessionId ?: return@RcButton
                 renaming = null
-                scope.launch { runCatching { source.rename(id, t) }.onSuccess { val i = rows.indexOf(r); if (i >= 0) rows[i] = r.copy(title = t.trim()) }.onFailure { Store.errors.value = it.message } }
+                scope.launch { runCatching { source.rename(id, t) }.onSuccess { val i = rows.indexOf(r); if (i >= 0) rows[i] = r.copy(title = t.trim()) }.onFailure { Store.fail("Couldn't rename the session", it) } }
             }
         }) {
             BasicTextField(t, { t = it }, singleLine = true, textStyle = RcType.body13, cursorBrush = SolidColor(Rc.accent),

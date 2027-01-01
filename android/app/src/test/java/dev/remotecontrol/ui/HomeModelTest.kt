@@ -88,6 +88,8 @@ class HomeModelCostTest {
         assertEquals("Cloudflare tunnel · 48 ms · open-lid only", homeSubline(openOnly, Conn.Online(48)))
         assertEquals("Can't reach it — if the computer restarted, run rc pair and scan again", homeSubline(machine(true), Conn.Unreachable(0, asleepLikely = true, addressGone = true)))
         assertEquals("Computer asleep", homeSubline(machine(true), Conn.Unreachable(0, asleepLikely = true)))
+        assertEquals("Computer offline", homeSubline(machine(true), Conn.Unreachable(0, asleepLikely = true, offline = true)))
+        assertEquals("Relay · 48 ms · lid-close protected", homeSubline(machine(true), Conn.Online(48, dev.remotecontrol.model.Route.RelayHttps)))
     }
 
     @Test fun sessionMetaNamesToolStateAndAge() {

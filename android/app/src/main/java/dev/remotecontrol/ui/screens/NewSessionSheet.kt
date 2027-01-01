@@ -74,7 +74,7 @@ fun NewSessionSheet(
     var name by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val photos = Store.newSessionPhotos // kept in the Store so a rotation doesn't drop picked photos
-    LaunchedEffect(Unit) { Store.launch { recent = Store.listProjects() } }
+    LaunchedEffect(Unit) { Store.launch("Couldn't load your recent projects") { recent = Store.listProjects() } }
     val tools = installedTools(clis)
     var toolId by remember(clis) { mutableStateOf(defaultTool(clis, lastTool)?.id) }
     val tool = tools.firstOrNull { it.id == toolId }
@@ -91,7 +91,7 @@ fun NewSessionSheet(
         actions = {
             RcButton("Start session", modifier = Modifier.weight(1f).testTag("start-session"), enabled = project != null && ready && !busy) {
                 busy = true
-                Store.launch {
+                Store.launch("Couldn't start the session") {
                     try {
                         onStarted(start(NewSessionArgs(project!!, task, ASK[ask].first, tool!!.id, photos.map { it.second }, worktree, name)))
                         photos.clear()

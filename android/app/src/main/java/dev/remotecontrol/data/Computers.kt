@@ -20,6 +20,13 @@ object Computers {
     fun touch(list: List<SavedComputer>, id: String, now: Long, os: String? = null): List<SavedComputer> =
         sorted(list.map { if (it.pairing.id == id) it.copy(lastUsedAt = now, os = os ?: it.os) else it })
 
+    /** The same pairing with the addresses the computer just reported; anything unusable or missing keeps the old one. */
+    fun withRoutes(p: Pairing, tunnelUrl: String?, relay: dev.remotecontrol.model.RelayRoute?, seals: Boolean = false): Pairing {
+        val url = tunnelUrl?.takeIf { it.startsWith("https://") }?.let { "wss://" + it.removePrefix("https://").trimEnd('/') + dev.remotecontrol.constants.Constants.WS_PATH }
+            ?.takeIf { dev.remotecontrol.pairing.tunnelOk(it) }
+        return p.copy(url = url ?: p.url, relay = relay?.takeIf { dev.remotecontrol.pairing.relayOk(it) } ?: p.relay, sealed = p.sealed || seals)
+    }
+
     fun forget(list: List<SavedComputer>, id: String): List<SavedComputer> = list.filter { it.pairing.id != id }
 
     /** A nickname kept on this phone only; blank removes it. */

@@ -6,11 +6,15 @@ import dev.remotecontrol.model.HelloOk
 import dev.remotecontrol.model.Inbound
 import dev.remotecontrol.model.Pairing
 import dev.remotecontrol.model.RcJson
+import dev.remotecontrol.model.Route
 import dev.remotecontrol.model.decode
 import dev.remotecontrol.model.parseFrame
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -18,18 +22,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.Response
-import okhttp3.WebSocket
-import okhttp3.WebSocketListener
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 class RcException(val code: String, message: String, val paths: List<String>? = null, val compareUrl: String? = null) : Exception(message)
@@ -38,8 +39,8 @@ class RcException(val code: String, message: String, val paths: List<String>? = 
 data class Tagged<T>(val gen: Long, val value: T)
 
 /**
- * One WebSocket to the daemon. Sends `hello` first, correlates replies by id, reconnects with [Backoff],
- * and stops for good if the daemon says the token is wrong.
+ * One connection to the daemon, over whichever [Route] answers first. Sends `hello` first, correlates replies by id,
+ * reconnects with [Backoff], and stops for good if the daemon says the token is wrong.
  */
 class RcClient(
     private val scope: CoroutineScope,
@@ -49,7 +50,7 @@ class RcClient(
     /** False when the phone itself has no working internet — then a DNS failure says nothing about the tunnel. */
     private val networkUp: () -> Boolean = { true },
 ) {
-    private val http = http.newBuilder().pingInterval(Constants.PING_INTERVAL_MS, TimeUnit.MILLISECONDS).build()
+    private val links = Links(http, scope)
     private val _status = MutableStateFlow<Conn>(Conn.Unpaired)
     val status: StateFlow<Conn> = _status
     private val _inbound = MutableSharedFlow<Tagged<Inbound>>(extraBufferCapacity = 4096)
@@ -62,7 +63,9 @@ class RcClient(
 
     private val ids = AtomicLong(0)
     private val waiting = ConcurrentHashMap<Long, CompletableDeferred<Inbound.Reply>>()
-    @Volatile private var socket: WebSocket? = null
+    @Volatile private var link: Link<String>? = null
+    /** The way that worked last is tried first next time. */
+    @Volatile private var lastRoute: Route? = null
     private var loop: Job? = null
 
     @Volatile private var current: Pair<Pairing, () -> Map<String, Long>>? = null
@@ -73,7 +76,7 @@ class RcClient(
         close()
         current = p to lastSeq
         val g = ++generation
-        loop = scope.launch { run(p, lastSeq, g) }
+        loop = scope.launch { run(lastSeq, g) }
         return g
     }
 
@@ -89,13 +92,17 @@ class RcClient(
         connect(p, seq)
     }
 
+    /** New addresses for the same computer: used the next time we connect, the open connection stays. */
+    @Synchronized
+    fun setRoutes(p: Pairing) { current = current?.let { p to it.second } }
+
     @Synchronized
     fun close() {
         current = null
         loop?.cancel()
         loop = null
-        socket?.close(1000, "bye")
-        socket = null
+        link?.close()
+        link = null
         failAll("offline")
     }
 
@@ -107,7 +114,7 @@ class RcClient(
     }
 
     suspend fun request(type: String, body: JsonObject = JsonObject(emptyMap()), timeoutMs: Long = Constants.REQUEST_TIMEOUT_MS): JsonObject {
-        val ws = socket ?: throw RcException("offline", "Not connected to your computer")
+        val l = link ?: throw RcException("offline", "Not connected to your computer")
         if (_status.value !is Conn.Online) throw RcException("offline", "Not connected to your computer")
         val id = ids.incrementAndGet()
         val d = CompletableDeferred<Inbound.Reply>()
@@ -116,7 +123,7 @@ class RcClient(
             put("id", id); put("type", type)
             body.forEach { (k, v) -> put(k, v) }
         }
-        if (!ws.send(frame.toString())) { waiting.remove(id); throw RcException("offline", "Not connected to your computer") }
+        if (!l.send(frame.toString())) { waiting.remove(id); throw RcException("offline", "Not connected to your computer") }
         val r = try {
             withTimeout(timeoutMs) { d.await() }
         } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
@@ -133,102 +140,146 @@ class RcClient(
         waiting.clear()
     }
 
-    private sealed interface SockEv {
-        data class Text(val text: String) : SockEv
-        data class Closed(val code: Int, val failed: Boolean, val hostGone: Boolean = false) : SockEv
-        data object Opened : SockEv
+    private sealed interface Dial {
+        class Ok(val route: Route, val link: Link<String>, val hello: Inbound.Reply, val latencyMs: Int) : Dial
+        class No(val route: Route, val why: NoWay, val message: String? = null) : Dial
     }
 
-    private suspend fun run(p: Pairing, lastSeq: () -> Map<String, Long>, gen: Long) {
+    private fun routes(p: Pairing): List<Route> {
+        // The relay first: its address never changes, and only the two ends can read what passes through it.
+        val all = listOfNotNull(Route.Relay.takeIf { p.relay != null }, Route.Tunnel.takeIf { p.url.isNotEmpty() })
+        // Plain HTTPS works almost everywhere but is slow: always last, also when it was the one that worked.
+        return all.sortedByDescending { it == lastRoute } + listOfNotNull(Route.RelayHttps.takeIf { p.relay != null })
+    }
+
+    /** Open one route and say hello on it. A cancelled attempt leaves nothing open. */
+    private suspend fun attempt(route: Route, p: Pairing, lastSeq: () -> Map<String, Long>): Dial {
+        var l: Link<String>? = null
+        var won = false
+        try {
+            l = withTimeoutOrNull(Constants.HELLO_TIMEOUT_MS) { links.open(route, p) } ?: return Dial.No(route, NoWay.Unreachable)
+            val id = ids.incrementAndGet()
+            val at = System.nanoTime()
+            l.send(buildJsonObject {
+                put("id", id); put("type", "hello"); put("token", p.token); put("protocol", Constants.PROTOCOL_VERSION)
+                putJsonObject("lastSeq") { lastSeq().forEach { (k, v) -> put(k, v) } }
+            }.toString())
+            return withTimeoutOrNull(Constants.HELLO_TIMEOUT_MS) {
+                var no: Dial? = null
+                while (no == null) when (val ev = l.events.receiveCatching().getOrNull()) {
+                    is LinkEv.Data -> {
+                        val f = runCatching { parseFrame(ev.value) }.getOrNull()
+                        if (f is Inbound.Reply && f.replyTo == id) {
+                            if (f.ok) { won = true; return@withTimeoutOrNull Dial.Ok(route, l, f, ((System.nanoTime() - at) / 1_000_000).toInt()) }
+                            no = Dial.No(route, if (f.error?.code == "unauthorized") NoWay.Rejected else NoWay.Unreachable, f.error?.message)
+                        }
+                    }
+                    is LinkEv.Closed -> no = Dial.No(route, if (ev.code == Constants.CLOSE_UNAUTHORIZED) NoWay.Rejected else NoWay.Unreachable)
+                    null -> no = Dial.No(route, NoWay.Unreachable)
+                }
+                no
+            } ?: Dial.No(route, NoWay.Unreachable)
+        } catch (e: LinkFailed) {
+            return Dial.No(route, e.why)
+        } finally { if (!won) l?.close() }
+    }
+
+    /**
+     * Try the routes: the next one starts when the one before fails, or stays silent for a moment. The first good hello wins
+     * and the others are dropped. The winner goes to [won], so the caller can close it whatever happens next; returns how the
+     * other routes failed.
+     */
+    private suspend fun dial(p: Pairing, lastSeq: () -> Map<String, Long>, won: (Dial.Ok) -> Unit): List<Dial.No> = coroutineScope {
+        val left = ArrayDeque(routes(p))
+        val results = Channel<Dial>(Channel.UNLIMITED)
+        val tries = mutableListOf<Job>()
+        val failed = mutableListOf<Dial.No>()
+        var running = 0
+        fun next() { val r = left.removeFirst(); running++; tries += launch { results.send(attempt(r, p, lastSeq)) } }
+        var winner = false
+        try {
+            while (!winner && (running > 0 || left.isNotEmpty())) {
+                if (running == 0) next()
+                when (val d = if (left.isEmpty()) results.receive() else withTimeoutOrNull(Constants.NEXT_ROUTE_AFTER_MS) { results.receive() }) {
+                    null -> next()
+                    is Dial.Ok -> { won(d); winner = true }
+                    is Dial.No -> { running--; failed += d; if (d.why == NoWay.Rejected) break }
+                }
+            }
+        } finally {
+            // Also when we are cancelled: a second route that had just answered must not stay open.
+            withContext(NonCancellable) {
+                tries.forEach { it.cancelAndJoin() }
+                while (true) { val d = results.tryReceive().getOrNull() ?: break; if (d is Dial.Ok) d.link.close() }
+            }
+        }
+        failed
+    }
+
+    private suspend fun run(lastSeq: () -> Map<String, Long>, gen: Long) {
         var failures = 0
         var goneSince: Long? = null
         while (true) {
+            val p = current?.first ?: return
             _status.value = if (failures == 0) Conn.Connecting else _status.value
-            val events = Channel<SockEv>(Channel.UNLIMITED)
-            // An address OkHttp refuses (or any other surprise while dialing) is a failed attempt, not a dead loop.
-            val req = try { Request.Builder().url(p.url).build() } catch (e: IllegalArgumentException) { dev.remotecontrol.data.CrashLog.record(e, "dial ${p.url.take(60)}"); null }
-            if (req == null) {
-                failures++
-                _status.value = Conn.Unreachable(since = (_status.value as? Conn.Unreachable)?.since ?: System.currentTimeMillis(), asleepLikely = failures >= Constants.ASLEEP_AFTER_FAILURES)
-                delay(backoff.next())
-                continue
-            }
-            val ws = http.newWebSocket(req, object : WebSocketListener() {
-                override fun onOpen(webSocket: WebSocket, response: Response) { events.trySend(SockEv.Opened) }
-                override fun onMessage(webSocket: WebSocket, text: String) { events.trySend(SockEv.Text(text)) }
-                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(code, null) }
-                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { events.trySend(SockEv.Closed(code, false)) }
-                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    val gone = t is java.net.UnknownHostException || response?.code == Constants.HTTP_TUNNEL_GONE
-                    events.trySend(SockEv.Closed(-1, true, gone))
-                }
-            })
-            socket = ws
-            var rejected = false
-            var hostGone = false
-            var helloSentAt = 0L
-            val helloId = ids.incrementAndGet()
+            var ok: Dial.Ok? = null
+            var rejected: String? = null
+            val failed: List<Dial.No>
             try {
-                for (ev in events) {
-                    when (ev) {
-                        SockEv.Opened -> {
-                            helloSentAt = System.nanoTime()
-                            val hello = buildJsonObject {
-                                put("id", helloId); put("type", "hello"); put("token", p.token); put("protocol", Constants.PROTOCOL_VERSION)
-                                putJsonObject("lastSeq") { lastSeq().forEach { (k, v) -> put(k, v) } }
-                            }
-                            ws.send(hello.toString())
-                        }
-                        is SockEv.Text -> {
-                            val f = runCatching { parseFrame(ev.text) }.getOrNull() ?: continue
-                            if (f is Inbound.Reply && f.replyTo == helloId) {
-                                if (f.ok) {
-                                    failures = 0
-                                    backoff.reset()
-                                    _status.value = Conn.Online(((System.nanoTime() - helloSentAt) / 1_000_000).toInt())
-                                    runCatching { f.decode(HelloOk.serializer()) }.getOrNull()?.let { _hellos.emit(Tagged(gen, it)) }
-                                } else if (f.error?.code == "unauthorized") {
-                                    rejected = true
-                                    _status.value = Conn.Rejected(f.error.message)
-                                }
-                                continue
-                            }
-                            if (f is Inbound.Reply) waiting.remove(f.replyTo)?.complete(f)
-                            else _inbound.emit(Tagged(gen, f))
-                        }
-                        is SockEv.Closed -> {
-                            if (ev.code == Constants.CLOSE_UNAUTHORIZED) rejected = true
-                            hostGone = ev.hostGone
-                            break
-                        }
-                    }
+                failed = dial(p, lastSeq) { ok = it }
+                rejected = failed.firstOrNull { it.why == NoWay.Rejected }?.let { it.message ?: NOT_PAIRED }
+                ok?.let { o ->
+                    // A superseded loop must not take the place of the new one.
+                    if (!synchronized(this) { (gen == generation).also { if (it) link = o.link } }) return
+                    rejected = null
+                    failures = 0
+                    goneSince = null
+                    backoff.reset()
+                    lastRoute = o.route
+                    _status.value = Conn.Online(o.latencyMs, o.route)
+                    runCatching { o.hello.decode(HelloOk.serializer()) }.getOrNull()?.let { _hellos.emit(Tagged(gen, it)) }
+                    if (pump(o.link, gen) == Constants.CLOSE_UNAUTHORIZED) rejected = NOT_PAIRED
                 }
             } finally {
                 // A superseded loop may finish after the new one started: only clean up what is still ours.
                 synchronized(this) {
-                    if (socket === ws) socket = null
+                    if (link === ok?.link) link = null
                     if (gen == generation) failAll("offline")
                 }
-                ws.cancel()
+                ok?.link?.close()
             }
-            if (rejected) {
-                if (_status.value !is Conn.Rejected) _status.value = Conn.Rejected("This phone is not paired with this computer.")
-                return
-            }
+            rejected?.let { _status.value = Conn.Rejected(it); return }
             failures++
             val now = System.currentTimeMillis()
-            val prev = _status.value as? Conn.Unreachable
+            // "Scan again" is only right when no way is left: the tunnel's address is gone and there is no relay, or it refuses our key.
+            val offline = failed.any { it.why == NoWay.ComputerOffline }
+            val gone = failed.isNotEmpty() && failed.all { it.why == NoWay.AddressGone }
             // networkUp() asks Android; some builds throw during a network switch — treat that as "unknown, assume up".
-            val up = hostGone && runCatching { networkUp() }.getOrDefault(true)
+            val up = gone && runCatching { networkUp() }.getOrDefault(true)
             goneSince = if (up) goneSince ?: now else null
             _status.value = Conn.Unreachable(
-                since = prev?.since ?: now,
+                since = (_status.value as? Conn.Unreachable)?.since ?: now,
                 asleepLikely = failures >= Constants.ASLEEP_AFTER_FAILURES,
                 addressGone = goneSince?.let { now - it >= addressGoneAfterMs } ?: false,
+                offline = offline,
             )
             delay(backoff.next())
         }
     }
+
+    /** Hand on everything the computer sends until the link ends; returns its close code. */
+    private suspend fun pump(l: Link<String>, gen: Long): Int {
+        for (ev in l.events) when (ev) {
+            is LinkEv.Closed -> return ev.code
+            is LinkEv.Data -> {
+                val f = runCatching { parseFrame(ev.value) }.getOrNull() ?: continue
+                if (f is Inbound.Reply) waiting.remove(f.replyTo)?.complete(f) else _inbound.emit(Tagged(gen, f))
+            }
+        }
+        return 0
+    }
+
+    private companion object { const val NOT_PAIRED = "This phone is not paired with this computer." }
 
     @Suppress("unused") private val json = RcJson
 }

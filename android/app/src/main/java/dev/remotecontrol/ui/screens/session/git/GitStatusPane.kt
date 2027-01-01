@@ -64,12 +64,12 @@ fun GitStatusPane(sessionId: String, st: RepoStatus, agent: String, source: GitS
         LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
             if (st.files.isEmpty()) item { EmptyState("Nothing to commit — the working tree is clean.") }
             if (staged.isNotEmpty()) item {
-                Section("Staged · ${staged.size}", "Unstage all") { actions.run { source.unstage(emptyList()) } }
-                Group { staged.forEachIndexed { i, f -> FileRow(f, i > 0, { onOpenDiff(f.path) }) { actions.run { source.unstage(listOf(f.path)) } } } }
+                Section("Staged · ${staged.size}", "Unstage all") { actions.run("Couldn't unstage") { source.unstage(emptyList()) } }
+                Group { staged.forEachIndexed { i, f -> FileRow(f, i > 0, { onOpenDiff(f.path) }) { actions.run("Couldn't unstage") { source.unstage(listOf(f.path)) } } } }
             }
             if (work.isNotEmpty()) item {
-                Section("Changes · ${work.size}", "Stage all") { actions.run { source.stage(emptyList()) } }
-                Group { work.forEachIndexed { i, f -> FileRow(f, i > 0, { onOpenDiff(f.path) }) { actions.run { source.stage(listOf(f.path)) } } } }
+                Section("Changes · ${work.size}", "Stage all") { actions.run("Couldn't stage") { source.stage(emptyList()) } }
+                Group { work.forEachIndexed { i, f -> FileRow(f, i > 0, { onOpenDiff(f.path) }) { actions.run("Couldn't stage") { source.stage(listOf(f.path)) } } } }
             }
         }
         if (staged.isEmpty() && work.isEmpty() && !st.hasCommits) return@Column
@@ -84,8 +84,8 @@ fun GitStatusPane(sessionId: String, st: RepoStatus, agent: String, source: GitS
                     scope.launch {
                         try { message = source.suggest() } catch (e: RcException) {
                             if (e.code == "unsupported") canSuggest = false
-                            Store.errors.value = e.message
-                        } catch (e: Exception) { Store.errors.value = e.message }
+                            Store.fail("Couldn't write the message", e)
+                        } catch (e: Exception) { Store.fail("Couldn't write the message", e) }
                         suggesting = false
                     }
                 }
@@ -108,7 +108,7 @@ fun GitStatusPane(sessionId: String, st: RepoStatus, agent: String, source: GitS
         ActionBar {
             fun commit(push: Boolean) {
                 val m = message; val a = amend
-                actions.run { source.commit(m, a, push); message = ""; amend = false }
+                actions.run("Couldn't commit") { source.commit(m, a, push); message = ""; amend = false }
             }
             RcButton("Commit", if (st.hasRemote && !st.detached) ButtonKind.Ghost else ButtonKind.Primary, Modifier.weight(1f), enabled = canCommit) { commit(false) }
             if (st.hasRemote && !st.detached) RcButton("Commit & push", ButtonKind.Primary, Modifier.weight(1.3f), enabled = canCommit, icon = R.drawable.ic_push) { commit(true) }

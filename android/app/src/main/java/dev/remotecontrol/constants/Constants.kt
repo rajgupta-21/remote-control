@@ -17,6 +17,13 @@ object Constants {
     const val ADDRESS_GONE_AFTER_MS = 30_000L // tunnel host stopped resolving / Cloudflare 530 for this long → "address changed"
     const val HTTP_TUNNEL_GONE = 530
     const val ACTION_CONNECT_WAIT_MS = 8_000L
+    const val NEXT_ROUTE_AFTER_MS = 2_000L // a route that is silent this long gets company from the next one; the first to answer wins
+    const val HELLO_TIMEOUT_MS = 15_000L
+
+    // relay (relay/src/index.ts)
+    const val CLOSE_NO_COMPUTER = 4404
+    const val RELAY_POLL_TIMEOUT_MS = 35_000L // the relay holds a waiting request for 20 s
+    const val RELAY_SILENT_MS = 45_000L // no word from the computer for two pings: the link is dead
 
     // pairing (daemon: PairPayload)
     const val PAIR_VERSION = 2

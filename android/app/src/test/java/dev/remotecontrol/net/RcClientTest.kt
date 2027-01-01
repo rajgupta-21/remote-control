@@ -15,7 +15,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
-import okhttp3.OkHttpClient
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -63,7 +62,7 @@ class RcClientTest {
 
     private fun pairing() = Pairing("ws://${server.hostName}:${server.port}/v1", token, "Mac", "m")
     private fun client(addressGoneAfterMs: Long = 30_000, backoffMs: Long = 50, networkUp: () -> Boolean = { true }) =
-        RcClient(scope, OkHttpClient(), Backoff(base = backoffMs, max = maxOf(200, backoffMs), jitter = 0.0), addressGoneAfterMs, networkUp)
+        RcClient(scope, testHttp(), Backoff(base = backoffMs, max = maxOf(200, backoffMs), jitter = 0.0), addressGoneAfterMs, networkUp)
 
     @Test fun anAddressOkHttpRejectsCountsAsAFailedAttemptNotADeadLoop() = runBlocking {
         val c = client()
@@ -117,7 +116,7 @@ class RcClientTest {
         Thread.sleep(300) // let the first socket close and the loop start its long backoff
         c.networkChanged()
         val hello2 = second.received.poll(3, TimeUnit.SECONDS)
-        assertTrue("reconnected within 3 s", hello2 != null)
+        assertTrue("reconnected within 3 s; now ${c.status.value}, ${server.requestCount} requests reached the server", hello2 != null)
         c.close()
     }
 

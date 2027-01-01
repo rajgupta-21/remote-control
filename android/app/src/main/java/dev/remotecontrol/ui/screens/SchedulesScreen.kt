@@ -1,5 +1,7 @@
 package dev.remotecontrol.ui.screens
 
+import dev.remotecontrol.net.reasonOf
+import dev.remotecontrol.net.errorText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,10 +15,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
+import dev.remotecontrol.ui.components.SkeletonRows
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -118,7 +122,6 @@ class RequestSchedules(
 
 val StoreSchedules: SchedulesSource by lazy { RequestSchedules(Store.scheduleRuns) { t, b, ms -> Store.request(t, b, ms) } }
 
-private fun Throwable.plain() = message?.takeIf { it.isNotBlank() } ?: "Something went wrong"
 
 /**
  * Sessions → Schedules: every schedule with its switch, rule, next run and last result; Pause all; Run now;
@@ -144,7 +147,7 @@ fun SchedulesPane(
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(attempt, reload) {
-        try { data = source.list(); error = null } catch (e: CancellationException) { throw e } catch (e: Exception) { if (data == null) error = e.plain() else Store.errors.value = e.plain() }
+        try { data = source.list(); error = null } catch (e: CancellationException) { throw e } catch (e: Exception) { if (data == null) error = reasonOf(e) else Store.fail("Couldn't refresh the schedules", e) }
     }
     LaunchedEffect(source) {
         source.runs.collect { r ->
@@ -167,12 +170,9 @@ fun SchedulesPane(
     val zone = zoneOf(d?.timeZone)
     when {
         error != null -> ErrorState("Couldn't load schedules", error!!, Modifier.testTag("schedules-error"), icon = R.drawable.ic_clock, primary = ErrorAction("Try again", ::retry))
-        d == null -> Row(Modifier.fillMaxWidth().padding(Rc.gutter).testTag("schedules-loading"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            CircularProgressIndicator(Modifier.size(18.dp), color = Rc.accentHi, strokeWidth = 2.dp)
-            Text("Loading schedules…", style = RcType.body13.copy(color = Rc.soft))
-        }
+        d == null -> SkeletonRows(Modifier.padding(top = 6.dp).testTag("schedules-loading"))
         else -> LazyColumn(Modifier.fillMaxSize().testTag("schedules-list")) {
-            item { Column {
+            if (d.schedules.isNotEmpty() || d.paused) item { Column {
                 Group(Modifier.padding(top = 6.dp)) {
                     GroupItem(
                         "Pause all schedules", subtitle = if (d.paused) "Nothing starts until you turn this off" else "Times are in ${zoneLabel(d.timeZone)} (your computer)",
@@ -181,13 +181,13 @@ fun SchedulesPane(
                             Box(Modifier.testTag("pause-all")) {
                                 RcSwitch(d.paused) { on ->
                                     data = d.copy(paused = on)
-                                    scope.launch { try { source.setPaused(on) } catch (e: CancellationException) { throw e } catch (e: Exception) { data = data?.copy(paused = !on); Store.errors.value = e.plain() } }
+                                    scope.launch { try { source.setPaused(on) } catch (e: CancellationException) { throw e } catch (e: Exception) { data = data?.copy(paused = !on); Store.fail(if (on) "Couldn't pause the schedules" else "Couldn't resume the schedules", e) } }
                                 }
                             }
                         },
                     )
                 }
-                Row(Modifier.fillMaxWidth().padding(horizontal = Rc.gutter).padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (d.schedules.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(horizontal = Rc.gutter).padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     RcButton("New schedule", modifier = Modifier.weight(1f).testTag("new-schedule"), icon = R.drawable.ic_plus) {
                         editing = newSchedule("", defaultTool(clis, null)?.id ?: clis.firstOrNull()?.id.orEmpty())
                     }
@@ -195,31 +195,29 @@ fun SchedulesPane(
                 }
             } }
             if (d.schedules.isEmpty()) item {
-                Column(Modifier.fillMaxWidth().padding(Rc.gutter).testTag("schedules-empty"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("No schedules yet", style = RcType.sheet16)
-                    Text("A schedule runs an agent prompt at set times or when something changes, like a new commit or failing tests. Each run shows up as a normal session.",
-                        style = RcType.body13.copy(color = Rc.soft))
-                    RcButton("Create a schedule", modifier = Modifier.testTag("create-first")) {
-                        editing = newSchedule("", defaultTool(clis, null)?.id ?: clis.firstOrNull()?.id.orEmpty())
-                    }
-                }
+                ErrorState(
+                    "No schedules yet", "A schedule runs an agent prompt at set times or when something changes, like a new commit or failing tests. Each run shows up as a normal session.",
+                    Modifier.testTag("schedules-empty"), icon = R.drawable.ic_clock,
+                    primary = ErrorAction("New schedule") { editing = newSchedule("", defaultTool(clis, null)?.id ?: clis.firstOrNull()?.id.orEmpty()) },
+                    secondary = ErrorAction("All runs") { runsOf = null to "All runs" },
+                )
             } else {
                 item { SectionTitle("Schedules") }
-                items(d.schedules, key = { it.id ?: it.name }) { s ->
+                itemsIndexed(d.schedules, key = { _, it -> it.id ?: it.name }) { i, s ->
                     ScheduleCard(
-                        s, paused = d.paused, nextText = formatWhen(s.nextRunAt, zone), tunnelUrl = tunnelUrl,
+                        s, first = i == 0, paused = d.paused, nextText = formatWhen(s.nextRunAt, zone), tunnelUrl = tunnelUrl,
                         onToggle = { on ->
                             val id = s.id ?: return@ScheduleCard
                             replace(s.copy(enabled = on))
                             scope.launch {
-                                try { replace(source.setEnabled(id, on)) } catch (e: CancellationException) { throw e } catch (e: Exception) { replace(s); Store.errors.value = e.plain() }
+                                try { replace(source.setEnabled(id, on)) } catch (e: CancellationException) { throw e } catch (e: Exception) { replace(s); Store.fail(if (on) "Couldn't turn the schedule on" else "Couldn't turn the schedule off", e) }
                             }
                         },
                         onRunNow = {
                             val id = s.id ?: return@ScheduleCard
                             scope.launch {
                                 try { val r = source.runNow(id); data = data?.let { x -> x.copy(schedules = x.schedules.withRun(r)) } }
-                                catch (e: CancellationException) { throw e } catch (e: Exception) { Store.errors.value = e.plain() }
+                                catch (e: CancellationException) { throw e } catch (e: Exception) { Store.fail("Couldn't start the run", e) }
                             }
                         },
                         onRuns = { runsOf = s.id to s.name },
@@ -265,9 +263,9 @@ internal fun RunStateChip(state: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun ScheduleCard(s: Schedule, paused: Boolean, nextText: String?, tunnelUrl: String?, onToggle: (Boolean) -> Unit, onRunNow: () -> Unit, onRuns: () -> Unit, onEdit: () -> Unit) {
+private fun ScheduleCard(s: Schedule, first: Boolean, paused: Boolean, nextText: String?, tunnelUrl: String?, onToggle: (Boolean) -> Unit, onRunNow: () -> Unit, onRuns: () -> Unit, onEdit: () -> Unit) {
     val id = s.id.orEmpty()
-    Group(Modifier.padding(bottom = 10.dp).testTag("schedule-$id")) {
+    Group(Modifier.padding(top = if (first) 0.dp else 10.dp).testTag("schedule-$id")) {
         Column(Modifier.padding(horizontal = Rc.itemPadH, vertical = Rc.itemPadV), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -289,9 +287,9 @@ private fun ScheduleCard(s: Schedule, paused: Boolean, nextText: String?, tunnel
             }
             if (s.rule.kind == dev.remotecontrol.model.RuleKind.WEBHOOK) WebhookInfo(dev.remotecontrol.state.hookUrl(tunnelUrl, s.id), s.rule.secret, compact = true)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Chip("Run now", Modifier.testTag("run-now-$id"), icon = R.drawable.ic_play, onClick = onRunNow)
-                Chip("Runs", Modifier.testTag("runs-$id"), icon = R.drawable.ic_history, onClick = onRuns)
-                Chip("Edit", Modifier.testTag("edit-$id"), icon = R.drawable.ic_edit, onClick = onEdit)
+                Chip("Run now", Modifier.testTag("run-now-$id"), onCard = true, icon = R.drawable.ic_play, onClick = onRunNow)
+                Chip("Runs", Modifier.testTag("runs-$id"), onCard = true, icon = R.drawable.ic_history, onClick = onRuns)
+                Chip("Edit", Modifier.testTag("edit-$id"), onCard = true, icon = R.drawable.ic_edit, onClick = onEdit)
             }
         }
     }
@@ -307,7 +305,7 @@ private fun MorningReportCard(report: MorningReport, source: SchedulesSource, on
         onChanged(MorningReport(enabled, time))
         scope.launch {
             try { onChanged(source.setReport(enabled, time)); problem = null }
-            catch (e: CancellationException) { throw e } catch (e: Exception) { onChanged(before); problem = e.plain() }
+            catch (e: CancellationException) { throw e } catch (e: Exception) { onChanged(before); problem = errorText("Couldn't save the report setting", e) }
         }
     }
     Column {
@@ -324,7 +322,7 @@ private fun MorningReportCard(report: MorningReport, source: SchedulesSource, on
                 if (parsed == null) problem = "Use a time like 08:00." else send(report.enabled, hm(parsed.first, parsed.second))
             }
             Spacer(Modifier.weight(1f))
-            Chip("View last report", Modifier.testTag("report-view"), onClick = onView)
+            Chip("View last report", Modifier.testTag("report-view"), onCard = true, onClick = onView)
         }
         problem?.let { Text(it, style = RcType.small11_5.copy(color = Rc.coral), modifier = Modifier.padding(horizontal = Rc.itemPadH).padding(bottom = 10.dp)) }
     }
@@ -339,7 +337,7 @@ private fun ReportSheet(zone: java.time.ZoneId, source: SchedulesSource, onDismi
     var error by remember { mutableStateOf<String?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
     LaunchedEffect(attempt) {
-        try { report = source.latestReport(); error = null } catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.plain() }
+        try { report = source.latestReport(); error = null } catch (e: CancellationException) { throw e } catch (e: Exception) { error = reasonOf(e) }
         loaded = true
     }
     RcSheet(onDismiss = onDismiss, title = "Morning report") {

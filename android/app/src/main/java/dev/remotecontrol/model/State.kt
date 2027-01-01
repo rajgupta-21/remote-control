@@ -9,11 +9,15 @@ data class AppState(
     val saved: List<SavedSession> = emptyList(),
 )
 
+/** The ways to a computer. The phone uses whichever answers first. */
+enum class Route { Tunnel, Relay, RelayHttps }
+
 sealed interface Conn {
     data object Unpaired : Conn
     data object Connecting : Conn
-    data class Online(val latencyMs: Int?) : Conn
-    data class Unreachable(val since: Long, val asleepLikely: Boolean, val addressGone: Boolean = false) : Conn
+    data class Online(val latencyMs: Int?, val via: Route = Route.Tunnel) : Conn
+    /** [offline]: the relay answered, and the computer isn't connected to it (asleep, or without internet). */
+    data class Unreachable(val since: Long, val asleepLikely: Boolean, val addressGone: Boolean = false, val offline: Boolean = false) : Conn
     data class Rejected(val message: String) : Conn
 }
 

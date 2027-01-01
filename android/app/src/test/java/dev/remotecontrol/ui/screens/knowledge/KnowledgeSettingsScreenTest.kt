@@ -95,7 +95,7 @@ class KnowledgeSettingsScreenTest {
         show(src)
         waitForTag("kset-vault")
         rule.onNodeWithTag("kset-vault").performScrollTo().performClick()
-        waitForText("Vault path must be inside your home folder")
+        waitForText("Couldn't save that. Vault path must be inside your home folder.")
         rule.onNodeWithTag("kset-vault-path").assertDoesNotExist() // switched back off
     }
 

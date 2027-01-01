@@ -50,7 +50,7 @@ fun RcButton(
     val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val view = androidx.compose.ui.platform.LocalView.current
     Row(
-        modifier.pressScale(press).heightIn(min = 40.dp).clip(RoundedCornerShape(Rc.controlRadius)).background(bg).alpha(if (enabled) 1f else 0.45f)
+        modifier.pressScale(press).heightIn(min = 40.dp).alpha(if (enabled) 1f else 0.45f).clip(RoundedCornerShape(Rc.controlRadius)).background(bg) // alpha first: it only fades what comes after it
             .clickable(press, androidx.compose.material3.ripple(), enabled = enabled) { if (kind == ButtonKind.Danger) Haptics.reject(view) else Haptics.confirm(view); onClick() }.padding(vertical = 10.dp, horizontal = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
@@ -67,11 +67,13 @@ fun Chip(
     @androidx.annotation.DrawableRes icon: Int? = null,
     selected: Boolean = false,
     dropdown: Boolean = false,
+    /** On a card, which has a chip's own colour: one step lighter, or the chip can't be seen and its text looks misplaced. */
+    onCard: Boolean = false,
     onClick: (() -> Unit)? = null,
 ) {
     val fg = if (selected) Rc.accentHi else Rc.soft
     Row(
-        modifier.clip(RoundedCornerShape(999.dp)).background(if (selected) Rc.accentWash else Rc.raised)
+        modifier.clip(RoundedCornerShape(999.dp)).background(if (selected) Rc.accentWash else if (onCard) Rc.raised2 else Rc.raised)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = 9.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -93,7 +95,7 @@ fun Segmented(options: List<String>, selected: Int, modifier: Modifier = Modifie
             options.forEachIndexed { i, o ->
                 val on = i == selected
                 Box(
-                    Modifier.widthIn(min = cell).clip(RoundedCornerShape(8.dp)).background(if (on) Rc.raised2 else Rc.sunken)
+                    Modifier.widthIn(min = cell).clip(RoundedCornerShape(8.dp)).background(if (on) Rc.chosen else Rc.sunken)
                         .clickable { if (i != selected) Haptics.tick(view); onSelect(i) }.padding(vertical = 6.dp, horizontal = 10.dp),
                     contentAlignment = Alignment.Center,
                 ) { Text(o, style = RcType.small11_5.copy(color = if (on) Rc.text else Rc.soft, fontWeight = androidx.compose.ui.text.font.FontWeight(if (on) 500 else 400)), maxLines = 1, softWrap = false) }

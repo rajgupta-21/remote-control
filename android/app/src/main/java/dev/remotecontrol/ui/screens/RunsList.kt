@@ -1,5 +1,7 @@
 package dev.remotecontrol.ui.screens
 
+import dev.remotecontrol.net.plainText
+import dev.remotecontrol.net.reasonOf
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -48,7 +50,7 @@ fun RunsSheet(title: String, scheduleId: String?, zone: ZoneId, source: Schedule
     var attempt by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(attempt) {
-        try { runs = source.listRuns(scheduleId); error = null } catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.message ?: "Something went wrong" }
+        try { runs = source.listRuns(scheduleId); error = null } catch (e: CancellationException) { throw e } catch (e: Exception) { error = reasonOf(e) }
     }
     LaunchedEffect(source, scheduleId) { source.runs.collect { r -> runs = runs?.withRun(r, scheduleId) } }
     RcSheet(onDismiss = onDismiss, title = title) {
@@ -61,7 +63,7 @@ fun RunsSheet(title: String, scheduleId: String?, zone: ZoneId, source: Schedule
                 list.forEachIndexed { i, r ->
                     RunRow(r, zone, showName = scheduleId == null, divider = i > 0, onOpenSession = onOpenSession, onStop = {
                         scope.launch {
-                            try { source.cancelRun(r.id) } catch (e: CancellationException) { throw e } catch (e: Exception) { Store.errors.value = e.message ?: "Couldn't stop the run" }
+                            try { source.cancelRun(r.id) } catch (e: CancellationException) { throw e } catch (e: Exception) { Store.fail("Couldn't stop the run", e) }
                         }
                     })
                 }
@@ -102,7 +104,7 @@ internal fun RunRow(r: ScheduleRun, zone: ZoneId, showName: Boolean, divider: Bo
             if (r.sessionId != null) "Open session" else null,
         )
         if (facts.isNotEmpty()) Text(facts.joinToString(" · "), style = RcType.small11_5.copy(color = Rc.faint))
-        r.message?.takeIf { it.isNotBlank() }?.let {
+        r.message?.takeIf { it.isNotBlank() }?.let { if (r.state == "failed") plainText(it) else it }?.let {
             Text(it, style = RcType.small11_5.copy(color = if (r.state == "failed" || r.state == "needs_you") Rc.coral else Rc.soft), maxLines = 3, modifier = Modifier.testTag("run-message-${r.id}"))
         }
         if (r.state != "running" && r.steps.isNotEmpty()) r.steps.lastOrNull { !it.summary.isNullOrBlank() }?.summary?.let {

@@ -1,5 +1,6 @@
 package dev.remotecontrol.ui.screens
 
+import dev.remotecontrol.net.errorText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -243,7 +244,7 @@ fun ScheduleEditSheet(
         scope.launch {
             try { onSaved(source.save(s)) }
             catch (e: CancellationException) { throw e }
-            catch (e: Exception) { problem = e.message ?: "Couldn't save the schedule" }
+            catch (e: Exception) { problem = errorText("Couldn't save the schedule", e) }
             finally { busy = false }
         }
     }
@@ -255,7 +256,7 @@ fun ScheduleEditSheet(
         scope.launch {
             try { val saved = source.save(s); secret = saved.rule.secret; confirmRotate = false; problem = null; onChanged(saved) }
             catch (e: CancellationException) { throw e }
-            catch (e: Exception) { confirmRotate = false; problem = e.message ?: "Couldn't make a new secret" }
+            catch (e: Exception) { confirmRotate = false; problem = errorText("Couldn't make a new secret", e) }
             finally { busy = false }
         }
     }
@@ -278,7 +279,7 @@ fun ScheduleEditSheet(
             scope.launch {
                 try { source.delete(id); confirmDelete = false; onDeleted(id) }
                 catch (e: CancellationException) { throw e }
-                catch (e: Exception) { confirmDelete = false; problem = e.message ?: "Couldn't delete the schedule" }
+                catch (e: Exception) { confirmDelete = false; problem = errorText("Couldn't delete the schedule", e) }
                 finally { busy = false }
             }
         }

@@ -95,7 +95,7 @@ class UpdateSheetTest {
         var calls = 0
         show(check = { calls++; throw RcException("unsupported", "rc does not run from a git checkout") })
         rule.onNodeWithText("Couldn't check for updates", useUnmergedTree = true).assertIsDisplayed()
-        rule.onNodeWithText("rc does not run from a git checkout", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("rc does not run from a git checkout.", useUnmergedTree = true).assertIsDisplayed()
         rule.onNodeWithText("Try again", useUnmergedTree = true).performClick()
         rule.waitUntil(3_000) { calls == 2 }
     }
@@ -104,7 +104,7 @@ class UpdateSheetTest {
         show(apply = { throw RcException("conflict", "rc is already up to date") })
         rule.onNodeWithTag("update-now", useUnmergedTree = true).performClick()
         rule.onNodeWithText("Couldn't start the update", useUnmergedTree = true).assertIsDisplayed()
-        rule.onNodeWithText("rc is already up to date", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("rc is already up to date.", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test fun updatingShowsLiveSteps() {
@@ -121,7 +121,7 @@ class UpdateSheetTest {
     @Test fun failedShowsTheMessageAndTheRollback() {
         show(runs = MutableStateFlow(runOf(p("fetch"), p("pull"), p("typecheck"), p("rollback"), p("rollback", ok = true), p("done", ok = false, message = "typecheck failed: src/x.ts(4,2)"))))
         rule.onNodeWithText("The update didn't finish", useUnmergedTree = true).assertIsDisplayed()
-        rule.onNodeWithText("typecheck failed: src/x.ts(4,2)", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("Failed at: Checking the new code. Something went wrong. Try again in a moment.", useUnmergedTree = true).assertIsDisplayed()
         rule.onNodeWithText("rc went back to the version it had before, so nothing changed.", useUnmergedTree = true).assertIsDisplayed()
         rule.onNodeWithTag("step-typecheck-failed", useUnmergedTree = true).assertExists()
     }

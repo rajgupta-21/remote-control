@@ -106,7 +106,11 @@ fun DetailScreen(
     }
 }
 
-private fun errorOf(e: Throwable) { Store.errors.value = e.message ?: "Something went wrong" }
+/** What each button on this page is called when it fails. */
+private val FAILED = mapOf(
+    "connect" to "Couldn't connect to the container", "conn" to "Couldn't copy the connection string", "pull" to "Couldn't pull the newer image",
+    "stop" to "Couldn't stop the container", "start" to "Couldn't start the container", "restart" to "Couldn't restart the container", "shell" to "Couldn't open a shell",
+)
 
 @Composable
 private fun ContainerDetail(state: AppState, containerId: String, onBack: () -> Unit, onOpenTerminal: (String) -> Unit, source: ContainersSource) {
@@ -124,12 +128,12 @@ private fun ContainerDetail(state: AppState, containerId: String, onBack: () -> 
     suspend fun reload() {
         try { info = source.inspect(containerId); gone = null }
         catch (e: kotlinx.coroutines.CancellationException) { throw e }
-        catch (e: dev.remotecontrol.net.RcException) { if (e.code == "not_found") gone = "This container no longer exists." else errorOf(e) }
-        catch (e: Exception) { errorOf(e) }
+        catch (e: dev.remotecontrol.net.RcException) { if (e.code == "not_found") gone = "This container no longer exists." else Store.fail("Couldn't load the container", e) }
+        catch (e: Exception) { Store.fail("Couldn't load the container", e) }
     }
     fun act(key: String, block: suspend () -> Unit) = scope.launch {
         busy = key
-        try { block() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { errorOf(e) } finally { busy = null }
+        try { block() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { Store.fail(FAILED.getValue(key), e) } finally { busy = null }
     }
     // Its state (running, restarting, …) changes on its own: re-read it every 5 s while the screen shows.
     PollWhileVisible(containerId, 5_000) { reload() }
@@ -214,7 +218,7 @@ private fun DetailsSection(open: Boolean, onOpen: (Boolean) -> Unit, info: Conta
                 KvRow(e.name, if (e.masked && shown == null) "••••••••" else shown.orEmpty(), labelMono = true, trailing = if (e.masked) { {
                     IconBtn(R.drawable.ic_eye, if (revealed.containsKey(e.name)) "Hide ${e.name}" else "Show ${e.name}", {
                         if (revealed.containsKey(e.name)) revealed.remove(e.name)
-                        else scope.launch { runCatching { source.reveal(containerId, e.name) }.onSuccess { revealed[e.name] = it }.onFailure { errorOf(it) } }
+                        else scope.launch { runCatching { source.reveal(containerId, e.name) }.onSuccess { revealed[e.name] = it }.onFailure { Store.fail("Couldn't show the value", it) } }
                     }, tint = Rc.faint)
                 } } else null)
             }
@@ -261,7 +265,7 @@ private fun ProjectDetail(state: AppState, project: String, onBack: () -> Unit, 
     val services = list?.let { servicesOf(project, it.containers) }.orEmpty()
     fun run(action: String) = scope.launch {
         busy = true
-        try { jobId = source.composeAction(project, action) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { errorOf(e) } finally { busy = false }
+        try { jobId = source.composeAction(project, action) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { Store.fail("Couldn't ${when (action) { "up" -> "start the project"; "down" -> "stop the project"; "pull" -> "pull the project's images"; else -> "restart the project" }}", e) } finally { busy = false }
     }
     val stillBusy = busy || job?.running == true
 
@@ -290,7 +294,7 @@ private fun ProjectDetail(state: AppState, project: String, onBack: () -> Unit, 
             else Group(Modifier.testTag("services")) {
                 services.forEachIndexed { i, c ->
                     ContainerRow(c.copy(name = c.service ?: c.name), divider = i > 0, showProject = false, onOpen = { onOpenContainer(c.id) },
-                        onStart = { scope.launch { runCatching { source.action(c.id, "start") }.onFailure { errorOf(it) } } })
+                        onStart = { scope.launch { runCatching { source.action(c.id, "start") }.onFailure { Store.fail("Couldn't start the container", it) } } })
                 }
             }
         }
@@ -352,7 +356,7 @@ fun RemoveDialog(info: ContainerInfo, source: ContainersSource, onDismiss: () ->
                         val r = source.remove(info.id, info.name, deleteData)
                         if (r.volumesKept.isNotEmpty()) Store.errors.value = "Removed. Kept " + r.volumesKept.joinToString { "${it.name} (${it.reason})" }
                         onRemoved()
-                    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { errorOf(e) } finally { working = false }
+                    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { Store.fail("Couldn't remove it", e) } finally { working = false }
                 }
             }, enabled = !working, modifier = Modifier.testTag("confirm-remove")) { Text(if (working) "Removing…" else "Remove", style = RcType.label13.copy(color = Rc.coral)) }
         },

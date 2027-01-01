@@ -1,5 +1,6 @@
 package dev.remotecontrol.ui.screens.knowledge
 
+import dev.remotecontrol.net.errorText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -147,11 +148,11 @@ fun NoteScreen(
         if (!writtenNote) return@LaunchedEffect
         try { doc = source.readNote(note.id); docFailed = false } catch (e: CancellationException) { throw e } catch (e: Exception) { docFailed = true }
     }
-    fun run(action: suspend () -> Unit) {
+    fun run(failed: String, action: suspend () -> Unit) {
         if (busy) return
         busy = true; failure = null
         scope.launch {
-            try { action() } catch (e: CancellationException) { throw e } catch (e: Exception) { failure = e.message ?: "Something went wrong" }
+            try { action() } catch (e: CancellationException) { throw e } catch (e: Exception) { failure = errorText(failed, e) }
             busy = false
         }
     }
@@ -164,7 +165,7 @@ fun NoteScreen(
                 // a topic, or a decision with no project, needs one: the scope's, else the user picks
                 val needsProject = note.type == KType.TOPIC || (note.type == KType.DECISION && note.project == null)
                 if (needsProject && scopeProject == null) sheet = a
-                else run { onChanged(source.keepNote(note.id, if (needsProject) scopeProject else null)) }
+                else run("Couldn't keep the note") { onChanged(source.keepNote(note.id, if (needsProject) scopeProject else null)) }
             }
         }
     }
@@ -250,7 +251,7 @@ fun NoteScreen(
     when (sheet) {
         NoteAction.Rename -> RenameSheet(note.label, onDismiss = { sheet = null }) { title ->
             sheet = null
-            run {
+            run("Couldn't rename the note") {
                 val r = source.renameNote(note.id, title)
                 val text = when (r.relinked) { 0 -> "Renamed."; 1 -> "Renamed. 1 link in another note now points here."; else -> "Renamed. ${r.relinked} links in other notes now point here." }
                 status = r.id to text
@@ -261,14 +262,14 @@ fun NoteScreen(
             { sheet = null }, title = "Delete note?",
             actions = {
                 RcButton("Cancel", ButtonKind.Ghost, Modifier.weight(1f).testTag("note-delete-cancel")) { sheet = null }
-                RcButton("Delete", ButtonKind.Danger, Modifier.weight(1f).testTag("note-delete-confirm")) { sheet = null; run { source.deleteNote(note.id); onChanged(null) } }
+                RcButton("Delete", ButtonKind.Danger, Modifier.weight(1f).testTag("note-delete-confirm")) { sheet = null; run("Couldn't delete the note") { source.deleteNote(note.id); onChanged(null) } }
             },
         ) { Text("Delete “${note.label}”? It moves to the trash folder.", style = RcType.body13.copy(color = Rc.soft), modifier = Modifier.testTag("note-delete-text")) }
         NoteAction.KeepAsMine -> RcSheet({ sheet = null }, title = "Keep in which project?") {
             val names = (projects.map { it.name } + projectsIn(g)).distinct().sortedBy { it.lowercase() }
             if (names.isEmpty()) Text("No projects yet. Make a personal project from the scope menu first.", style = RcType.body13.copy(color = Rc.faint))
             names.forEachIndexed { i, name ->
-                GroupItem(name, divider = i > 0, onClick = { sheet = null; run { onChanged(source.keepNote(note.id, name)) } }, modifier = Modifier.testTag("note-keep-$name"))
+                GroupItem(name, divider = i > 0, onClick = { sheet = null; run("Couldn't keep the note") { onChanged(source.keepNote(note.id, name)) } }, modifier = Modifier.testTag("note-keep-$name"))
             }
         }
         else -> {}

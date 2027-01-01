@@ -62,11 +62,10 @@ fun TurnSummaryCard(t: Item.TurnSummary, onReviewChanges: () -> Unit) {
     val headline = turnHeadline(t.stopReason)
     val opens = t.files.isNotEmpty()
     val details = buildAnnotatedString {
-        val sep = { withStyle(SpanStyle(color = Rc.faint)) { append("  ·  ") } }
+        val sep = { withStyle(SpanStyle(color = Rc.faint)) { append(" · ") } }
         withStyle(SpanStyle(color = if (opens) Rc.text else Rc.soft)) { append(filesLine(t)) }
         t.testsPassed?.let { ok -> sep(); withStyle(SpanStyle(color = if (ok) Rc.mint else Rc.coral)) { append(if (ok) "Tests passed" else "Tests failed") } }
         sep(); withStyle(SpanStyle(color = if (t.failedTools > 0) Rc.amber else Rc.faint)) { append(stepsLine(t)) }
-        costText(t.costUsd)?.let { sep(); withStyle(SpanStyle(color = Rc.faint)) { append(it) } }
     }
     Row(
         Modifier.fillMaxWidth().testTag("turn-summary").clip(shape).background(Rc.raised).border(1.dp, Rc.hair, shape)
@@ -78,7 +77,10 @@ fun TurnSummaryCard(t: Item.TurnSummary, onReviewChanges: () -> Unit) {
     ) {
         Box(Modifier.size(8.dp).clip(CircleShape).background(tone))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(headline, style = RcType.label13.copy(color = Rc.text, fontWeight = FontWeight(600)))
+            Row {
+                Text(headline, style = RcType.label13.copy(color = Rc.text, fontWeight = FontWeight(600)), modifier = Modifier.weight(1f))
+                costText(t.costUsd)?.let { Text(it, style = RcType.small11_5) }
+            }
             Text(details, style = RcType.small11_5)
         }
         if (opens) RcIcon(R.drawable.ic_chev, tint = Rc.faint, size = 18.dp)

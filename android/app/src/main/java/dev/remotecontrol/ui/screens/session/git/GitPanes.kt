@@ -73,14 +73,14 @@ fun GitHistoryPane(st: RepoStatus, source: GitSource, actions: GitActions, reloa
     var busy by remember { mutableStateOf(false) }
     LaunchedEffect(reload) {
         more = null
-        runCatching { source.log(null) }.onSuccess { commits.clear(); commits += it.commits; next = it.next }.onFailure { Store.errors.value = it.message }
+        runCatching { source.log(null) }.onSuccess { commits.clear(); commits += it.commits; next = it.next }.onFailure { Store.fail("Couldn't load the history", it) }
         loaded = true
     }
     LaunchedEffect(more) {
         val c = more ?: return@LaunchedEffect
         // pages are cut by position; a commit landing between loads can repeat one — keep the first copy
         runCatching { source.log(c) }.onSuccess { r -> val seen = commits.mapTo(HashSet()) { it.sha }; commits += r.commits.filter { it.sha !in seen }; next = r.next }
-            .onFailure { Store.errors.value = it.message; more = null }
+            .onFailure { Store.fail("Couldn't load more history", it); more = null }
     }
     val rows = remember(commits.size) { layoutGraph(commits) }
     val prBranch = st.branch?.takeIf { st.hasRemote && !st.detached && it !in DEFAULT_BRANCHES && (st.upstream == null || st.ahead > 0) }
@@ -97,8 +97,8 @@ fun GitHistoryPane(st: RepoStatus, source: GitSource, actions: GitActions, reloa
                     scope.launch {
                         try { onOpenUrl(source.createPr()) } catch (e: RcException) {
                             val u = e.compareUrl
-                            if (e.code == "unsupported" && u != null) onOpenUrl(u) else Store.errors.value = e.message
-                        } catch (e: Exception) { Store.errors.value = e.message }
+                            if (e.code == "unsupported" && u != null) onOpenUrl(u) else Store.fail("Couldn't create the pull request", e)
+                        } catch (e: Exception) { Store.fail("Couldn't create the pull request", e) }
                         busy = false
                     }
                 }
@@ -140,8 +140,8 @@ private fun CommitRow(c: LogCommit, row: GraphRow?, prev: GraphRow?, actions: Gi
         }
         DropdownMenu(menu, { menu = false }, containerColor = Rc.raised2) {
             DropdownMenuItem({ Text("Explain this commit", style = RcType.body13) }, { menu = false; onAsk("Explain commit ${c.sha.take(7)} (${c.subject}): ") })
-            DropdownMenuItem({ Text("Revert commit", style = RcType.body13) }, { menu = false; actions.run { source.revertCommit(c.sha) } })
-            DropdownMenuItem({ Text("Cherry-pick", style = RcType.body13) }, { menu = false; actions.run { source.cherryPick(c.sha) } })
+            DropdownMenuItem({ Text("Revert commit", style = RcType.body13) }, { menu = false; actions.run("Couldn't revert the commit") { source.revertCommit(c.sha) } })
+            DropdownMenuItem({ Text("Cherry-pick", style = RcType.body13) }, { menu = false; actions.run("Couldn't cherry-pick the commit") { source.cherryPick(c.sha) } })
             DropdownMenuItem({ Text("Copy sha", style = RcType.body13) }, { menu = false; clip.setText(AnnotatedString(c.sha)) })
         }
     }
@@ -165,7 +165,7 @@ private fun RefChip(r: String) {
 fun GitBranchesPane(source: GitSource, actions: GitActions, reload: Int, modifier: Modifier) {
     var data by remember { mutableStateOf<BranchesReply?>(null) }
     var target by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(reload) { data = runCatching { source.branches() }.getOrElse { Store.errors.value = it.message; BranchesReply() } }
+    LaunchedEffect(reload) { data = runCatching { source.branches() }.getOrElse { Store.fail("Couldn't load the branches", it); BranchesReply() } }
     val d = data ?: return Box(modifier) { EmptyState("Loading…") }
     LazyColumn(modifier.fillMaxWidth()) {
         listOf(false to "Local", true to "Remote").forEach { (remote, label) ->
@@ -190,7 +190,7 @@ fun GitBranchesPane(source: GitSource, actions: GitActions, reload: Int, modifie
     target?.let { name ->
         RcSheet(onDismiss = { target = null }, title = "Switch branch") {
             Text("Uncommitted changes come along; git refuses if they would be overwritten.", style = RcType.small11_5, modifier = Modifier.padding(bottom = 12.dp))
-            RcButton("Switch to $name", modifier = Modifier.fillMaxWidth()) { target = null; actions.run { source.switch(name) } }
+            RcButton("Switch to $name", modifier = Modifier.fillMaxWidth()) { target = null; actions.run("Couldn't switch the branch") { source.switch(name) } }
         }
     }
 }
@@ -204,7 +204,7 @@ private fun Modifier.combinedClickableCompat(onClick: () -> Unit) = this.combine
 fun GitStashesPane(source: GitSource, actions: GitActions, reload: Int, modifier: Modifier) {
     var list by remember { mutableStateOf<List<StashEntry>?>(null) }
     var dropping by remember { mutableStateOf<StashEntry?>(null) }
-    LaunchedEffect(reload) { list = runCatching { source.stash("list") }.getOrElse { Store.errors.value = it.message; emptyList() } }
+    LaunchedEffect(reload) { list = runCatching { source.stash("list") }.getOrElse { Store.fail("Couldn't load the stashes", it); emptyList() } }
     val l = list ?: return Box(modifier) { EmptyState("Loading…") }
     LazyColumn(modifier.fillMaxWidth()) {
         if (l.isEmpty()) item { EmptyState("No stashes. Stash puts your uncommitted changes aside.") }
@@ -217,7 +217,7 @@ fun GitStashesPane(source: GitSource, actions: GitActions, reload: Int, modifier
                             Text(s.message, style = RcType.body12_5.copy(color = Rc.text), maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Text("${s.ref} · ${ageOf(s.time)}", style = RcType.mono10.copy(color = Rc.faint))
                         }
-                        LinkText("Pop") { actions.run { source.stash("pop", s.ref) } }
+                        LinkText("Pop") { actions.run("Couldn't apply the stash") { source.stash("pop", s.ref) } }
                         LinkText("Drop") { dropping = s }
                     }
                 }
@@ -227,7 +227,7 @@ fun GitStashesPane(source: GitSource, actions: GitActions, reload: Int, modifier
     dropping?.let { s ->
         RcSheet(onDismiss = { dropping = null }, title = "Drop this stash?") {
             Text(s.message, style = RcType.body12_5, modifier = Modifier.padding(bottom = 12.dp))
-            RcButton("Drop stash", ButtonKind.Danger, Modifier.fillMaxWidth()) { dropping = null; actions.run { source.stash("drop", s.ref) } }
+            RcButton("Drop stash", ButtonKind.Danger, Modifier.fillMaxWidth()) { dropping = null; actions.run("Couldn't drop the stash") { source.stash("drop", s.ref) } }
         }
     }
 }

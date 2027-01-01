@@ -20,7 +20,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 
-private object FakeFiles : FileSource {
+internal object FakeFiles : FileSource {
     override suspend fun list(path: String) = listOf(FileEntry("src", "src", dir = true))
     override suspend fun files(q: String) = listOf("src/lib/cart.ts", "src/app/cart/page.tsx").filter { "cart" in it && q.length >= 2 }
     override suspend fun code(q: String) = listOf(GrepMatch("src/lib/cart.ts", 12, "export function calcTotal(cart) {"))

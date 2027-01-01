@@ -1,5 +1,6 @@
 package dev.remotecontrol.ui.screens.containers
 
+import dev.remotecontrol.net.errorText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -136,7 +137,7 @@ fun NewContainerSheet(source: ContainersSource, initialProject: String?, onDismi
         command = null; cmdError = null
         if (problem != null) { cmdError = problem; return@LaunchedEffect }
         delay(300)
-        try { command = source.preview(form) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { cmdError = e.message }
+        try { command = source.preview(form) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { cmdError = errorText("Couldn't show the command", e) }
     }
 
     RcSheet(onDismiss = onDismiss, title = "New container", actions = {
@@ -146,7 +147,7 @@ fun NewContainerSheet(source: ContainersSource, initialProject: String?, onDismi
         ) {
             starting = true; error = null
             scope.launch {
-                try { onStarted(source.create(form)) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { error = e.message ?: "Couldn't start it" } finally { starting = false }
+                try { onStarted(source.create(form)) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { error = errorText("Couldn't start it", e) } finally { starting = false }
             }
         }
     }) {

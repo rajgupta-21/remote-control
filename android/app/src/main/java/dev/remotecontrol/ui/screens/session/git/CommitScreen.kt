@@ -1,5 +1,6 @@
 package dev.remotecontrol.ui.screens.session.git
 
+import dev.remotecontrol.net.errorText
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -49,7 +50,7 @@ fun CommitScreen(id: String, sha: String, onClose: () -> Unit, onAsk: (String) -
         bottom = dock,
     ) {
         val res = data ?: return@RcScreen EmptyState("Loading…")
-        val (show, files) = res.getOrElse { return@RcScreen EmptyState(it.message ?: "Couldn't load the commit") }
+        val (show, files) = res.getOrElse { return@RcScreen EmptyState(errorText("Couldn't load the commit", it)) }
         LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
             if (show.commit.body.isNotBlank()) item { Text(show.commit.body, style = RcType.body12_5, modifier = Modifier.padding(horizontal = Rc.gutter, vertical = 8.dp)) }
             item {

@@ -21,6 +21,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
+import dev.remotecontrol.ui.components.Group
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -96,7 +98,7 @@ fun ChatTab(s: SessionUi, modifier: Modifier = Modifier, sendNow: ((queueId: Str
     // Scroll to the very end (offset past the last item is clamped), so a long final message shows its end.
     LaunchedEffect(lastKey, total, follow, working) { if (follow && s.timeline.isNotEmpty()) list.scrollToItem(total - 1, Int.MAX_VALUE) }
 
-    if (s.timeline.isEmpty()) { Box(modifier.fillMaxSize()) { EmptyState("Nothing here yet. Send a message below.") }; return }
+    if (s.timeline.isEmpty()) { NewChat(s.summary, modifier); return }
     val opener = remember(s.summary.cwd, onOpenPath) { onOpenPath?.let { dev.remotecontrol.md.PathOpener(s.summary.cwd, it) } }
     androidx.compose.runtime.CompositionLocalProvider(dev.remotecontrol.md.LocalPathOpener provides opener) {
     Box(modifier.fillMaxSize()) {
@@ -231,6 +233,28 @@ private fun PlanBlock(entries: List<PlanEntry>) {
                         textDecoration = if (e.status == "completed") TextDecoration.LineThrough else null,
                     ),
                 )
+            }
+        }
+    }
+}
+
+/** A chat nobody has written in yet: where it will work and how, so the first message can be short. */
+@Composable
+private fun NewChat(s: dev.remotecontrol.model.SessionSummary, modifier: Modifier) {
+    Column(modifier.fillMaxSize().verticalScroll(androidx.compose.foundation.rememberScrollState()).testTag("new-chat"), verticalArrangement = Arrangement.Center) {
+        EmptyState("What should ${agentName(s.cli)} do in ${s.project}? Write it below.", icon = R.drawable.ic_msg)
+        Group {
+            listOfNotNull(
+                "Folder" to s.cwd.split('/').filter { it.isNotEmpty() }.takeLast(2).joinToString("/"),
+                s.branch?.let { "Branch" to it },
+                s.model?.let { "Model" to it },
+                "Asks before" to when (s.askBefore) { dev.remotecontrol.model.AskBefore.everything -> "Everything"; dev.remotecontrol.model.AskBefore.risky -> "Risky actions"; dev.remotecontrol.model.AskBefore.nothing -> "Nothing" },
+            ).forEachIndexed { i, (label, value) ->
+                Row(Modifier.fillMaxWidth().drawBehind { if (i > 0) drawLine(Rc.hair, androidx.compose.ui.geometry.Offset(0f, 0f), androidx.compose.ui.geometry.Offset(size.width, 0f), 1.dp.toPx()) }
+                    .padding(horizontal = Rc.itemPadH, vertical = Rc.itemPadV), horizontalArrangement = Arrangement.spacedBy(Rc.space.l)) {
+                    Text(label, style = RcType.body13.copy(color = Rc.soft))
+                    Text(value, style = RcType.body13, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.End, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                }
             }
         }
     }
