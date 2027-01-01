@@ -45,8 +45,7 @@ const ready: Record<string, (a: any) => unknown> = {
     if (m.name === 'browser_size') await live.resized();
     return r;
   },
-  /** A small picture of the page for the step history. */
-  /** Taken through the live view, which then doesn't send the shot's own drawing to the phone as a change. */
+  /** A small picture of the page for the step history. Taken through the live view, which then doesn't send the shot's own drawing to the phone as a change. */
   thumb() {
     return live.shot(async () => {
       const c = await ctx!.newCDPSession(tools.page);

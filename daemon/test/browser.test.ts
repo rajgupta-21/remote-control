@@ -271,3 +271,13 @@ test('rc stops while the browser is already closing: it waits until the logins a
   assert.ok(child.exitCode !== null || child.signalCode !== null, 'the browser is really gone');
   await ended;
 });
+
+test('watching starts just after a step: the first picture still comes, also when the page is still', { skip }, async () => {
+  const { m, run } = setup();
+  await run('browser_open', { url: `${shop.url}/book` });
+  await until(() => m.steps('s1').some((s) => !!s.pic)); // the step's small picture was just taken: Chrome's frames are ignored for a moment
+  const pics: Pic[] = [], v = watcher(m, pics);
+  await m.watch('s1', v);
+  await until(() => pics.length > 0);
+  await m.unwatch(v);
+});

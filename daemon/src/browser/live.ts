@@ -139,6 +139,8 @@ export class Live {
     if (gen !== this.gen) return;
     if (this.shooting || Date.now() < this.quietUntil) { // perhaps the shot's own drawing: checked once the quiet time is over
       this.missed = true;
+      // Watching that starts in the quiet time has no check waiting, and a still page sends no second frame.
+      if (!this.shooting && !this.recheck) this.recheck = setTimeout(() => this.checkAfterShot(gen), this.quietUntil - Date.now() + 10);
       return void c.send('Page.screencastFrameAck', { sessionId: f.sessionId }).catch(() => {});
     }
     this.unacked.push(f.sessionId);
