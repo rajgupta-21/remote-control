@@ -220,3 +220,13 @@ test('the page takes the shape of the phone, upright and turned, and a tap still
   await m.control('s1', false);
   assert.match(await run('browser_snapshot'), /Title: booked/);
 });
+
+test('rc stops while the browser is already closing: it waits until the logins are saved and nothing writes any more', { skip }, async () => {
+  const { m, run } = setup();
+  await run('browser_open', { url: shop.url });
+  const child = (m as any).b.child;
+  const ended = m.closeFor('s1'); // the session ended a moment before
+  await m.stop();
+  assert.ok(child.exitCode !== null || child.signalCode !== null, 'the browser is really gone');
+  await ended;
+});

@@ -49,6 +49,8 @@ type Open = {
   viewer: Viewer | null; sentAt: number; level: number; got: (() => void) | null;
   approval: { cancel(): void } | null; /** the agent was sent away, so it has to be called back */ sentAway: boolean;
   lastUse: number; closing: boolean;
+  /** Set while it closes: everyone who closes it waits for the same end. */
+  over?: Promise<void>;
 };
 
 /** One browser at a time, for one session. It is hidden; the phone sees it only while it watches. */
@@ -300,7 +302,8 @@ export class BrowserManager {
     b.closing = true;
     this.d.event(b.owner, { kind: 'browser', ...b.view, open: false, control: 'agent', ask: undefined, dialog: undefined, ...(why ? { why } : {}) });
   }
-  private async close(b: Open): Promise<void> {
+  private close(b: Open): Promise<void> { return b.over ??= this.shut(b); }
+  private async shut(b: Open): Promise<void> {
     if (b.closing) return;
     b.closing = true;
     const over = new Promise<void>((r) => b.child.once('exit', () => r()));
