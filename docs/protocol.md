@@ -1,6 +1,6 @@
 # Phone ↔ daemon protocol (v2)
 
-One WebSocket per phone: `wss://<tunnel-host>/v1`, where `<tunnel-host>` is the Cloudflare quick-tunnel host (`*.trycloudflare.com`) from the pairing QR. The daemon itself listens on `127.0.0.1:<port>` only; `cloudflared` forwards to it. Every frame is one UTF-8 JSON object. Both plans (daemon, Android) implement exactly this file; change it here first.
+One WebSocket per phone: `wss://<tunnel-host>/v1`, where `<tunnel-host>` is the Cloudflare quick-tunnel host (`*.trycloudflare.com`) from the pairing QR. The daemon itself listens on `127.0.0.1:<port>` only; `cloudflared` forwards to it. Every frame is one UTF-8 JSON object. The same frames can also travel through the optional [relay](#relay-optional-second-way). Both plans (daemon, Android) implement exactly this file; change it here first.
 
 ## Envelope
 
@@ -12,10 +12,12 @@ Error codes: `unauthorized`, `bad_request`, `not_found`, `conflict`, `unsupporte
 
 State notes: a turn that ends with ACP stopReason `end_turn` moves the session to `done`; other stop reasons (e.g. `cancelled`) move it to `idle`. Both accept new prompts. `turn_end` is always sent after that turn's `changes` event.
 
+A request may carry `reqId: "<string>"`. The daemon runs a `reqId` once and gives a repeat within 10 minutes the first answer; a failed request can be tried again with the same id. The app sends it with `prompt` and `newSession`, so a message whose answer got lost is not run twice.
+
 ## Handshake
 
 First frame must be `{"id":1,"type":"hello","token":"<hex>","protocol":2,"lastSeq":{"<sessionId>":<int>,...}}`.
-Wrong token → reply `unauthorized` then close with code 4401. Reply `ok` carries `machine` (see below) and `sessions: SessionSummary[]`. The daemon then sends every event with `seq > lastSeq[sessionId]` for each live or ended session in its log (all events if the session is absent from `lastSeq`).
+Wrong token → reply `unauthorized` then close with code 4401. Reply `ok` carries `machine` (see below) and `sessions: SessionSummary[]`, and `relay: {url, key}` when a relay is set up, so a phone paired earlier learns it. The daemon then sends every event with `seq > lastSeq[sessionId]` for each live or ended session in its log (all events if the session is absent from `lastSeq`).
 
 ## Connection rules
 
@@ -26,7 +28,37 @@ Wrong token → reply `unauthorized` then close with code 4401. Reply `ok` carri
 
 ## Pairing payload (QR)
 
-`{"v":2,"url":"wss://<host>.trycloudflare.com/v1","token":"<64 hex>","name":"<computer>","id":"<machine id>"}`. v1 payloads (`host`/`port`) are not accepted; re-pair.
+`{"v":2,"url":"wss://<host>.trycloudflare.com/v1","token":"<64 hex>","name":"<computer>","id":"<machine id>"}`. v1 payloads (`host`/`port`) are not accepted; re-pair. With a relay it also has `"relay":{"url":"https://<host>","key":"<64 hex>"}`; `url` may then be `""` when the tunnel is not up. The phone replaces the saved tunnel address with `machine.tunnel.url` whenever the daemon reports a new one.
+
+## Relay (optional second way)
+
+A Cloudflare Worker (`relay/`) that phone and computer both connect **out** to on port 443, for networks that block the tunnel's port 7844. Set up with `rc relay setup`; the setting is in `~/.remote-control/relay.json`.
+
+**Routes.** The phone tries: relay over WebSocket, tunnel, relay over plain HTTPS. The route that worked last goes first (plain HTTPS always last). The next one starts when the one before fails or stays silent for 2 s; the first good `hello` wins and the others are closed. The computer keeps one link to the relay: WebSocket, or plain HTTPS where WebSockets are blocked. For each phone it opens a local connection to `/v1`, so everything else in this file is unchanged.
+
+**Addresses.** All need `Authorization: Bearer <key>`; a wrong key or path gives 404.
+
+- `/r/<room>/<computer|phone>/ws`: WebSocket with binary frames, at most 1 MB each.
+- `POST …/open` → `{sid}`; `POST …/send?sid&n` (body: `[length u32][frame]…`, `n` counts up, a repeated `n` is ignored); `GET …/recv?sid&ack` (held up to 20 s; header `x-last` is the next `ack`); `POST …/close?sid`.
+- `GET /r/<room>/status` → `{computer: bool, phones: int}`.
+- A refused or ended link answers 410 with the close code in `x-close`: 4404 the computer is not connected, 4409 replaced by a newer connection, 1001 gone, 1009 too big, 1013 too many phones (16).
+
+A phone's link carries bare payloads. The computer's link carries `[type u8][phone id u32][payload]`: 1 open (payload: the phone's IP address), 2 data, 3 close (payload: code u16).
+
+**Seal.** The relay can't read what passes through. Numbers are big-endian; `HKDF` is HKDF-SHA256 with the 32 token bytes as key material.
+
+1. `room` = hex of HKDF(salt empty, info `rc relay v1 room`, 16 bytes).
+2. The phone sends a greeting `[1][16 random bytes]`; the computer answers with its own.
+3. Two keys = HKDF(salt = phone random ‖ computer random, info `rc relay v1 from phone` / `rc relay v1 from computer`, 32 bytes).
+4. Each record is AES-256-GCM of `[kind u8][body]` with the 16-byte tag at the end. The nonce is 4 zero bytes and a u64 counter per direction, so a changed, repeated, lost or reordered record does not open and the link is dropped.
+
+Kinds: 0 last (or only) piece of a JSON frame, 1 piece with more to follow (pieces are at most 256 KB), 2 ping, 3 pong. An unknown kind is ignored. The phone pings every 20 s or so; each side drops a link that was silent too long (phone 45 s, computer 75 s). A first record that does not open counts as a wrong token and closes with 4401.
+
+Both implementations check the same fixed values: `daemon/test/relaycrypto.test.ts` and `RelaySealTest.kt`.
+
+**On the tunnel too** (feature `sealedTunnel`, and `sealed: true` in the pairing code). The phone may open `/v1` with the same greeting as a binary frame; the computer answers with its own, and from then on every frame is a sealed record. Text frames are then refused (4400). A record that does not open closes with 4401 before `hello` (counted as a wrong token) and with 4400 after it. Once the phone knows that a computer seals, it never again sends a readable `hello` to it, not even when the sealed attempt fails: falling back would let anyone on the way get the token by breaking that attempt. After going back to an older rc, scan the code again.
+
+**What is protected.** Neither the relay nor the tunnel's provider receives the token or can read what passes. Exceptions: an older app or an older rc on the tunnel (readable `hello`), and the first connection after an update, when the phone doesn't know yet that the computer seals. A token that was once sent readable should be replaced after both sides are updated. There is no forward secrecy: someone who recorded the traffic and later gets the token can read it.
 
 ## Types
 

@@ -11,7 +11,10 @@ import {
   RC_BIN_DIRNAME,
   TUNNEL_FAILS_BEFORE_RESTART,
   TUNNEL_FETCH_TIMEOUT_MS,
+  TUNNEL_BOTH_BLOCKED_WAIT_MS,
   TUNNEL_GONE_BEFORE_RESTART,
+  TUNNEL_REFUSED_BEFORE_SWITCH,
+  TUNNEL_UNHEALTHY_RESTART_MS,
   TUNNEL_HEALTH_MS,
   WS_PATH,
 } from './constants/index.ts';
@@ -81,20 +84,38 @@ export async function downloadCloudflared(os: OsKind, arch: string, home: string
   return dest;
 }
 
+export type TunnelProtocol = 'http2' | 'quic';
+/** What runTunnel returns when the network never let cloudflared connect. */
+export const TUNNEL_BLOCKED = -1;
+const TUNNEL_UP = /Registered tunnel connection/;
+const TUNNEL_REFUSED = /Unable to establish connection with Cloudflare edge|Failed to dial a quic connection/;
+
+/** Runs the tunnel over TCP, then over UDP when the network blocks TCP, and waits before it starts over when both are blocked. */
+export async function keepTunnel(run: (p: TunnelProtocol) => Promise<number>, wait: () => Promise<unknown> = () => new Promise((r) => setTimeout(r, TUNNEL_BOTH_BLOCKED_WAIT_MS))): Promise<number> {
+  for (;;) {
+    for (const p of ['http2', 'quic'] as const) {
+      const code = await run(p);
+      if (code !== TUNNEL_BLOCKED) return code; // rc supervise starts us again
+    }
+    await wait(); // every start asks Cloudflare for a new address: don't do that in a tight loop
+  }
+}
+
 /**
  * Body of `rc tunnel`: run cloudflared in the foreground, record its URL, exit when it exits (the service restarts us).
  * If Cloudflare has deleted the quick tunnel, cloudflared never recovers on its own, so it is stopped and a new tunnel
  * (new address) is created on restart.
  */
-export function runTunnel(o: { bin: string; port: number; metricsPort: number; stateFile: string; spawn: typeof nodeSpawn }): Promise<number> {
+export function runTunnel(o: { bin: string; port: number; metricsPort: number; stateFile: string; spawn: typeof nodeSpawn; protocol?: TunnelProtocol }): Promise<number> {
+  const protocol = o.protocol ?? 'http2';
   return new Promise((resolve) => {
     const child: ChildProcess = o.spawn(
       o.bin,
-      // HTTP/2 (TCP) instead of the default QUIC (UDP): some Wi-Fi networks drop QUIC, and cloudflared then retries forever.
-      ['tunnel', '--protocol', 'http2', '--url', `http://127.0.0.1:${o.port}`, '--no-autoupdate', '--metrics', `127.0.0.1:${o.metricsPort}`],
+      // HTTP/2 (TCP) before the default QUIC (UDP): some Wi-Fi networks drop QUIC, and cloudflared then retries forever.
+      ['tunnel', '--protocol', protocol, '--url', `http://127.0.0.1:${o.port}`, '--no-autoupdate', '--metrics', `127.0.0.1:${o.metricsPort}`],
       { stdio: ['ignore', 'pipe', 'pipe'] },
     );
-    let gone = 0;
+    let gone = 0, refused = 0, registered = false, blocked = false;
     const onLine = (line: string) => {
       process.stderr.write(line + '\n');
       const url = parseQuickTunnelUrl(line);
@@ -103,9 +124,16 @@ export function runTunnel(o: { bin: string; port: number; metricsPort: number; s
         console.error('[rc] Cloudflare deleted this tunnel — restarting cloudflared (the address will change; run rc pair)');
         child.kill();
       }
+      if (TUNNEL_UP.test(line)) registered = true;
+      // Only a tunnel that never connected: one that did keeps its address while cloudflared dials again.
+      if (!registered && TUNNEL_REFUSED.test(line) && ++refused === TUNNEL_REFUSED_BEFORE_SWITCH) {
+        console.error(`[rc] this network blocks the tunnel over ${protocol === 'http2' ? 'TCP' : 'UDP'}`);
+        blocked = true;
+        child.kill();
+      }
     };
     for (const s of [child.stdout, child.stderr]) if (s) createInterface({ input: s }).on('line', onLine);
-    child.on('exit', (code) => resolve(code ?? 1));
+    child.on('exit', (code) => resolve(blocked ? TUNNEL_BLOCKED : code ?? 1));
     child.on('error', () => resolve(1));
   });
 }
@@ -116,6 +144,7 @@ type WatchOpts = {
   fetchFn?: typeof fetch;
   kill?: (pid: number) => void;
   onChange?: (s: TunnelStatus) => void;
+  now?: () => number;
 };
 
 /** The daemon's view of the tunnel: live URL from cloudflared's metrics, health through the public URL. */
@@ -123,6 +152,8 @@ export class TunnelWatch {
   private readonly o: WatchOpts;
   private current: TunnelStatus = { url: null, healthy: false };
   private fails = 0;
+  /** when the tunnel first failed in the current unbroken run of failed checks */
+  private badSince: number | null = null;
   private timer: NodeJS.Timeout | null = null;
 
   constructor(o: WatchOpts) {
@@ -150,19 +181,26 @@ export class TunnelWatch {
         next.healthy = r.ok && (await r.text()) === 'ok';
       } catch {}
       // Only blame the tunnel when cloudflared says it is connected to Cloudflare. If the computer is offline,
-      // cloudflared reconnects with the same hostname on its own — restarting it would change the address.
-      if (next.healthy) this.fails = 0;
-      else if (await this.edgeConnected()) this.fails += 1;
-      if (this.fails >= TUNNEL_FAILS_BEFORE_RESTART) {
+      // cloudflared reconnects with the same hostname on its own — restarting it would change the address, and every
+      // paired phone would have to scan a new code. Even then, a short outage is normal (cloudflared lost its edge
+      // connection and is dialling again, which keeps the same address), so the tunnel has to stay unreachable for
+      // several minutes in a row before it is restarted.
+      const t = (this.o.now ?? Date.now)();
+      if (next.healthy) { this.fails = 0; this.badSince = null; }
+      else if (await this.edgeConnected()) { this.fails += 1; this.badSince ??= t; }
+      else { this.fails = 0; this.badSince = null; }
+      if (this.fails >= TUNNEL_FAILS_BEFORE_RESTART && this.badSince !== null && t - this.badSince >= TUNNEL_UNHEALTHY_RESTART_MS) {
         this.fails = 0;
+        this.badSince = null;
         const pid = this.statePid();
         if (pid) {
-          console.error(`[rc] tunnel ${next.url} unreachable ${TUNNEL_FAILS_BEFORE_RESTART}× — restarting cloudflared (the address will change; run rc pair)`);
+          console.error(`[rc] tunnel ${next.url} unreachable for ${Math.round(TUNNEL_UNHEALTHY_RESTART_MS / 60_000)} minutes while cloudflared says it is connected — restarting cloudflared (the address will change; run rc pair)`);
           try { (this.o.kill ?? ((p) => process.kill(p)))(pid); } catch {}
         }
       }
     } else {
       this.fails = 0;
+      this.badSince = null;
     }
     if (next.url !== this.current.url || next.healthy !== this.current.healthy) {
       this.current = next;

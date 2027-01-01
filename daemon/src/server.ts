@@ -58,6 +58,10 @@ import { realProbe, type TriggerProbe } from './triggers.ts';
 import { sessionHost } from './schedulehost.ts';
 import { PreviewManager, cloudflaredTunnel, waitForDns, publicResolve, tcpListening } from './preview.ts';
 import { findCloudflared } from './tunnel.ts';
+import { RelaySeal } from './relaycrypto.ts';
+import type { RelayConfig } from './relaylink.ts';
+import type { RelayStatus } from './relay.ts';
+import { Once } from './once.ts';
 import { rcHome } from './config.ts';
 import { Containers, realRun, realStream, type ContainerJob, type DockerRun, type DockerStream } from './containers.ts';
 import { whichBin } from './tunnel.ts';
@@ -113,6 +117,10 @@ export type ServerDeps = {
   docker?: { run: DockerRun; stream: DockerStream; portFree?: (port: number) => Promise<boolean> };
   /** Start the admin portal (needs `config.adminPortal !== false`). Off unless asked: tests and `RC_HEALTH_CHECK` runs never open it. `rc start` turns it on. */
   admin?: boolean;
+  /** The relay this computer uses, if one is set up: phones learn it from `hello`. */
+  relay?: { config: RelayConfig; status: () => RelayStatus };
+  /** The token was rotated (the relay has to move to the new token's room). */
+  onRotate?: () => void;
   /** The folder for the portal's own files (launch code, address history, timeline); default `~/.remote-control`. */
   home?: string;
   /** Test fakes for the portal. */
@@ -175,8 +183,13 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     return { id: config.machineId, name: config.name, os: deps.os, clis, awake: awake.status(), tunnel: deps.tunnel(), devServers: ports.current, stats: stats.sample(), features: schedulerError ? FEATURES.filter((f) => f !== 'schedules' && f !== 'webhooks') : FEATURES, version, ...(!schedulerError && scheduler.nextRun() ? { nextRun: scheduler.nextRun() } : {}), ...(alarm ? { alarm } : {}) };
   }
 
+  /** Phones that seal what they send (docs/protocol.md, "Seal"): the tunnel's provider can't read it, and never sees the token. */
+  const seals = new WeakMap<WebSocket, RelaySeal>();
   const send = (ws: WebSocket, obj: object) => {
-    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
+    if (ws.readyState !== WebSocket.OPEN) return;
+    const text = JSON.stringify(obj), seal = seals.get(ws);
+    if (!seal) return ws.send(text);
+    for (const r of seal.text(text)) ws.send(r);
   };
   const broadcast = (obj: object) => clients.forEach((ws) => send(ws, obj));
 
@@ -886,8 +899,12 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     config.token = next;
     prevToken = { hash: sha(old), until: Date.now() + TOKEN_ROTATE_GRACE_MS };
     rotated = true;
+    deps.onRotate?.();
     return registry.closeAll(CLOSE_UNAUTHORIZED, 'token rotated');
   }
+
+  /** A phone that lost its connection repeats an action with the same id: do it once, answer twice. */
+  const once = new Once();
 
   function onConnection(ws: WebSocket, ip: string, req: import('node:http').IncomingMessage) {
     let authed = false;
@@ -901,11 +918,35 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     pinger.unref();
     const helloTimer = setTimeout(() => { if (!authed) ws.close(CLOSE_UNAUTHORIZED, 'hello timeout'); }, HELLO_TIMEOUT_MS);
     helloTimer.unref();
-    ws.on('message', async (data) => {
+    ws.on('message', async (data, binary) => {
       registry.touch(ws);
+      let text: string;
+      const seal = seals.get(ws);
+      if (binary && !seal) {
+        // The phone's greeting; from here on both sides seal everything.
+        const mine = RelaySeal.greeting();
+        const made = authed ? null : RelaySeal.make('computer', config.token, data as Buffer, mine, WS_MAX_PAYLOAD);
+        if (!made) return ws.close(CLOSE_BAD_JSON, 'bad greeting');
+        ws.send(mine);
+        return void seals.set(ws, made);
+      }
+      if (seal) {
+        if (!binary) return ws.close(CLOSE_BAD_JSON, 'not sealed');
+        try {
+          const m = seal.open(data as Buffer);
+          if (m.kind === 'ping') return ws.send(seal.pong());
+          if (m.kind !== 'text') return;
+          text = m.text;
+        } catch {
+          // Before hello: another token. After it: something on the way changed the record, and the phone should just connect again.
+          if (authed) return ws.close(CLOSE_BAD_JSON, 'broken record');
+          guard.fail(ip);
+          return ws.close(CLOSE_UNAUTHORIZED, 'unauthorized');
+        }
+      } else text = String(data);
       let msg: any;
       try {
-        msg = JSON.parse(String(data));
+        msg = JSON.parse(text);
       } catch {
         return ws.close(CLOSE_BAD_JSON, 'bad json');
       }
@@ -929,7 +970,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
         authed = true;
         clearTimeout(helloTimer);
         const m = await machine();
-        send(ws, { replyTo: id, ok: true, machine: m, sessions: sessions.list(), terminals: terms.list() });
+        send(ws, { replyTo: id, ok: true, machine: m, sessions: sessions.list(), terminals: terms.list(), ...(deps.relay ? { relay: deps.relay.config } : {}) });
         void ports.poll().catch(() => {});
         const last = (msg.lastSeq ?? {}) as Record<string, number>;
         for (const s of sessions.list()) {
@@ -947,7 +988,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
       const h = handlers[msg?.type];
       if (!h) return send(ws, { replyTo: id, ok: false, error: { code: 'bad_request', message: `unknown request ${msg?.type}` } });
       try {
-        const result = (await h(msg, deps, ws)) ?? {};
+        const result = (await once.run(msg.reqId, () => h(msg, deps, ws))) ?? {};
         send(ws, { replyTo: id, ok: true, ...result });
       } catch (e: any) {
         send(ws, { replyTo: id, ok: false, error: { code: codeOf(e), message: e?.message ?? String(e), ...(e?.extra ?? {}) } });
@@ -1039,6 +1080,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
         sessionList: () => sessions.list(), usage: () => usageDays(sessions.dir, USAGE_DEFAULT_DAYS),
         powerLog: deps.adminOverrides?.powerLog ?? new PowerLog(deps.os),
         dns: deps.adminOverrides?.dns ?? (async (h) => Boolean(await waitForDns(h, publicResolve(), 5000))),
+        relay: deps.relay ? () => ({ config: deps.relay!.config, connected: deps.relay!.status().connected }) : undefined,
         applyLid, rotateToken, rotatedSinceStart: () => rotated, bus: adminBus, log, fetchFn: deps.adminOverrides?.fetchFn,
         port: config.adminPort, logFile: join(home, LOG_FILE), update: () => updater.check(), batteryPolicy: new CriticalBattery(deps.os),
       });

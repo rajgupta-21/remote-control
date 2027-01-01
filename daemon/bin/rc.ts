@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-// rc — Remote Control daemon CLI: start | tunnel | supervise | pair | admin | status | install | uninstall
+// rc — Remote Control daemon CLI: start | tunnel | supervise | pair | relay | admin | status | install | uninstall
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, openSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
 import { arch, tmpdir, userInfo } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import qrcode from 'qrcode-terminal';
 import { loadConfig, rcHome } from '../src/config.ts';
 import { SessionManager } from '../src/sessions.ts';
@@ -15,7 +16,9 @@ import { platform } from '../src/platform/index.ts';
 import { sudoersLine } from '../src/platform/service-mac.ts';
 import { claimSupervisor, stopSupervisor, supervise } from '../src/supervise.ts';
 import { makeAsker, type Asker } from '../src/prompt.ts';
-import { TunnelWatch, downloadCloudflared, findCloudflared, runTunnel, whichBin } from '../src/tunnel.ts';
+import { TunnelWatch, downloadCloudflared, findCloudflared, keepTunnel, runTunnel, whichBin } from '../src/tunnel.ts';
+import { RelayHost } from '../src/relay.ts';
+import { askRelay, loadRelay, removeRelay, setupRelay } from '../src/relaysetup.ts';
 import { kiroAdapter } from '../src/adapters/kiro.ts';
 import { updateCommand } from '../src/updatecli.ts';
 import { openBrowser, writeLaunch } from '../src/admin/launch.ts';
@@ -48,13 +51,23 @@ async function start() {
   const sessions = new SessionManager({ adapters, dir: join(rcHome(), SESSIONS_DIRNAME) });
   let server: Awaited<ReturnType<typeof startServer>> | null = null;
   const tunnel = watch(() => void server?.broadcastMachine());
-  server = await startServer({ config, sessions, awake, adapters, os: plat.os, tunnel: () => tunnel.status(), restart: () => void stop(75), watchUpdates: !healthCheck, admin: !healthCheck });
+  const relayConfig = healthCheck ? null : loadRelay(rcHome());
+  let relay: RelayHost | null = null;
+  server = await startServer({
+    config, sessions, awake, adapters, os: plat.os, tunnel: () => tunnel.status(), restart: () => void stop(75), watchUpdates: !healthCheck, admin: !healthCheck,
+    ...(relayConfig ? { relay: { config: relayConfig, status: () => relay?.status() ?? { connected: false, via: null, since: null } }, onRotate: () => relay?.rekey() } : {}),
+  });
   if (!healthCheck) tunnel.start();
+  if (relayConfig) {
+    relay = new RelayHost({ config, relay: relayConfig, port: server.port, onBadKey: (ip) => server!.guard.fail(ip), log: (l) => console.log(l) });
+    relay.start();
+  }
   console.log(`[rc] listening on 127.0.0.1:${server.port} (${plat.os})`);
   if (server.adminPort) console.log(`[rc] admin portal on 127.0.0.1:${server.adminPort} (run rc admin to open it)`);
   async function stop(code: number) {
     console.log('[rc] stopping');
     tunnel.stop();
+    relay?.stop();
     sessions.endAll();
     await awake.shutdown();
     await server!.close();
@@ -73,10 +86,11 @@ async function tunnel() {
   const config = loadConfig();
   let child: ReturnType<typeof spawn> | null = null;
   const tracked = ((cmd: string, args: string[], opts: any) => (child = spawn(cmd, args, opts))) as typeof spawn;
-  const end = () => { child?.kill(); };
+  // With a tunnel running, its exit ends us; between two tries there is none, so leave right away.
+  const end = () => { if (child && child.exitCode === null && child.signalCode === null) child.kill(); else process.exit(0); };
   process.on('SIGTERM', end);
   process.on('SIGINT', end);
-  const code = await runTunnel({ bin, port: config.port, metricsPort: TUNNEL_METRICS_PORT, stateFile: stateFile(), spawn: tracked });
+  const code = await keepTunnel((protocol) => runTunnel({ bin, port: config.port, metricsPort: TUNNEL_METRICS_PORT, stateFile: stateFile(), spawn: tracked, protocol }));
   process.exit(code);
 }
 
@@ -97,19 +111,47 @@ function superviseCmd() {
 
 async function pair(): Promise<boolean> {
   const config = loadConfig();
+  const relay = loadRelay(rcHome());
   const { url } = await watch().refresh();
-  if (!url) {
+  if (!url && !relay) {
     console.error("The tunnel isn't up yet. Run rc install (or rc status to see why), then rc pair again.");
     return false;
   }
-  const payload = pairPayload(config, url);
+  const payload = pairPayload(config, url, relay);
   console.log('Scan this with the Remote Control app (Settings → Scan a new pairing code):\n');
   qrcode.generate(payload, { small: true });
   console.log('\nOr choose "Enter code instead" and paste:\n');
   console.log(payload);
   console.log('\nKeep this code private — it lets a phone control this computer.');
-  console.log('The address changes when this computer restarts — run rc pair again then.');
+  console.log(relay
+    ? 'You only need to scan once: the relay keeps the same address, and the phone learns new tunnel addresses by itself.'
+    : 'The address changes when this computer restarts — run rc pair again then. To scan only once, set up the relay: rc relay setup');
   return true;
+}
+
+/** `rc relay setup | status | off`: the second way to this computer, for networks that block the tunnel. */
+async function relayCmd(what: string | undefined): Promise<number> {
+  const config = loadConfig();
+  if (what === 'setup') {
+    if (!(await setupRelay(rcHome(), config.token, join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'relay')))) return 1;
+    console.log('Next: restart rc so it connects to the relay, then run rc pair and scan the code once more.');
+    return 0;
+  }
+  if (what === 'status') { console.log(await relayLine(config.token)); return 0; }
+  if (what === 'off') {
+    console.log(removeRelay(rcHome()) ? 'The relay is off after the next restart of rc. It is still in your Cloudflare account; delete the Worker "rc-relay" there if you no longer want it.' : 'No relay is set up.');
+    return 0;
+  }
+  console.log('Usage: rc relay <setup|status|off>');
+  return 1;
+}
+
+async function relayLine(token: string): Promise<string> {
+  const r = loadRelay(rcHome());
+  if (!r) return 'not set up — rc relay setup';
+  const a = await askRelay(r, token);
+  if (!a.ok) return `${r.url} — ${a.status === 404 ? 'refuses the key; run rc relay setup again' : 'NOT reachable from this network'}`;
+  return `${r.url} — ${a.computer ? `connected, ${a.phones} phone${a.phones === 1 ? '' : 's'}` : 'reachable, but rc is not connected to it (restart rc)'}`;
 }
 
 /** Opens the admin portal: writes a one-time code (valid 60 s) that the page trades for a login. The pairing token is never printed. */
@@ -140,6 +182,7 @@ async function status() {
   const awake = plat.awake();
   console.log(`Computer:   ${config.name} (${plat.os})`);
   console.log(`Tunnel:     ${t.url ? `${t.url} — ${t.healthy ? 'reachable' : 'NOT reachable yet'}` : 'not running — rc install'}`);
+  console.log(`Relay:      ${await relayLine(config.token)}`);
   console.log(`Port:       ${config.port} (127.0.0.1 only)`);
   console.log(`kiro-cli:   ${kiro.installed ? `${kiro.version} (${kiro.loggedIn ? 'logged in' : 'NOT logged in — run kiro-cli login'})` : 'not installed'}`);
   console.log(`Claude:     ${claude.installed ? `${claude.version} (${claude.loggedIn ? 'logged in' : 'NOT logged in — run claude auth login'})` : 'not installed'}`);
@@ -216,12 +259,13 @@ switch (cmd) {
   case 'tunnel': await tunnel(); break;
   case 'supervise': superviseCmd(); break;
   case 'pair': if (!(await pair())) process.exit(1); break;
+  case 'relay': process.exitCode = await relayCmd(process.argv[3]); break;
   case 'admin': await admin(); break;
   case 'status': await status(); break;
   case 'install': await install(); break;
   case 'uninstall': await uninstall(); break;
   case 'update': { const code = await updateCommand(process.argv.slice(3), ask); doneAsking(); process.exit(code); }
   default:
-    console.log('Usage: rc <start|tunnel|supervise|pair|admin|status|install|uninstall|update [--check] [--force] [-y]>');
+    console.log('Usage: rc <start|tunnel|supervise|pair|relay <setup|status|off>|admin|status|install|uninstall|update [--check] [--force] [-y]>');
     process.exit(cmd ? 1 : 0);
 }

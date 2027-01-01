@@ -80,6 +80,18 @@ Open the app and scan the QR from `rc install` (or run `rc pair` any time). Keep
 
 **The tunnel address changes when the computer restarts** (and if the tunnel ever crashes). Daemon restarts and updates keep it. When it changes, the app shows "Its address changed" — run `rc pair` on the computer and scan again.
 
+### A second way in: the relay
+
+Some networks (many offices) block the port the tunnel needs, 7844. The relay is a small program in your own free Cloudflare account that works on port 443, like any website. The phone uses whichever way answers first and changes over by itself. No extra app is needed on the phone.
+
+1. Create a free account at [dash.cloudflare.com](https://dash.cloudflare.com/sign-up).
+2. Run `rc relay setup`. A browser window asks you to log in to Cloudflare. The command puts the relay online and saves its address and a random key in `~/.remote-control/relay.json`.
+3. Restart rc, run `rc pair` and scan the code. After that the phone learns new tunnel addresses by itself, so you don't have to scan again.
+
+To see which ways a network allows, run `node daemon/scripts/netcheck.ts` on it. On a company network, check first that your IT rules allow this.
+
+What it can't do: reach a computer that is asleep, switched off or without internet. Preview, board links and webhooks still use the tunnel only. The free Cloudflare plan allows 100,000 requests a day, far more than chatting needs.
+
 ## Optional features
 
 - **Voice input** uses the phone's speech recognizer. Allow the microphone when asked. "On-device only" in Settings keeps audio off the network (needs the offline language pack).
@@ -100,6 +112,7 @@ Open the app and scan the QR from `rc install` (or run `rc pair` any time). Keep
 | `rc install` | Set up cloudflared and the start-at-login services, then show the QR |
 | `rc pair` | Show the pairing QR for the current tunnel address |
 | `rc admin` | Open the admin portal in your browser on this computer (see below) |
+| `rc relay setup` / `status` / `off` | Set up, check or remove the relay (restart rc after setup or off) |
 | `rc status` | Tunnel address and health, services, keep-awake method, CLI logins, warnings |
 | `rc uninstall` | Remove the services and restore any lid setting we changed |
 | `rc update` | Update rc from git with a check and automatic rollback (`--check` only reports, `--force` updates even while an agent works, `-y` skips the question) |

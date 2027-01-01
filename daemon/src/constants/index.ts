@@ -23,7 +23,25 @@ export const TUNNEL_METRICS_PORT = 7421;
 export const TUNNEL_STATE_FILE = 'tunnel.json';
 export const TUNNEL_HEALTH_MS = 60_000;
 export const TUNNEL_FAILS_BEFORE_RESTART = 3;
+/** A tunnel address is lost for good when cloudflared is restarted, so the tunnel must stay unreachable this long (while cloudflared says it is connected) before rc does that. Edge reconnects take seconds to a minute or two. */
+export const TUNNEL_UNHEALTHY_RESTART_MS = 10 * 60_000;
+
+// Relay (relay/src/index.ts): the way through firewalls that block the tunnel's port 7844
+export const RELAY_OPEN_TIMEOUT_MS = 10_000;
+export const RELAY_PING_MS = 20_000; // two unanswered pings: the network changed, connect again
+export const RELAY_POLL_TIMEOUT_MS = 35_000; // the relay holds a waiting request for 20 s
+export const RELAY_BACKOFF_MS = [1_000, 2_000, 5_000, 10_000, 20_000, 30_000];
+export const RELAY_PHONE_SILENT_MS = 75_000;
+export const RELAY_REKEY_MS = 1_000;
+export const RELAY_FILE = 'relay.json';
+/** A repeated request with the same `reqId` gets the first one's answer for this long. */
+export const REQUEST_ID_KEEP_MS = 10 * 60_000;
+
 export const TUNNEL_FETCH_TIMEOUT_MS = 5_000;
+/** Failed dials, with none that ever worked, before rc tunnel tries UDP instead of TCP. About two minutes. */
+export const TUNNEL_REFUSED_BEFORE_SWITCH = 5;
+/** Both blocked: wait this long before trying both again (each try takes a new address). */
+export const TUNNEL_BOTH_BLOCKED_WAIT_MS = 5 * 60_000;
 /** "Tunnel not found" replies before rc tunnel gives up on a quick tunnel Cloudflare has deleted. */
 export const TUNNEL_GONE_BEFORE_RESTART = 3;
 export const CLOUDFLARED_BIN = 'cloudflared';
@@ -129,10 +147,11 @@ export const FEATURE = {
   failover: 'failover', // `failover` and `limit` session events: usage limits switch CLI or wait for the reset
   codeMap: 'codeMap', // code_* tools for sessions; `repos` on knowledgeGraph adds repo nodes and repo→repo edges
   containers: 'containers', // Docker containers and compose projects; containerList reports whether Docker is there
+  sealedTunnel: 'sealedTunnel', // the phone may seal everything on the tunnel too, as on the relay
   rules: 'rules', // Library → Rules: read/edit CLAUDE.md (mirrored to kiro steering), add a rule, list/delete Claude's memories
 } as const;
 /** Optional features this daemon offers; the phone shows their UI only when listed. Add a name only once it works. */
-export const FEATURES: string[] = [FEATURE.sendNow, FEATURE.lidTimeout, FEATURE.newSessionTitle, FEATURE.questions, FEATURE.update, FEATURE.schedules, FEATURE.boards, FEATURE.boardShare, FEATURE.boardAi, FEATURE.recap, FEATURE.webhooks, FEATURE.globalLists, FEATURE.knowledge, FEATURE.notes, FEATURE.memoryLine, FEATURE.contextMeter, FEATURE.failover, FEATURE.codeMap, FEATURE.containers, FEATURE.rules];
+export const FEATURES: string[] = [FEATURE.sendNow, FEATURE.lidTimeout, FEATURE.newSessionTitle, FEATURE.questions, FEATURE.update, FEATURE.schedules, FEATURE.boards, FEATURE.boardShare, FEATURE.boardAi, FEATURE.recap, FEATURE.webhooks, FEATURE.globalLists, FEATURE.knowledge, FEATURE.notes, FEATURE.memoryLine, FEATURE.contextMeter, FEATURE.failover, FEATURE.codeMap, FEATURE.containers, FEATURE.rules, FEATURE.sealedTunnel];
 
 // Containers (docker CLI)
 export const DOCKER_QUERY_TIMEOUT_MS = 20_000; // ps, inspect, stats, df

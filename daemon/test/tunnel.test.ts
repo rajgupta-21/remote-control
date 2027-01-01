@@ -110,22 +110,41 @@ test('cloudflared down: no URL, even if an old state file is lying around', asyn
   assert.deepEqual(await w.refresh(), { url: null, healthy: false });
 });
 
-test('three unhealthy checks kill cloudflared so its service restarts it', async () => {
+test('a short outage never restarts cloudflared (that would change the address); ten minutes in a row does', async () => {
   const stateFile = join(tempHome(), 'tunnel.json');
   writeFileSync(stateFile, JSON.stringify({ url: 'https://a-b.trycloudflare.com', pid: 4242, startedAt: 1 }));
   const killed: number[] = [];
   const changes: any[] = [];
-  const w = new TunnelWatch({ metricsPort: 7421, stateFile, fetchFn: fakeFetch({ metrics: 'a-b.trycloudflare.com', health: null }), kill: (p) => killed.push(p), onChange: (s) => changes.push(s) });
-  await w.refresh();
-  await w.refresh();
+  let t = 1_000_000;
+  const w = new TunnelWatch({ metricsPort: 7421, stateFile, fetchFn: fakeFetch({ metrics: 'a-b.trycloudflare.com', health: null }), kill: (p) => killed.push(p), onChange: (s) => changes.push(s), now: () => t });
+  for (let i = 0; i < 9; i++) { await w.refresh(); t += 60_000; } // 0 to 8 minutes of failures
+  assert.deepEqual(killed, [], 'eight minutes of failures is still within what cloudflared recovers from');
+  await w.refresh(); // 9 minutes
+  t += 60_000;
   assert.deepEqual(killed, []);
-  await w.refresh();
+  await w.refresh(); // 10 minutes
   assert.deepEqual(killed, [4242]);
   assert.deepEqual(changes, [{ url: 'https://a-b.trycloudflare.com', healthy: false }]);
 });
 
-test('wsUrl turns the https address into the WebSocket endpoint', () => {
-  assert.equal(wsUrl('https://x.trycloudflare.com'), 'wss://x.trycloudflare.com/v1');
+test('a healthy check, or cloudflared losing its edge, starts the ten minutes again', async () => {
+  const stateFile = join(tempHome(), 'tunnel.json');
+  writeFileSync(stateFile, JSON.stringify({ url: 'https://a-b.trycloudflare.com', pid: 4242, startedAt: 1 }));
+  const killed: number[] = [];
+  let t = 1_000_000;
+  let mode: { health: string | null; ready: boolean } = { health: null, ready: true };
+  const fetchFn = ((u: string, i?: any) => fakeFetch({ metrics: 'a-b.trycloudflare.com', ...mode })(u as any, i)) as typeof fetch;
+  const w = new TunnelWatch({ metricsPort: 7421, stateFile, fetchFn, kill: (p) => killed.push(p), now: () => t });
+  for (let i = 0; i < 8; i++) { await w.refresh(); t += 60_000; }
+  mode = { health: 'ok', ready: true };
+  await w.refresh(); t += 60_000; // recovered: the run is broken
+  mode = { health: null, ready: true };
+  for (let i = 0; i < 8; i++) { await w.refresh(); t += 60_000; }
+  mode = { health: null, ready: false };
+  await w.refresh(); t += 60_000; // cloudflared is redialling: also breaks the run
+  mode = { health: null, ready: true };
+  for (let i = 0; i < 9; i++) { await w.refresh(); t += 60_000; }
+  assert.deepEqual(killed, [], 'no unbroken ten minutes happened');
 });
 
 test('computer offline (cloudflared has no edge connections): never restart, the URL is kept', async () => {

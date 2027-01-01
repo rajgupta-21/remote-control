@@ -16,6 +16,8 @@ export type DiagnoseInput = {
   failsLastHour: number;
   blocked: number;
   rotatedSinceStart: boolean;
+  /** the second way to this computer, if it is set up */
+  relay?: { host: string; connected: boolean } | null;
   awake: Pick<AwakeStatus, 'reason' | 'method'> & { detail?: string };
   battery?: number;
   charging?: boolean;
@@ -37,31 +39,34 @@ const AWAKE_TEXT: Record<AwakeStatus['reason'], string> = {
   refused: 'Windows or the system refused to keep the computer awake.', timed_out: 'Close-lid protection paused after the idle time you set.',
 };
 
-/** The nine checks, in the order a person would try them. Pure: every fact comes in through [i]. */
+/** The nine checks, in the order a person would try them, and a tenth when the relay is set up. Pure: every fact comes in through [i]. */
 export function diagnose(i: DiagnoseInput): Diagnosis {
   const host = hostOf(i.tunnel.url);
   const checks: Check[] = [];
+  /** With the relay up, a broken or changed tunnel no longer cuts the phone off. */
+  const backed = i.relay?.connected === true;
   const add = (c: Omit<Check, 'id'>) => checks.push({ id: checks.length + 1, ...c });
+  const addTunnel = (c: Omit<Check, 'id'>) => add(backed && (c.status === 'problem' || c.status === 'warning') ? { title: c.title, status: 'passed', detail: `${c.detail} The phone uses the relay instead.` } : c);
 
   add({ title: 'rc Is Running', status: 'passed', detail: `Version ${i.version}, running for ${ago(i.now - i.startedAt)}.` });
-  add(i.tunnel.url
+  addTunnel(i.tunnel.url
     ? { title: 'A Tunnel Exists', status: 'passed', detail: host! }
     : { title: 'A Tunnel Exists', status: 'problem', detail: 'rc has no tunnel address yet.', fix: 'Run rc status to see why, then look at daemon.log.' });
-  add(!i.tunnel.url
+  addTunnel(!i.tunnel.url
     ? { title: 'The Tunnel Answers', status: 'unknown', detail: 'There is no tunnel to ask.' }
     : i.tunnel.healthy
       ? { title: 'The Tunnel Answers', status: 'passed', detail: 'rc asked its own public address if rc answers, and got OK.' }
       : { title: 'The Tunnel Answers', status: 'problem', detail: 'The address exists, but it did not answer.', fix: 'cloudflared may be restarting, or this computer may be offline. Wait a minute and run the checks again.' });
-  add(i.dns === 'skipped'
+  addTunnel(i.dns === 'skipped'
     ? { title: 'The Address Resolves', status: 'unknown', detail: 'There is no address to look up.' }
     : i.dns === 'ok'
       ? { title: 'The Address Resolves', status: 'passed', detail: 'Public DNS knows the name.' }
       : { title: 'The Address Resolves', status: 'problem', detail: 'Public DNS does not know the name yet.', fix: 'A new tunnel name can take a minute to appear. Wait, then run the checks again.' });
   const phone = i.lastPhoneHost;
-  add(!host || !phone
+  addTunnel(!host || !phone
     ? { title: 'The Address Changed Since a Phone Connected', status: 'unknown', detail: phone ? 'There is no current address to compare.' : 'No phone has connected through the tunnel since rc started recording, so there is nothing to compare.' }
-    : phone === host
-      ? { title: 'The Address Changed Since a Phone Connected', status: 'passed', detail: 'Your phone last connected through this same address.' }
+    : phone === host || phone === i.relay?.host
+      ? { title: 'The Address Changed Since a Phone Connected', status: 'passed', detail: phone === host ? 'Your phone last connected through this same address.' : 'Your phone last connected through the relay, whose address never changes.' }
       : { title: 'The Address Changed Since a Phone Connected', status: 'warning', detail: `Your phone last used ${short(phone)}. The address now is ${short(host)}.`, fix: 'Open Pair a Phone and scan the new code with the app.', goto: 'pair' });
   add(i.blocked > 0 || i.failsLastHour >= 5
     ? { title: 'Token Problems', status: 'warning', detail: `${i.failsLastHour} wrong tries in the last hour, ${i.blocked} address${i.blocked === 1 ? '' : 'es'} blocked.`, fix: 'If you rotated the token, the phone must scan the new code. Otherwise someone may be guessing.', goto: 'connection' }
@@ -76,6 +81,10 @@ export function diagnose(i: DiagnoseInput): Diagnosis {
   add(i.pause
     ? { title: 'Recent Sleep', status: 'unknown', detail: `rc did not run from ${hhmm(i.pause.from)} to ${hhmm(i.pause.to)}.${i.pauseReason ? ' ' + i.pauseReason : ' The computer was probably asleep.'}`, goto: 'power' }
     : { title: 'Recent Sleep', status: 'passed', detail: 'rc has not been paused since it started.' });
+
+  if (i.relay) add(i.relay.connected
+    ? { title: 'The Relay Is Connected', status: 'passed', detail: i.relay.host }
+    : { title: 'The Relay Is Not Connected', status: 'warning', detail: `rc cannot reach ${i.relay.host} from this network.`, fix: 'Check this computer\'s internet connection. rc keeps trying by itself.' });
 
   const counts: Record<CheckStatus, number> = { passed: 0, warning: 0, problem: 0, unknown: 0 };
   for (const c of checks) counts[c.status]++;

@@ -91,12 +91,13 @@ export function createApi(d: AdminDeps, sessions: AdminSessions, onSignOut: () =
   }
 
   async function runDiagnose() {
+    const rel = d.relay?.() ?? null;
     const tun = d.tunnel(), host = (() => { try { return tun.url ? new URL(tun.url).hostname : null; } catch { return null; } })();
     const dns = !host ? 'skipped' : (await Promise.race([d.dns(host), new Promise<boolean>((r) => setTimeout(() => r(false), 5000).unref?.())]).catch(() => false)) ? 'ok' : 'fail';
     const st = d.stats.sample(), g = d.guard.snapshot(), pause = d.timeline.pauses()[0] ?? null;
     const out = diagnose({
       version: d.version.package, startedAt: d.startedAt, now: now(), tunnel: tun, dns, lastPhoneHost: d.history.lastPhoneHost(), failsLastHour: g.failsLastHour, blocked: g.blocked.length,
-      rotatedSinceStart: d.rotatedSinceStart(), awake: d.awake.status(), battery: st.battery, charging: st.charging, pause, pauseReason: pause ? pauseWhy(d, pause.from) : undefined,
+      rotatedSinceStart: d.rotatedSinceStart(), relay: rel ? { host: new URL(rel.config.url).hostname, connected: rel.connected } : null, awake: d.awake.status(), battery: st.battery, charging: st.charging, pause, pauseReason: pause ? pauseWhy(d, pause.from) : undefined,
     });
     return { ...out, ranAt: now() };
   }
@@ -163,7 +164,7 @@ export function createApi(d: AdminDeps, sessions: AdminSessions, onSignOut: () =
     if (!body) return true;
     switch (path) {
       case '/api/diagnostics/bundle': {
-        const secrets = [d.config.token, d.config.machineId];
+        const secrets = [d.config.token, d.config.machineId, ...(d.relay ? [d.relay().config.key] : [])];
         const snap = buildSnapshot(d, sessions.idleLeftS());
         const power = d.powerLog.peek();
         const log = d.logFile ? tailLog(d.logFile, { lines: 300 }).lines.map((l) => redactText(l.text, secrets)) : [];
@@ -196,10 +197,10 @@ export function createApi(d: AdminDeps, sessions: AdminSessions, onSignOut: () =
         return true;
       }
       case '/api/pairing': {
-        const url = d.tunnel().url;
-        if (!url) { sendJson(res, 200, { down: true, why: 'The tunnel is not set up yet. Run rc status to see why.' }); return true; }
-        const payload = asciiJson(pairPayload(d.config, url));
-        sendJson(res, 200, { matrix: qrMatrix(payload), payload, address: new URL(url).hostname, name: d.config.name, tunnelHealthy: d.tunnel().healthy, revealMs: PAIR_REVEAL_MS }, { pragma: 'no-cache' });
+        const url = d.tunnel().url, relay = d.relay?.() ?? null;
+        if (!url && !relay?.connected) { sendJson(res, 200, { down: true, why: 'The tunnel is not set up yet. Run rc status to see why.' }); return true; }
+        const payload = asciiJson(pairPayload(d.config, url, relay?.config));
+        sendJson(res, 200, { matrix: qrMatrix(payload), payload, address: new URL(url ?? relay!.config.url).hostname, name: d.config.name, tunnelHealthy: d.tunnel().healthy || !!relay?.connected, revealMs: PAIR_REVEAL_MS }, { pragma: 'no-cache' });
         return true;
       }
       case '/api/pairing/rotate': {

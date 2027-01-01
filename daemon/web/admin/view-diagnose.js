@@ -1,4 +1,4 @@
-// "Why can't my phone connect?": nine checks in the order a person would try them.
+// "Why can't my phone connect?": nine checks in the order a person would try them, and a tenth when the relay is set up.
 import { h, clear, clock } from './dom.js';
 import { call } from './api.js';
 import { card, pill, loadInto } from './ui.js';

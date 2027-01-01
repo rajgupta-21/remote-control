@@ -79,3 +79,19 @@ test('a problem outranks a warning when choosing the cause', () => {
   const d = diagnose(base({ lastPhoneHost: 'x.trycloudflare.com', battery: 5, charging: false }));
   assert.equal(d.cause!.id, 8);
 });
+
+test('the relay is a tenth check, and only when it is set up', () => {
+  const relay = { host: 'rc-relay.someone.workers.dev', connected: true };
+  assert.equal(diagnose(base({ relay })).checks.length, 10);
+  assert.equal(diagnose(base({ relay: null })).checks.length, 9);
+  const off = diagnose(base({ relay: { ...relay, connected: false } }));
+  assert.equal(off.cause!.id, 10);
+  assert.equal(off.checks[9]!.status, 'warning');
+});
+
+test('with the relay connected, a missing or changed tunnel is not the reason a phone cannot connect', () => {
+  const relay = { host: 'rc-relay.someone.workers.dev', connected: true };
+  assert.equal(diagnose(base({ relay, tunnel: { url: 'https://a-b.trycloudflare.com', healthy: false }, dns: 'fail', lastPhoneHost: 'old-name.trycloudflare.com' })).cause, null);
+  assert.equal(diagnose(base({ relay, lastPhoneHost: relay.host })).checks[4]!.status, 'passed');
+  assert.equal(diagnose(base({ relay: { ...relay, connected: false }, tunnel: { url: null, healthy: false }, dns: 'skipped' })).cause!.id, 2);
+});

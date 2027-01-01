@@ -1,0 +1,11 @@
+{
+  // The relay between rc on the computer and the phone app. `rc relay setup` deploys it to your own Cloudflare account.
+  "name": "rc-relay",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-05-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "Room" }] },
+  // SQLite-backed classes are the only kind the free plan has. The relay stores nothing in it.
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }]
+}

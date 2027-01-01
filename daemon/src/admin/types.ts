@@ -18,6 +18,8 @@ export type AdminDeps = {
   version: { package: string; commit?: string };
   awake: { status(): AwakeStatus };
   tunnel: () => TunnelStatus;
+  /** the relay, when one is set up */
+  relay?: () => { config: { url: string; key: string }; connected: boolean };
   /** the portal's own sampler: the phone's CPU readings are not disturbed */
   stats: { sample(): MachineStats };
   registry: ClientRegistry;
