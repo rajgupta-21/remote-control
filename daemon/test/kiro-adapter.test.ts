@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { tempDir } from './helpers.ts';
 import assert from 'node:assert/strict';
 import { makeKiroAdapter } from '../src/adapters/kiro.ts';
 
@@ -44,4 +45,15 @@ test('detect reports not installed when the binary is missing', async () => {
 test('fix: on native Windows kiro has no one-shot (cmd.exe would split and run the prompt)', () => {
   assert.equal(makeKiroAdapter({ platform: 'win32' }).oneShot, undefined);
   assert.equal(typeof makeKiroAdapter({ platform: 'linux' }).oneShot, 'function');
+});
+
+test('listSaved reads kiro-cli 3.x sessions from disk when --all-cwds answers []', async () => {
+  const { mkdirSync, writeFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const root = tempDir('rc-kiro-');
+  mkdirSync(join(root, 'abc', 'sess_1'), { recursive: true });
+  writeFileSync(join(root, 'abc', 'sess_1', 'session.json'), JSON.stringify({ id: 'sess_1', title: 'Fix login', workspacePaths: ['/p/app'], lastModifiedAt: '2026-12-01T00:00:00.000Z' }));
+  writeFileSync(join(root, 'dashboard-search.db-wal'), '');
+  const a = makeKiroAdapter({ savedRoot: root, run: async () => ({ code: 0, stdout: '[]' }) });
+  assert.deepEqual(await a.listSaved!(), [{ id: 'sess_1', cwd: '/p/app', title: 'Fix login', updatedAt: '2026-12-01T00:00:00.000Z' }]);
 });

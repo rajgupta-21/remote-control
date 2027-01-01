@@ -431,10 +431,14 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     return withLine(mem, tools ? codeMap.steering(cwd) : '');
   });
   sessions.setClis(detectClis);
-  // Unnamed sessions get a short title from their first prompt: one tool-less Claude call, run outside the project.
+  // Unnamed sessions get a short title written from their prompts (see SessionManager.autoName): a tool-less Claude call run
+  // outside the project, or kiro-cli's one-shot chat when Claude isn't installed.
+  const kiroTitler = adapters.find((a) => a.id === 'kiro')?.oneShot;
   sessions.setTitler(claudeAdapter
     ? (prompt) => oneShot(CLAUDE_BIN, ['-p', '--output-format', 'text', '--no-session-persistence', ...(process.platform === 'win32' ? [] : ['--tools', ''])], tmpdir(), prompt, TITLE_AI_TIMEOUT_MS)
-    : undefined);
+    : kiroTitler
+      ? async (prompt) => (await kiroTitler(prompt, tmpdir())).replace(/\x1b\[[0-9;]*m/g, '').replace(/^\s*>\s*/, '')
+      : undefined);
   const knowledgeHandlers: Record<string, Handler> = {
     knowledgeSettings: async () => ({ settings: knowledge.settings() }),
     knowledgeSetSettings: async (m) => ({ settings: knowledge.setSettings(m.patch) }),

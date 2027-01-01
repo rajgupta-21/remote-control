@@ -23,7 +23,7 @@ import { classifyLimit, limitFromUpdate, type LimitHit } from './limits.ts';
 import { buildCarryOver } from './carryover.ts';
 import type { ProjectMemory } from './memory.ts';
 import {
-  PROMPT_QUEUE_MAX, ACTIVE_STATES, EDIT_TOOL_KINDS as EDIT_KINDS, ENDED_SESSION_TTL_MS, IDLE_TIMEOUT_MS, TITLE_MAX_CHARS,
+  PROMPT_QUEUE_MAX, ACTIVE_STATES, EDIT_TOOL_KINDS as EDIT_KINDS, ENDED_SESSION_TTL_MS, IDLE_TIMEOUT_MS, TITLE_MAX_CHARS, NEW_SESSION_TITLE, TITLE_CONTEXT_PROMPTS, TITLE_REWRITE_AT_PROMPTS,
   COMPACT_HINT, CONTEXT_COMPACT_PCT, CONTEXT_DROP_BY, CONTEXT_DROP_FROM, CONTEXT_REARM_PCT, LIMIT_RESET_SLACK_MS, LIMIT_UNKNOWN_RESET_MS,
 } from './constants/index.ts';
 
@@ -77,8 +77,8 @@ type Sess = {
   context?: string;
   /** False for rc's own design / Board AI sessions: they write designs their own way, so no board tools. */
   boardTools: boolean;
-  /** Set while the title is the automatic one (cut-off prompt or folder name) and Claude may still replace it. */
-  autoTitle?: { tried: boolean };
+  /** Set while the title is the automatic one: a CLI writes it from the prompts so far and may write it again later. */
+  autoTitle?: { prompts: string[]; count: number; generated: boolean; running: boolean };
   /** Slash commands the agent offers (available_commands_update), e.g. "compact". */
   commands: Set<string>;
   /** rc may compact once the context is full; off after it did, on again once the fill is well below the threshold. */
@@ -167,18 +167,26 @@ export class SessionManager extends EventEmitter {
     this.titler = fn;
   }
 
-  /** Replace the automatic title with one written from [text], unless the session was named meanwhile or is gone. */
+  /** Writes the automatic title from the prompts so far: after the first prompt (retried until it works) and again after later ones. */
   private autoName(s: Sess, text: string): void {
-    if (!s.autoTitle || s.autoTitle.tried || !this.titler || !text.trim()) return;
-    s.autoTitle.tried = true;
+    const a = s.autoTitle;
+    if (!a || !text.trim()) return;
+    a.count += 1;
+    a.prompts = [...a.prompts, text.trim()].slice(-TITLE_CONTEXT_PROMPTS);
+    if (!this.titler || a.running || (a.generated && !TITLE_REWRITE_AT_PROMPTS.includes(a.count))) return;
+    a.running = true;
     const id = s.summary.id;
-    this.titler(titlePrompt(text)).then(
+    this.titler(titlePrompt(a.prompts, a.generated ? s.summary.title : undefined)).then(
       (out) => {
+        a.running = false;
         const t = cleanGeneratedTitle(out);
-        if (!t || !s.autoTitle || this.sessions.get(id) !== s) return;
-        this.rename(id, t);
+        if (!t || s.autoTitle !== a || this.sessions.get(id) !== s) return; // renamed or gone meanwhile
+        a.generated = true;
+        if (t === s.summary.title) return;
+        s.summary.title = t;
+        this.append(s, { kind: 'state', state: s.summary.state, summary: this.view(s) });
       },
-      (e) => console.warn(`session title for ${id}: ${(e as Error).message}`),
+      (e) => { a.running = false; console.warn(`session title for ${id}: ${(e as Error).message}`); },
     );
   }
 
@@ -242,7 +250,7 @@ export class SessionManager extends EventEmitter {
     const s: Sess = {
       summary: {
         id,
-        title: cleanTitle(o.title) || (o.prompt ? o.prompt.trim().slice(0, TITLE_MAX_CHARS) : basename(o.cwd)),
+        title: cleanTitle(o.title) || NEW_SESSION_TITLE,
         cwd: o.cwd,
         project: basename(o.cwd),
         branch: await git.branch(o.cwd),
@@ -277,7 +285,7 @@ export class SessionManager extends EventEmitter {
       realCwd: realCwd(o.cwd),
       boardTools: o.boardTools !== false,
       ...(context ? { context } : {}),
-      ...(cleanTitle(o.title) ? {} : { autoTitle: { tried: false } }),
+      ...(cleanTitle(o.title) ? {} : { autoTitle: { prompts: [], count: 0, generated: false, running: false } }),
       commands: new Set(), compactArmed: true, compacting: false,
     };
     this.sessions.set(id, s);

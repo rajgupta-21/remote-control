@@ -30,7 +30,7 @@ test('echo: user, acp chunk, turn_end; states starting → working → done', as
   assert.deepEqual(states(events), ['starting', 'working', 'done']);
   assert.deepEqual(events.map((e) => e.seq), events.map((_, i) => i + 1));
   assert.deepEqual(activity, [true, false]);
-  assert.equal(s.title, 'echo hi');
+  assert.equal(s.title, 'New session');
   m.end(s.id);
 });
 

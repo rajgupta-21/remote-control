@@ -65,6 +65,13 @@ export const TITLE_MAX_CHARS = 60;
 export const TITLE_AI_TIMEOUT_MS = 30_000;
 /** The first prompt is cut to this many characters before it is sent to be named. */
 export const TITLE_PROMPT_MAX = 2_000;
+/** The title of a session until one has been written for it (never the folder name or the cut-off prompt). */
+export const NEW_SESSION_TITLE = 'New session';
+/** The title is written again after these prompts, so it keeps describing the whole session. A failed call is retried on the next prompt. */
+export const TITLE_REWRITE_AT_PROMPTS = [3, 6];
+/** How many of the latest prompts the title is written from, and how much of each when there are several. */
+export const TITLE_CONTEXT_PROMPTS = 6;
+export const TITLE_PROMPT_EACH_MAX = 500;
 export const PROMPT_QUEUE_MAX = 5;
 export const ACTIVE_STATES = ['working', 'needs_you'] as const;
 /** Context fill (percent) at which rc asks Claude to compact once its turn has ended. */

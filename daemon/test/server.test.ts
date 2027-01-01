@@ -681,7 +681,7 @@ test("project memory: a new session's first prompt gets the notes, the chat show
   const c = await connect(srv.port);
   await c.req('hello', { token: config.token, protocol: 2, lastSeq: {} });
   const { session } = await c.req('newSession', { cwd: repo(), cli: 'fake', askBefore: 'risky', prompt: 'Why does LiveService crash on stop?' });
-  assert.equal(session.title, 'Why does LiveService crash on stop?', 'the title comes from the prompt alone');
+  assert.equal(session.title, 'New session', 'the title is neither the prompt nor the injected notes');
   await until(() => sessions.get(session.id)?.state === 'done');
   const evs = sessions.log(session.id).all().map((e) => e.event);
   assert.deepEqual(evs.filter((e: any) => e.kind === 'user').map((e: any) => e.text), ['Why does LiveService crash on stop?']);

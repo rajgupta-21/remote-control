@@ -3,6 +3,7 @@ import { oneShot } from './oneshot.ts';
 import type { CliAdapter, CliInfo, RunFn, SavedSession } from '../types/index.ts';
 import { CLI_EXEC_TIMEOUT_MS, KIRO_BIN as BIN } from '../constants/index.ts';
 import { cliCommand } from '../platform/spawn.ts';
+import { listKiroSaved } from './kiro-saved.ts';
 
 export const run: RunFn = (cmd, args) =>
   new Promise((resolve, reject) => {
@@ -13,7 +14,7 @@ export const run: RunFn = (cmd, args) =>
     });
   });
 
-export function makeKiroAdapter(deps: { spawn?: typeof nodeSpawn; run?: RunFn; platform?: string } = {}): CliAdapter {
+export function makeKiroAdapter(deps: { spawn?: typeof nodeSpawn; run?: RunFn; platform?: string; savedRoot?: string } = {}): CliAdapter {
   const sp = deps.spawn ?? nodeSpawn;
   const rn = deps.run ?? run;
   return {
@@ -40,8 +41,11 @@ export function makeKiroAdapter(deps: { spawn?: typeof nodeSpawn; run?: RunFn; p
       return sp(c.cmd, c.args, { cwd, shell: c.shell, stdio: ['pipe', 'pipe', 'pipe'] });
     },
     async listSaved(): Promise<SavedSession[]> {
-      const r = await rn(BIN, ['chat', '--list-sessions', '--format', 'json', '--all-cwds']);
-      return parseSaved(r.stdout);
+      // The store on disk is the source for kiro-cli 3.x; the command adds older (v1/v2) sessions the store doesn't hold.
+      const local = listKiroSaved(deps.savedRoot);
+      const known = new Set(local.map((x) => x.id));
+      const cmd = await rn(BIN, ['chat', '--list-sessions', '--format', 'json', '--all-cwds']).then((r) => parseSaved(r.stdout), () => []);
+      return [...local, ...cmd.filter((x) => !known.has(x.id))];
     },
   };
 }

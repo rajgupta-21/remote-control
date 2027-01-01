@@ -1,16 +1,17 @@
-// A short name for a new session, written by Claude from the first prompt (see SessionManager.setTitler).
-import { TITLE_MAX_CHARS, TITLE_PROMPT_MAX } from './constants/index.ts';
+// A short name for a session, written by an AI CLI from the prompts so far (see SessionManager.setTitler).
+import { TITLE_MAX_CHARS, TITLE_PROMPT_EACH_MAX, TITLE_PROMPT_MAX } from './constants/index.ts';
 
-/** What the one-shot call is asked: one short title for the request, nothing else. */
-export function titlePrompt(firstPrompt: string): string {
+/** What the one-shot call is asked: one short title for the work, nothing else. [current] is the title to improve on, if any. */
+export function titlePrompt(prompts: string | string[], current?: string): string {
+  const list = typeof prompts === 'string' ? [prompts] : prompts;
+  const each = list.length > 1 ? TITLE_PROMPT_EACH_MAX : TITLE_PROMPT_MAX;
   return [
-    'Write a title for a coding session that starts with the request below.',
+    'Write a title for a coding session. The user\'s requests so far are below, oldest first.',
     'Reply with the title alone on one line: 3 to 6 words, sentence case, no quotes, no trailing period.',
-    'Name the task (for example "Fix note editor regex crash"), not the way the request is phrased.',
+    'Name the task (for example "Fix note editor regex crash"), not the way the requests are phrased. If the work has moved on from the first request, name what it is about now.',
+    ...(current ? [`The current title is "${current}". Keep it if it still fits.`] : []),
     '',
-    '<request>',
-    firstPrompt.trim().slice(0, TITLE_PROMPT_MAX),
-    '</request>',
+    ...list.map((p) => `<request>\n${p.trim().slice(0, each)}\n</request>`),
   ].join('\n');
 }
 
