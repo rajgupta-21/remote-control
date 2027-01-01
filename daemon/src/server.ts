@@ -9,7 +9,7 @@ import { saveConfig } from './config.ts';
 import type { SessionManager } from './sessions.ts';
 import type { Awake } from './awake.ts';
 import * as git from './git.ts';
-import { BadRequest, ConflictError, NotFound, RcError } from './errors.ts';
+import { BadRequest, ConflictError, NotFound, RcError, Unsupported } from './errors.ts';
 import { listDirs, listFiles, readText, safeResolve } from './files.ts';
 import { usageDays } from './usage.ts';
 import { parseAttachments, validateAttachments } from './attachments.ts';
@@ -58,7 +58,9 @@ import { realProbe, type TriggerProbe } from './triggers.ts';
 import { sessionHost } from './schedulehost.ts';
 import { PreviewManager, cloudflaredTunnel, waitForDns, publicResolve, tcpListening } from './preview.ts';
 import { findCloudflared } from './tunnel.ts';
-import { RelaySeal } from './relaycrypto.ts';
+import { Phones } from './phones.ts';
+import { BrowserManager, type Viewer } from './browser/manager.ts';
+import { answerPhone, isV2, RelaySeal } from './relaycrypto.ts';
 import type { RelayConfig } from './relaylink.ts';
 import type { RelayStatus } from './relay.ts';
 import { Once } from './once.ts';
@@ -185,6 +187,9 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
 
   /** Phones that seal what they send (docs/protocol.md, "Seal"): the tunnel's provider can't read it, and never sees the token. */
   const seals = new WeakMap<WebSocket, RelaySeal>();
+  const phones = new Phones(home);
+  /** Which paired phone is behind a connection. */
+  const phoneOf = new Map<WebSocket, string>();
   const send = (ws: WebSocket, obj: object) => {
     if (ws.readyState !== WebSocket.OPEN) return;
     const text = JSON.stringify(obj), seal = seals.get(ws);
@@ -412,12 +417,52 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
   codeMap.start();
   // Note tools for sessions, served at /mcp on this port (known once listening; sessions start only after that).
   let httpPort = 0;
+  // The browser a session works in: hidden, and shown live only on a phone that asked to watch (feature `browser`).
+  const browser = new BrowserManager({
+    home,
+    ports: () => [httpPort, config.port, adminPortNow, config.adminPort ?? 0, ...PREVIEW_DENIED_PORTS_EXTRA].filter((p) => p > 0),
+    event: (id, e) => sessions.note(id, e),
+    approve: (id, title, detail, ms) => sessions.approve(id, title, 'browser', detail, ms),
+    prompt: (id, text) => void sessions.prompt(id, text).catch((e) => console.error(`[rc] browser: could not wake the session: ${e.message}`)),
+    busy: (id) => sessions.get(id)?.state === 'working' || sessions.get(id)?.state === 'needs_you',
+    notify: (id, text) => notify({ topic: 'browser', title: `${sessions.get(id)?.title ?? 'A session'} needs you in the browser`, text, ref: id }),
+    setupCommand: 'rc browser setup',
+    log: (l) => console.log(l),
+  });
+  const onBrowserSession = (id: string, _seq: number, ev: any) => { if (ev?.kind === 'state' && ev.state === 'ended') void browser.closeFor(id); };
+  sessions.on('event', onBrowserSession);
+  /** Each phone that watches, by its connection. */
+  const viewers = new Map<WebSocket, Viewer>();
+  const unwatch = (ws: WebSocket) => { const v = viewers.get(ws); viewers.delete(ws); return v ? browser.unwatch(v) : Promise.resolve(); };
+  const browserHandlers: Record<string, Handler> = {
+    browserWatch: async (m, _ctx, ws) => {
+      if (!ws) throw new BadRequest('watching needs a phone connection');
+      await unwatch(ws);
+      if (m.on !== true) return;
+      // The picture can show a bank page, so it only travels where nobody in between can see it.
+      if (!seals.has(ws)) throw new Unsupported('The live view needs the protected connection. Scan a new pairing code with the newest app.');
+      const v: Viewer = { send: (facts, jpeg) => { const s = seals.get(ws); if (s && ws.readyState === WebSocket.OPEN) ws.send(s.blob({ kind: 'browser', sessionId: m.sessionId, ...facts }, jpeg)); } };
+      viewers.set(ws, v);
+      try { await browser.watch(String(m.sessionId), v, m.ratio); } catch (e) { viewers.delete(ws); throw e; }
+    },
+    browserFit: async (m, _ctx, ws) => { const v = ws && viewers.get(ws); if (v) await browser.fit(v, m.ratio); },
+    browserGot: async (_m, _ctx, ws) => { const v = ws && viewers.get(ws); if (v) browser.got(v); },
+    browserControl: async (m) => browser.control(String(m.sessionId), m.take === true),
+    browserInput: async (m, _ctx, ws) => {
+      if (ws && !seals.has(ws)) throw new Unsupported('Typing in the browser needs the protected connection.');
+      return browser.input(String(m.sessionId), m);
+    },
+    browserSteps: async (m) => ({ steps: browser.steps(String(m.sessionId)).map(({ pic, ...s }) => ({ ...s, pic: !!pic })) }),
+    browserStepPic: async (m) => ({ pic: browser.steps(String(m.sessionId)).find((s) => s.n === Number(m.n))?.pic ?? null }),
+    browserClose: async (m) => browser.closeFor(String(m.sessionId)),
+    browserClear: async () => browser.clear(),
+  };
   const notesMcp = new NotesMcp(knowledge, () => httpPort, {
     folders: boardProjects,
     changed: (cwd, boardId, version) => changedIn(cwd)(boardId, version),
     added: (cwd) => boardFolders.add(cwd),
     agentOf: (key) => sessions.get(key)?.cli,
-  }, codeMap);
+  }, codeMap, browser);
   sessions.setMcp(notesMcp);
   sessions.setPersonalDirs(() => knowledge.personalDirs());
   // Every new session starts knowing the project (local files only, no model call); a usage limit may hand its task
@@ -851,6 +896,13 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     termInput: async (m) => terms.input(String(m.termId), String(m.data ?? '')),
     termResize: async (m) => terms.resize(String(m.termId), Number(m.cols), Number(m.rows)),
     termKill: async (m) => terms.kill(String(m.termId)),
+    ...browserHandlers,
+    phoneList: async (_m, _ctx, ws) => ({ phones: phones.list().map((p) => ({ phoneId: p.id, name: p.name, addedAt: p.addedAt, lastSeenAt: p.lastSeenAt, you: !!ws && phoneOf.get(ws) === p.id, online: [...phoneOf.values()].includes(p.id) })) }),
+    phoneRemove: async (m) => {
+      const id = String(m.phoneId ?? '');
+      if (!phones.remove(id)) throw new NotFound('that phone is not on the list any more');
+      for (const [ws, who] of [...phoneOf]) if (who === id) ws.close(CLOSE_UNAUTHORIZED, 'removed');
+    },
     termList: async () => ({ terminals: terms.list() }),
     termReplay: async (m) => terms.replay(String(m.termId), Number(m.fromOffset) || 0),
     revertHunk: async (m) => {
@@ -903,6 +955,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     config.token = next;
     prevToken = { hash: sha(old), until: Date.now() + TOKEN_ROTATE_GRACE_MS };
     rotated = true;
+    phones.clear();
     deps.onRotate?.();
     return registry.closeAll(CLOSE_UNAUTHORIZED, 'token rotated');
   }
@@ -913,10 +966,13 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
   function onConnection(ws: WebSocket, ip: string, req: import('node:http').IncomingMessage) {
     let authed = false;
     let alive = true;
+    let transcript: Buffer | null = null; // version 2 of the seal: what the phone signs to prove its key
     ws.on('pong', () => { alive = true; registry.touch(ws); });
     const pinger = setInterval(() => {
       if (!alive) return ws.terminate();
       alive = false;
+      const who = phoneOf.get(ws);
+      if (who && !phones.has(who)) return ws.close(CLOSE_UNAUTHORIZED, 'removed'); // removed with `rc phones remove`
       ws.ping();
     }, WS_PING_MS);
     pinger.unref();
@@ -928,6 +984,13 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
       const seal = seals.get(ws);
       if (binary && !seal) {
         // The phone's greeting; from here on both sides seal everything.
+        if (!authed && isV2(data as Buffer)) {
+          const h = answerPhone(config.token, data as Buffer, phones, WS_MAX_PAYLOAD);
+          if (!h) return ws.close(CLOSE_BAD_JSON, 'bad greeting');
+          ws.send(h.greeting);
+          transcript = h.transcript;
+          return void seals.set(ws, h.seal);
+        }
         const mine = RelaySeal.greeting();
         const made = authed ? null : RelaySeal.make('computer', config.token, data as Buffer, mine, WS_MAX_PAYLOAD);
         if (!made) return ws.close(CLOSE_BAD_JSON, 'bad greeting');
@@ -971,6 +1034,14 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
           send(ws, { replyTo: id, ok: false, error: { code: 'unauthorized', message: 'This phone is not paired with this computer.' } });
           return ws.close(CLOSE_UNAUTHORIZED, 'unauthorized');
         }
+        // The token is shared; the key is this phone's own. Once one phone has a key, no phone gets in without one.
+        const phone = transcript ? phones.admit(msg.phone, transcript) : null;
+        if (!phone && (transcript || phones.required)) {
+          guard.fail(ip);
+          send(ws, { replyTo: id, ok: false, error: { code: 'unauthorized', message: transcript ? 'This phone is not on the computer\'s list. Scan a new pairing code.' : 'This computer now gives each phone its own key. Update the app and scan a new pairing code.' } });
+          return ws.close(CLOSE_UNAUTHORIZED, 'unauthorized');
+        }
+        if (phone) phoneOf.set(ws, phone.id);
         authed = true;
         clearTimeout(helloTimer);
         const m = await machine();
@@ -1000,6 +1071,8 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     });
     const gone = () => {
       const was = registry.remove(ws);
+      phoneOf.delete(ws);
+      void unwatch(ws);
       clearInterval(pinger); clearTimeout(helloTimer);
       containers.stopOwner(ws); // its log streams have no one to go to
       if (was) void awake.setClients(clients.size).catch(() => {});
@@ -1085,7 +1158,7 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
         powerLog: deps.adminOverrides?.powerLog ?? new PowerLog(deps.os),
         dns: deps.adminOverrides?.dns ?? (async (h) => Boolean(await waitForDns(h, publicResolve(), 5000))),
         relay: deps.relay ? () => ({ config: deps.relay!.config, connected: deps.relay!.status().connected }) : undefined,
-        applyLid, rotateToken, rotatedSinceStart: () => rotated, bus: adminBus, log, fetchFn: deps.adminOverrides?.fetchFn,
+        applyLid, rotateToken, pairing: () => phones.pairing(), rotatedSinceStart: () => rotated, bus: adminBus, log, fetchFn: deps.adminOverrides?.fetchFn,
         port: config.adminPort, logFile: join(home, LOG_FILE), update: () => updater.check(), batteryPolicy: new CriticalBattery(deps.os),
       });
       adminPortNow = admin.port;
@@ -1105,6 +1178,8 @@ export async function startServer(deps: ServerDeps, guard = new AuthGuard()): Pr
     async close() {
       sessions.off('event', onEvent);
       sessions.off('event', onKnowledgeEvent);
+      sessions.off('event', onBrowserSession);
+      await browser.stop();
       sessions.setMcp(undefined);
       sessions.setTitler(undefined);
       knowledge.stop();

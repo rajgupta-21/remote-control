@@ -34,6 +34,15 @@ export const RELAY_BACKOFF_MS = [1_000, 2_000, 5_000, 10_000, 20_000, 30_000];
 export const RELAY_PHONE_SILENT_MS = 75_000;
 export const RELAY_REKEY_MS = 1_000;
 export const RELAY_FILE = 'relay.json';
+/** A code from `rc pair` adds one phone, within this time. */
+export const PAIR_CODE_TTL_MS = 10 * 60_000;
+export const PHONE_NAME_MAX = 40;
+
+// the browser a session works in (browser/)
+export const BROWSER_IDLE_MS = 10 * 60_000; // nobody uses or watches it: it is closed (it needs 400 to 800 MB)
+export const BROWSER_WAIT_IDLE_MS = 60 * 60_000; // the person has it, or was asked to take it
+export const BROWSER_APPROVAL_MS = 4 * 60_000; // Claude Code ends a tool call that is silent for five minutes
+export const BROWSER_STEPS_KEEP = 40;
 /** A repeated request with the same `reqId` gets the first one's answer for this long. */
 export const REQUEST_ID_KEEP_MS = 10 * 60_000;
 
@@ -128,7 +137,7 @@ export const LID_STATE_FILE = 'lid.json';
 /** Minutes the phone may pick for "keep awake after you leave" (0 = always, stored as absent). */
 export const LID_TIMEOUT_CHOICES = [15, 30, 60, 120];
 /** Topics of the machine-level `notice` event (one phone notification each). Later phases send these. */
-export const NOTICE_TOPICS = ['schedule_run', 'board_comment', 'update_available'] as const;
+export const NOTICE_TOPICS = ['schedule_run', 'board_comment', 'update_available', 'browser'] as const;
 /** Caps on notice text: some of it (board comments) comes from outside, and a notification shows little anyway. */
 export const NOTICE_TITLE_MAX = 100;
 export const NOTICE_TEXT_MAX = 500;
@@ -155,10 +164,12 @@ export const FEATURE = {
   codeMap: 'codeMap', // code_* tools for sessions; `repos` on knowledgeGraph adds repo nodes and repo→repo edges
   containers: 'containers', // Docker containers and compose projects; containerList reports whether Docker is there
   sealedTunnel: 'sealedTunnel', // the phone may seal everything on the tunnel too, as on the relay
+  phones: 'phones', // every phone has its own key; phoneList / phoneRemove
+  browser: 'browser', // sessions have a browser the phone can watch live and take over
   rules: 'rules', // Library → Rules: read/edit CLAUDE.md (mirrored to kiro steering), add a rule, list/delete Claude's memories
 } as const;
 /** Optional features this daemon offers; the phone shows their UI only when listed. Add a name only once it works. */
-export const FEATURES: string[] = [FEATURE.sendNow, FEATURE.lidTimeout, FEATURE.newSessionTitle, FEATURE.questions, FEATURE.update, FEATURE.schedules, FEATURE.boards, FEATURE.boardShare, FEATURE.boardAi, FEATURE.recap, FEATURE.webhooks, FEATURE.globalLists, FEATURE.knowledge, FEATURE.notes, FEATURE.memoryLine, FEATURE.contextMeter, FEATURE.failover, FEATURE.codeMap, FEATURE.containers, FEATURE.rules, FEATURE.sealedTunnel];
+export const FEATURES: string[] = [FEATURE.sendNow, FEATURE.lidTimeout, FEATURE.newSessionTitle, FEATURE.questions, FEATURE.update, FEATURE.schedules, FEATURE.boards, FEATURE.boardShare, FEATURE.boardAi, FEATURE.recap, FEATURE.webhooks, FEATURE.globalLists, FEATURE.knowledge, FEATURE.notes, FEATURE.memoryLine, FEATURE.contextMeter, FEATURE.failover, FEATURE.codeMap, FEATURE.containers, FEATURE.rules, FEATURE.sealedTunnel, FEATURE.phones, FEATURE.browser];
 
 // Containers (docker CLI)
 export const DOCKER_QUERY_TIMEOUT_MS = 20_000; // ps, inspect, stats, df

@@ -22,6 +22,7 @@ import { cleanGeneratedTitle, titlePrompt } from './sessiontitle.ts';
 import { classifyLimit, limitFromUpdate, type LimitHit } from './limits.ts';
 import { buildCarryOver } from './carryover.ts';
 import type { ProjectMemory } from './memory.ts';
+import { BROWSER_TOOL } from './browser/tools.ts';
 import {
   PROMPT_QUEUE_MAX, ACTIVE_STATES, EDIT_TOOL_KINDS as EDIT_KINDS, ENDED_SESSION_TTL_MS, IDLE_TIMEOUT_MS, TITLE_MAX_CHARS, NEW_SESSION_TITLE, TITLE_CONTEXT_PROMPTS, TITLE_REWRITE_AT_PROMPTS,
   COMPACT_HINT, CONTEXT_COMPACT_PCT, CONTEXT_DROP_BY, CONTEXT_DROP_FROM, CONTEXT_REARM_PCT, LIMIT_RESET_SLACK_MS, LIMIT_UNKNOWN_RESET_MS,
@@ -62,7 +63,7 @@ type Sess = {
   prior: Set<string>;
   rules: string[];
   pending: Map<string, { req: PermissionRequest; respond: (o: string | null) => void; toolKind: string; toolTitle: string }>;
-  tools: Map<string, { kind: string; paths: string[]; abs?: string[] }>;
+  tools: Map<string, { kind: string; paths: string[]; abs?: string[]; /** the CLI's own name of the tool */ name?: string }>;
   idleTimer?: NodeJS.Timeout;
   turn: boolean;
   /** Follow-ups sent while a turn was running; started one by one when it ends. */
@@ -520,6 +521,33 @@ export class SessionManager extends EventEmitter {
     for (const id of this.sessions.keys()) this.end(id);
   }
 
+  /** Adds an event of another part of rc (the browser) to a session's log, so the phone also gets it after a reconnect. */
+  note(id: string, event: object): void {
+    const s = this.sessions.get(id);
+    if (s) this.append(s, event);
+  }
+
+  /** rc itself asks the person before something happens: the normal approval card. No answer in time, a cancelled turn or `cancel()` mean no. */
+  approve(id: string, title: string, kind: string, detail: string, timeoutMs: number): { answer: Promise<boolean>; cancel(): void } {
+    const s = this.must(id);
+    const requestId = randomUUID();
+    let over!: (yes: boolean) => void;
+    const answer = new Promise<boolean>((r) => { over = r; });
+    const withdraw = (by: string) => {
+      if (!s.pending.delete(requestId)) return;
+      over(false);
+      this.append(s, { kind: 'permission_resolved', requestId, optionId: null, by });
+      if (s.pending.size === 0 && s.questions.size === 0 && s.turn) this.setState(s, 'working');
+    };
+    const timer = setTimeout(() => withdraw('timeout'), timeoutMs);
+    timer.unref();
+    const req: PermissionRequest = { requestId, toolCallId: requestId, title, kind, detail, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }] };
+    s.pending.set(requestId, { req, respond: (o) => { clearTimeout(timer); over(o === 'allow'); }, toolKind: kind, toolTitle: title });
+    this.append(s, { kind: 'permission', request: req });
+    this.setState(s, 'needs_you');
+    return { answer, cancel: () => { clearTimeout(timer); withdraw('cancel'); } };
+  }
+
   answer(id: string, requestId: string, optionId: string): void {
     const s = this.must(id);
     const p = s.pending.get(requestId);
@@ -661,13 +689,13 @@ export class SessionManager extends EventEmitter {
     if (s.compacting && t !== 'usage_update' && t !== 'session_info_update' && t !== 'available_commands_update') return;
     this.append(s, { kind: 'acp', update });
     if (t === 'tool_call' || t === 'tool_call_update') {
-      const prev: { kind: string; paths: string[]; abs?: string[] } = s.tools.get(update.toolCallId) ?? { kind: 'other', paths: [] };
+      const prev: { kind: string; paths: string[]; abs?: string[]; name?: string } = s.tools.get(update.toolCallId) ?? { kind: 'other', paths: [] };
       const kind = update.kind ?? prev.kind;
       const paths = (update.locations ?? []).map((l: any) => this.rel(s, l.path)).filter(Boolean) as string[];
       const diffPaths = (update.content ?? []).filter((c: any) => c?.type === 'diff').map((c: any) => this.rel(s, c.path)).filter(Boolean) as string[];
       const all = [...new Set([...prev.paths, ...paths, ...diffPaths])];
       const abs = [...new Set([...(prev.abs ?? []), ...(update.locations ?? []).map((l: any) => l?.path).filter((p: unknown) => typeof p === 'string')])] as string[];
-      s.tools.set(update.toolCallId, { kind, paths: all, abs });
+      s.tools.set(update.toolCallId, { kind, paths: all, abs, name: update._meta?.claudeCode?.toolName ?? prev.name });
       if (EDIT_KINDS.has(kind)) all.forEach((p) => s.touched.add(p));
       if (EDIT_KINDS.has(kind) && update.status === 'completed') {
         s.refreshing = s.refreshing.then(() => this.refreshChanges(s));
@@ -925,7 +953,10 @@ export class SessionManager extends EventEmitter {
       this.append(s, { kind: 'permission_resolved', requestId: randomUUID(), optionId: opt?.optionId ?? null, by: 'policy', reason: 'Blocked: personal notes are read-only for the AI' });
       return;
     }
-    if (decide(s.summary.askBefore, toolKind, toolTitle, s.rules) === 'allow') {
+    // rc's browser asks by itself before the steps that matter, so a card for every click would only be in the way.
+    const tool = String((req.toolCall as any)._meta?.claudeCode?.toolName ?? s.tools.get(req.toolCall.toolCallId)?.name ?? req.toolCall.title ?? '');
+    const browsing = toolKind !== 'execute' && s.summary.askBefore !== 'everything' && BROWSER_TOOL.test(tool);
+    if (browsing || decide(s.summary.askBefore, toolKind, toolTitle, s.rules) === 'allow') {
       const opt = req.options.find((o) => o.kind === 'allow_once') ?? req.options.find((o) => o.kind.startsWith('allow'));
       respond(opt?.optionId ?? null);
       this.append(s, { kind: 'permission_resolved', requestId: randomUUID(), optionId: opt?.optionId ?? null, by: 'policy' });

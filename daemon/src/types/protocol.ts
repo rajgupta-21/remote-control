@@ -86,7 +86,7 @@ export type Machine = { id: string; name: string; os: OsKind; clis: CliInfo[]; a
 export type DaemonVersion = { package: string; commit?: string };
 
 /** Contents of the QR code shown by `rc pair`. `url` is the WebSocket address, e.g. wss://x.trycloudflare.com/v1 (empty when only the relay is up). `relay`: the second way to this computer. */
-export type PairPayload = { v: 2; url: string; token: string; name: string; id: string; sealed?: true; relay?: { url: string; key: string } };
+export type PairPayload = { v: 2; url: string; token: string; name: string; id: string; sealed?: true; /** fingerprint of this computer's key */ key?: string; /** adds one phone */ code?: string; relay?: { url: string; key: string } };
 
 /** Machine-level event `{kind: "notice", ...Notice}`: something the phone should show as a notification. */
 export type NoticeTopic = (typeof import('../constants/index.ts').NOTICE_TOPICS)[number];

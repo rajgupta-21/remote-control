@@ -50,7 +50,7 @@ async function boot(openers?: ConstructorParameters<typeof RelayHost>[0]['opener
     relay: { config: relay, status: () => host.status() }, onRotate: () => host.rekey(),
     adminOverrides: { powerLog: new PowerLog('mac'), log: () => {} },
   });
-  host = new RelayHost({ config, relay, port: srv.port, onBadKey: (ip) => srv.guard.fail(ip), openers, backoff: [100] });
+  host = new RelayHost({ config, relay, port: srv.port, openers, backoff: [100] });
   host.start();
   cleanups.push(() => sessions.endAll(), () => srv.close(), () => host.stop());
   await until(() => host.status().connected, 10_000);
@@ -116,7 +116,7 @@ test('a computer that is not there, and a stranger', { skip }, async () => {
   assert.deepEqual(await askRelay(stranger, token), { ok: false, status: 404 });
 });
 
-test('a phone with a wrong token is hung up on and counted, and never reaches the server', { skip }, async () => {
+test('a phone with a wrong token is hung up on and counted', { skip }, async () => {
   const { config, srv } = await boot();
   const p = await phone(openSocket, '0'.repeat(64), relayRoom(config.token));
   void hello(p, config.token);

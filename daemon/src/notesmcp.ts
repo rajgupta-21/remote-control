@@ -16,6 +16,8 @@ import { DESIGN_HTML_MAX, KNOWLEDGE_NOTE_BYTES, LOCALHOST } from './constants/in
 import { registerBoardTools, type BoardToolDeps } from './boardmcp.ts';
 import type { CodeMap } from './codemap/index.ts';
 import { registerCodeTools } from './codemap/tools.ts';
+import type { BrowserManager } from './browser/manager.ts';
+import { registerBrowserTools } from './browser/tools.ts';
 import type { Knowledge } from './knowledge.ts';
 import { isPersonal, parseNote } from './knowledgenotes.ts';
 import { projectDir } from './knowledgenotewrite.ts';
@@ -70,7 +72,10 @@ export class NotesMcp {
   private readonly boards: BoardToolDeps | undefined;
   private readonly code: CodeMap | undefined;
 
-  constructor(k: Knowledge, port: () => number, boards?: BoardToolDeps, code?: CodeMap) {
+  private readonly browser: BrowserManager | undefined;
+
+  constructor(k: Knowledge, port: () => number, boards?: BoardToolDeps, code?: CodeMap, browser?: BrowserManager) {
+    this.browser = browser;
     this.k = k;
     this.port = port;
     this.boards = boards;
@@ -84,7 +89,7 @@ export class NotesMcp {
    */
   serverFor(sessionKey: string, cwd: string, o: { boardTools?: boolean } = {}): object[] {
     this.forget(sessionKey);
-    const boardTools = o.boardTools !== false && !!this.boards;
+    const boardTools = o.boardTools !== false && (!!this.boards || !!this.browser);
     if (!this.k.enabled && !boardTools && !this.code) return []; // no tools at all: an MCP server without tools can't even list them
     const secret = randomBytes(32).toString('hex');
     const home = boardHome(cwd);
@@ -225,6 +230,7 @@ export class NotesMcp {
       }));
     }
     if (caller.boardTools && this.boards) registerBoardTools(s, { home: caller.home, sessionKey: caller.key }, this.boards);
+    if (caller.boardTools && this.browser) registerBrowserTools(s, caller.key, this.browser); // not for rc's own design sessions
     if (this.code) registerCodeTools(s, { cwd: caller.cwd }, this.code);
 
     return s;

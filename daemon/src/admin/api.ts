@@ -199,7 +199,7 @@ export function createApi(d: AdminDeps, sessions: AdminSessions, onSignOut: () =
       case '/api/pairing': {
         const url = d.tunnel().url, relay = d.relay?.() ?? null;
         if (!url && !relay?.connected) { sendJson(res, 200, { down: true, why: 'The tunnel is not set up yet. Run rc status to see why.' }); return true; }
-        const payload = asciiJson(pairPayload(d.config, url, relay?.config));
+        const payload = asciiJson(pairPayload(d.config, url, relay?.config, d.pairing?.()));
         sendJson(res, 200, { matrix: qrMatrix(payload), payload, address: new URL(url ?? relay!.config.url).hostname, name: d.config.name, tunnelHealthy: d.tunnel().healthy || !!relay?.connected, revealMs: PAIR_REVEAL_MS }, { pragma: 'no-cache' });
         return true;
       }

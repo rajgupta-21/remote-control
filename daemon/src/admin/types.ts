@@ -36,6 +36,8 @@ export type AdminDeps = {
   applyLid: (on: boolean) => Promise<void>;
   /** saves a new token, closes every phone link, returns how many were closed */
   rotateToken: () => Promise<number>;
+  /** What a new pairing code carries besides the address (see phones.ts). */
+  pairing?: () => { key: string; code: string };
   rotatedSinceStart: () => boolean;
   bus: AdminBus;
   log: (line: string) => void;

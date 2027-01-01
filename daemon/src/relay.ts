@@ -1,21 +1,19 @@
 import { WebSocket } from 'ws';
-import { CLOSE_UNAUTHORIZED, LOCALHOST, RELAY_BACKOFF_MS, RELAY_PHONE_SILENT_MS, RELAY_REKEY_MS, WS_MAX_PAYLOAD, WS_PATH } from './constants/index.ts';
-import { RelaySeal, relayRoom } from './relaycrypto.ts';
+import { CLOSE_UNAUTHORIZED, LOCALHOST, RELAY_BACKOFF_MS, RELAY_PHONE_SILENT_MS, RELAY_REKEY_MS, WS_PATH } from './constants/index.ts';
+import { relayRoom } from './relaycrypto.ts';
 import { openPoll, openSocket, type LinkHandlers, type RelayConfig, type RelayLink } from './relaylink.ts';
 import type { Config } from './types/index.ts';
 
 const OPEN = 1, DATA = 2, CLOSE = 3;
 
 export type RelayStatus = { connected: boolean; via: RelayLink['via'] | null; since: number | null };
-type Phone = { local: WebSocket; greeting: Buffer; seal: RelaySeal | null; ready: boolean; waiting: string[]; heard: number };
+type Phone = { local: WebSocket; ready: boolean; waiting: Buffer[]; heard: number };
 type Opts = {
   /** only the token is used; it is read again on every connect, because it can be rotated */
   config: Pick<Config, 'token'>;
   relay: RelayConfig;
   /** rc's own server on 127.0.0.1 */
   port: number;
-  /** A phone on the relay used a key that is not ours: count it like a wrong token. */
-  onBadKey?: (ip: string) => void;
   onChange?: () => void;
   log?: (line: string) => void;
   openers?: ((c: RelayConfig, room: string, role: 'computer', h: LinkHandlers) => Promise<RelayLink>)[];
@@ -24,7 +22,7 @@ type Opts = {
 
 /**
  * Keeps this computer in its room on the relay. For every phone that arrives there it opens a normal connection to rc's own
- * server on 127.0.0.1 and carries the messages across, so login, lock-out, replay and every feature are the server's, unchanged.
+ * server on 127.0.0.1 and passes the sealed bytes on, so the seal, login, lock-out, replay and every feature are the server's, unchanged.
  */
 export class RelayHost {
   private readonly o: Opts;
@@ -149,36 +147,19 @@ export class RelayHost {
     if (type === CLOSE) { this.phones.delete(id); p?.local.close(); return; }
     if (type !== DATA || !p) return;
     p.heard = Date.now();
-    if (!p.seal) {
-      p.seal = RelaySeal.make('computer', this.o.config.token, body, p.greeting, WS_MAX_PAYLOAD);
-      if (!p.seal) return this.hangUp(id, 4400);
-      return this.out(DATA, id, p.greeting);
-    }
-    try {
-      const m = p.seal.open(body);
-      if (m.kind === 'ping') this.out(DATA, id, p.seal.pong());
-      else if (m.kind === 'text') { if (p.ready) p.local.send(m.text); else p.waiting.push(m.text); }
-    } catch {
-      this.badKey(id);
-    }
-  }
-
-  private ips = new Map<number, string>();
-  private badKey(id: number): void {
-    this.o.onBadKey?.(this.ips.get(id) ?? 'unknown');
-    this.hangUp(id, CLOSE_UNAUTHORIZED);
+    const copy = Buffer.from(body);
+    if (p.ready) p.local.send(copy); else p.waiting.push(copy);
   }
 
   private arrive(id: number, ip: string): void {
     // The phone's own address, set the way cloudflared sets it, so the lock-out counts per phone and not for the whole relay.
     const local = new WebSocket(`ws://${LOCALHOST}:${this.o.port}${WS_PATH}`, { headers: { 'cf-connecting-ip': ip, host: new URL(this.o.relay.url).host }, perMessageDeflate: false });
-    const p: Phone = { local, greeting: RelaySeal.greeting(), seal: null, ready: false, waiting: [], heard: Date.now() };
+    const p: Phone = { local, ready: false, waiting: [], heard: Date.now() };
     this.phones.set(id, p);
-    this.ips.set(id, ip);
     const mine = () => this.phones.get(id) === p;
     local.on('open', () => { p.ready = true; p.waiting.forEach((t) => local.send(t)); p.waiting = []; });
-    local.on('message', (d, binary) => { if (!binary && mine() && p.seal) for (const r of p.seal.text(String(d))) this.out(DATA, id, r); });
-    local.on('close', (code) => { this.ips.delete(id); if (mine()) this.hangUp(id, code >= 3000 && code <= 4999 ? code : 1001); });
+    local.on('message', (d, binary) => { if (binary && mine()) this.out(DATA, id, d as Buffer); });
+    local.on('close', (code) => { if (mine()) this.hangUp(id, code >= 3000 && code <= 4999 ? code : 1001); });
     local.on('error', () => { if (mine()) this.hangUp(id, 1001); }); // blocked address (429), or rc is stopping
   }
 

@@ -12,6 +12,7 @@ import { Awake } from '../src/awake.ts';
 import { startServer } from '../src/server.ts';
 import { sweepStaleUpdateDirs } from '../src/update.ts';
 import { pairPayload } from '../src/pair.ts';
+import { Phones } from '../src/phones.ts';
 import { platform } from '../src/platform/index.ts';
 import { sudoersLine } from '../src/platform/service-mac.ts';
 import { claimSupervisor, stopSupervisor, supervise } from '../src/supervise.ts';
@@ -59,7 +60,7 @@ async function start() {
   });
   if (!healthCheck) tunnel.start();
   if (relayConfig) {
-    relay = new RelayHost({ config, relay: relayConfig, port: server.port, onBadKey: (ip) => server!.guard.fail(ip), log: (l) => console.log(l) });
+    relay = new RelayHost({ config, relay: relayConfig, port: server.port, log: (l) => console.log(l) });
     relay.start();
   }
   console.log(`[rc] listening on 127.0.0.1:${server.port} (${plat.os})`);
@@ -117,12 +118,12 @@ async function pair(): Promise<boolean> {
     console.error("The tunnel isn't up yet. Run rc install (or rc status to see why), then rc pair again.");
     return false;
   }
-  const payload = pairPayload(config, url, relay);
+  const payload = pairPayload(config, url, relay, new Phones(rcHome()).pairing());
   console.log('Scan this with the Remote Control app (Settings → Scan a new pairing code):\n');
   qrcode.generate(payload, { small: true });
   console.log('\nOr choose "Enter code instead" and paste:\n');
   console.log(payload);
-  console.log('\nKeep this code private — it lets a phone control this computer.');
+  console.log('\nThis code adds one phone and works for 10 minutes. Keep it private: it lets a phone control this computer.');
   console.log(relay
     ? 'You only need to scan once: the relay keeps the same address, and the phone learns new tunnel addresses by itself.'
     : 'The address changes when this computer restarts — run rc pair again then. To scan only once, set up the relay: rc relay setup');
@@ -152,6 +153,31 @@ async function relayLine(token: string): Promise<string> {
   const a = await askRelay(r, token);
   if (!a.ok) return `${r.url} — ${a.status === 404 ? 'refuses the key; run rc relay setup again' : 'NOT reachable from this network'}`;
   return `${r.url} — ${a.computer ? `connected, ${a.phones} phone${a.phones === 1 ? '' : 's'}` : 'reachable, but rc is not connected to it (restart rc)'}`;
+}
+
+/** `rc browser setup`: downloads the Chromium that belongs to the installed playwright-core (about 180 MB, once). */
+function browserCmd(what: string | undefined): number {
+  if (what !== 'setup') { console.log('Usage: rc browser setup'); return 1; }
+  const cli = join(dirname(fileURLToPath(import.meta.url)), '..', 'node_modules', 'playwright-core', 'cli.js');
+  const r = spawnSync(process.execPath, [cli, 'install', 'chromium', '--no-shell'], { stdio: 'inherit' });
+  console.log(r.status === 0 ? 'The browser is ready. Ask an agent to open a website, then tap Watch Live in its chat.' : 'The browser could not be downloaded. Check the internet connection and run this again.');
+  return r.status ?? 1;
+}
+
+/** `rc phones`: who may use this computer. `rc phones remove <number>`: a lost phone can't come back. */
+function phonesCmd(what: string | undefined, which: string | undefined): number {
+  const phones = new Phones(rcHome()), list = phones.list();
+  if (what === 'remove') {
+    const p = list[Number(which) - 1];
+    if (!p) { console.error('Which phone? Run rc phones and use the number in front of it: rc phones remove 1'); return 1; }
+    phones.remove(p.id);
+    console.log(`Removed ${p.name}. If it is connected, it is hung up on within half a minute.`);
+    return 0;
+  }
+  if (what) { console.log('Usage: rc phones [remove <number>]'); return 1; }
+  if (!list.length) { console.log('No phone has its own key yet. Run rc pair and scan the code with the app.'); return 0; }
+  list.forEach((p, i) => console.log(`${i + 1}. ${p.name}, added ${new Date(p.addedAt).toLocaleDateString()}, last connected ${new Date(p.lastSeenAt).toLocaleString()}`));
+  return 0;
 }
 
 /** Opens the admin portal: writes a one-time code (valid 60 s) that the page trades for a login. The pairing token is never printed. */
@@ -260,12 +286,14 @@ switch (cmd) {
   case 'supervise': superviseCmd(); break;
   case 'pair': if (!(await pair())) process.exit(1); break;
   case 'relay': process.exitCode = await relayCmd(process.argv[3]); break;
+  case 'phones': process.exitCode = phonesCmd(process.argv[3], process.argv[4]); break;
+  case 'browser': process.exitCode = browserCmd(process.argv[3]); break;
   case 'admin': await admin(); break;
   case 'status': await status(); break;
   case 'install': await install(); break;
   case 'uninstall': await uninstall(); break;
   case 'update': { const code = await updateCommand(process.argv.slice(3), ask); doneAsking(); process.exit(code); }
   default:
-    console.log('Usage: rc <start|tunnel|supervise|pair|relay <setup|status|off>|admin|status|install|uninstall|update [--check] [--force] [-y]>');
+    console.log('Usage: rc <start|tunnel|supervise|pair|relay <setup|status|off>|phones [remove <number>]|browser setup|admin|status|install|uninstall|update [--check] [--force] [-y]>');
     process.exit(cmd ? 1 : 0);
 }
